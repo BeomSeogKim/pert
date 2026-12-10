@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"pert/internal/check"
@@ -22,19 +23,18 @@ import (
 
 // Check runs pert check on the package whose build.plan.json is in dir.
 func Check(dir string, args ...string) *result.Result {
-	configuration := "debug" // C16, owner proposal Q-E.
-	if len(args) == 2 && args[0] == "--config" && (args[1] == "release" || args[1] == "debug") {
-		configuration = args[1]
-	} else if len(args) != 0 {
+	configuration, expected, problem := checkArgs(args)
+	if problem != "" {
 		r := result.New("check", args, "invalid_invocation")
 		r.Outcome = "invalid_invocation"
 		r.Evidence = result.CheckEvidence{Items: []any{}}
 		r.End.Complete = false
+		recordDiagnostics(r, nil, inputError("TOOL.0001", "invalid_invocation", problem))
 		return r
 	}
 	c := checkRun{
 		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
-		format: "unavailable", missingPins: make(map[string]bool),
+		format: "unavailable", missingPins: make(map[string]bool), expected: expected,
 	}
 	outcome, findings := c.run()
 
@@ -93,6 +93,41 @@ func Check(dir string, args ...string) *result.Result {
 	return r
 }
 
+// C16, P19, TOOL.0001: check accepts --config and --expect-policy, each at
+// most once and in either order; a malformed digest is an invalid invocation.
+func checkArgs(args []string) (configuration, expected, problem string) {
+	configuration = "debug" // C16, owner proposal Q-E.
+	seen := make(map[string]bool)
+	for i := 0; i < len(args); i += 2 {
+		option := args[i]
+		if seen[option] || i+1 == len(args) {
+			return "", "", "Expected --config NAME and --expect-policy DIGEST, each at most once with its value."
+		}
+		seen[option] = true
+		switch value := args[i+1]; option {
+		case "--config":
+			if value != "debug" && value != "release" {
+				return "", "", "Expected --config debug or --config release."
+			}
+			configuration = value
+		case "--expect-policy":
+			if !isPolicyDigest(value) {
+				return "", "", "Expected --expect-policy sha256: followed by 64 lowercase hexadecimal digits."
+			}
+			expected = value
+		default:
+			return "", "", "Unknown option " + option + "."
+		}
+	}
+	return configuration, expected, ""
+}
+
+// P18: the policy identity is sha256: and 64 lowercase hexadecimal digits.
+func isPolicyDigest(s string) bool {
+	h, ok := strings.CutPrefix(s, "sha256:")
+	return ok && len(h) == 64 && strings.Trim(h, "0123456789abcdef") == ""
+}
+
 type checkRun struct {
 	dir           string
 	fs            fs.FS
@@ -115,6 +150,7 @@ type checkRun struct {
 	failed        map[string]bool
 	checked       map[string]bool
 	policy        *result.Policy
+	expected      string // P19: the --expect-policy digest, owner run only
 }
 
 // V6–V12: check and commands that depend on it report the same input evidence.
@@ -140,16 +176,18 @@ func (c *checkRun) populateResult(r *result.Result) {
 	} else if c.lockDigest != "" {
 		r.RuleSet = unavailable("missing_prerequisite")
 	}
-	if c.plan != nil && len(c.plan.Policy) == 0 && r.Outcome != "invalid_invocation" {
+	requested := c.plan != nil && (len(c.plan.Policy) != 0 || c.expected != "")
+	if c.plan != nil && !requested && r.Outcome != "invalid_invocation" {
 		r.Policy = unavailable("not_requested") // V11
 	} else if c.policy != nil {
 		if c.ruleSetID != "" {
 			c.policy.Identity = c.ruleSetID
+			compareBaseline(c.policy, c.expected)
 			r.Policy = *c.policy
 		} else {
 			r.Policy = unavailable("missing_prerequisite")
 		}
-	} else if c.plan != nil && len(c.plan.Policy) != 0 && r.Outcome != "invalid_invocation" {
+	} else if requested && r.Outcome != "invalid_invocation" {
 		r.Policy = unavailable("stage_not_reached") // V11
 	}
 }
@@ -220,6 +258,8 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 		fixturesComplete, fixtureErrors = c.runFixtures(verified, policies)
 		ds = append(ds, fixtureErrors...)
 	}
+	// P22, Q8: a baseline mismatch is an error of each checked target.
+	ds = append(ds, scopeDiagnostics(c.baselineMismatch(), verified)...)
 	for _, d := range ds {
 		if d.Sev == diag.Error && d.Target != "" && !c.missingPins[d.Target] {
 			c.failed[d.Target] = true

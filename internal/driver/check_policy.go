@@ -33,6 +33,10 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 
 	if len(policies) != 0 {
 		ds = append(ds, c.checkPolicy(prog, targets, policies)...)
+	} else if c.expected != "" && len(c.plan.Policy) == 0 {
+		// V11: with --expect-policy and no policy file there is still a
+		// record whose identity is compared; it has no rules.
+		c.policy = policyResult(nil, nil, nil, len(targets) == len(c.plan.Targets))
 	}
 	return scopeDiagnostics(ds, targets)
 }
@@ -160,4 +164,38 @@ func policyResult(targets []policy.TargetResults, ds []diag.Occurrence, covered 
 		return cmp.Or(cmp.Compare(a.Rule, b.Rule), cmp.Compare(a.Target, b.Target), cmp.Compare(a.Witness, b.Witness))
 	})
 	return r
+}
+
+// P19: record the baseline comparison and derive the verification report
+// from it and from the aggregate rule result.
+func compareBaseline(p *result.Policy, expected string) {
+	if expected == "" {
+		return
+	}
+	p.Expected, p.Baseline, p.Report = expected, "differs", "mismatch"
+	if expected != p.Identity {
+		return
+	}
+	p.Baseline = "equal"
+	switch p.RuleResult {
+	case "violated":
+		p.Report = "policy_violation"
+	case "indeterminate":
+		p.Report = "indeterminate"
+	default:
+		p.Report = "clean_match"
+	}
+}
+
+// P22, Q8, V14: a mismatch carries both digests as its fact and no rule ID.
+// It is compared only when rule evaluation produced a policy record, so the
+// diagnostic and the record's report always agree.
+func (c *checkRun) baselineMismatch() []diag.Occurrence {
+	if c.expected == "" || c.policy == nil || c.ruleSetID == "" || c.expected == c.ruleSetID {
+		return nil
+	}
+	o := inputError("RULE.0003", "not_observable",
+		"The effective policy identity "+c.ruleSetID+" differs from the expected "+c.expected+".")
+	o[0].Fact = []string{"expected", c.expected, "identity", c.ruleSetID}
+	return o
 }

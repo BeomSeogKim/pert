@@ -45,18 +45,36 @@ func TestMilestoneLocks(t *testing.T) {
 	}
 }
 
+// milestonePolicy is the P18 identity of the milestone policy, shared by
+// the clean and the mutant package.
+const milestonePolicy = "sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"
+
 // P16, V14–V16, V19–V20, V25: compare check's compact text through the
 // same renderer used by the command, including the fixtures' diagnostics.
+// P19, P22: the --expect-policy cases add a match, a mismatch on each
+// package and a malformed digest; without the option the report is
+// no_baseline and the outcome is unchanged.
 func TestMilestoneAcceptance(t *testing.T) {
 	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
-	for _, name := range []string{"clean", "mutant"} {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(milestoneDir, "expected", name+".txt")
+	other := "sha256:" + strings.Repeat("0", 64)
+	for _, tc := range []struct {
+		name, dir string
+		args      []string
+	}{
+		{"clean", "clean", nil},
+		{"mutant", "mutant", nil},
+		{"clean-match", "clean", []string{"--expect-policy", milestonePolicy}},
+		{"clean-mismatch", "clean", []string{"--expect-policy", other}},
+		{"mutant-mismatch", "mutant", []string{"--config", "debug", "--expect-policy", other}},
+		{"clean-malformed", "clean", []string{"--expect-policy", "sha256:" + strings.ToUpper(milestonePolicy[len("sha256:"):])}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(milestoneDir, "expected", tc.name+".txt")
 			want, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := Check(filepath.Join(milestoneDir, name))
+			r := Check(filepath.Join(milestoneDir, tc.dir), tc.args...)
 			var got bytes.Buffer
 			if err := r.WriteText(&got); err != nil {
 				t.Fatal(err)
