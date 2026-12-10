@@ -93,6 +93,7 @@ const (
 	MakeStruct     // Args are the fields in declaration order (T15)
 	Field          // the field of Args[0] reached by the field indices Fields
 	StoreField     // Args[0] -> the field of Slot reached by Fields
+	CallIndirect   // call through the C callback pointer Args[0] with Args[1:] (A23, Y11)
 )
 
 // Op is one operation. Result is nil when the operation has no value.

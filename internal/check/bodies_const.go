@@ -113,6 +113,12 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		}
 	case *syntax.BinaryExpr:
 		return c.evalLengthBinary(e, want, active)
+	case *syntax.LayoutExpr:
+		// T29: a layout query is a constant of the target (T17).
+		if t := c.typeOf(e.Type); layoutDefined(t, e, c.ptrBits) {
+			n := new(big.Int).SetUint64(LayoutValue(c.info, e, c.ptrBits))
+			return c.lengthRange(e, n, bodySize, false)
+		}
 	case *syntax.TypedCallExpr:
 		if b, ok := c.info.Uses[e.Head].(*Builtin); ok && b.Name() == "convert" && len(e.TArgs) == 1 && len(e.Args) == 1 {
 			target := c.lengthHint(e)

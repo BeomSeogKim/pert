@@ -50,6 +50,8 @@ func (e *emitter) operation(op *ir.Op) {
 		e.emitValue(result, "%s", resizeInteger(valueName(arg), integerWidth(arg.Type), integerWidth(op.Result.Type), types.IsSigned(arg.Type)))
 	case ir.Call:
 		e.call(op, result)
+	case ir.CallIndirect:
+		e.callIndirect(op, result)
 	case ir.Intrinsic:
 		e.intrinsic(op, result, typ)
 	case ir.MakeVariant:
@@ -227,6 +229,14 @@ func (e *emitter) call(op *ir.Op, result string) {
 	fn := e.funcs[op.Callee]
 	if fn == nil {
 		e.fail("unknown callee %q", op.Callee)
+		return
+	}
+	if cABI(fn) {
+		params := make([]types.Type, len(fn.Params))
+		for i, p := range fn.Params {
+			params[i] = p.Type
+		}
+		e.cCall(symbol(fn), params, fn.Result, op.Args, result)
 		return
 	}
 	var args []string

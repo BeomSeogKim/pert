@@ -54,6 +54,7 @@ type bodyChecker struct {
 	result  types.Type
 	loops   int
 	target  string // G10, I19: the target whose constants evaluation reads, or ""
+	trusted bool   // the body being checked is @trusted (A11)
 }
 
 var (
@@ -72,6 +73,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		}
 		c.setParams(d.Params, f.Type)
 		c.result = f.Type.Result
+		c.trusted = hasAttr(d.Attrs, "trusted")
 		if d.Body == nil {
 			return
 		}
@@ -88,6 +90,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		}
 	case *syntax.ConstDecl:
 		c.result = nil
+		c.trusted = false
 		if k, ok := c.info.Defs[d.Name].(*Const); ok {
 			c.expect(d.Value, k.Type, "TYPE.0001")
 			c.finishBodyTypes(d.Value)
@@ -340,14 +343,34 @@ func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string)
 		return true
 	}
 	if code == "TYPE.0001" {
-		_, wantFunc := want.(*types.Func)
-		_, gotFunc := got.(*types.Func)
-		if wantFunc && gotFunc {
-			code = "TYPE.0021" // T25
+		wantC, wantOther := pointerConvention(want)
+		gotC, gotOther := pointerConvention(got)
+		switch {
+		case wantC && gotOther || gotC && wantOther:
+			code = "ABI.0002" // A19, A23, Y11
+		case wantOther && gotOther:
+			_, wantFunc := want.(*types.Func)
+			_, gotFunc := got.(*types.Func)
+			if wantFunc && gotFunc {
+				code = "TYPE.0021" // T25
+			}
 		}
 	}
 	c.report(code, sp, fmt.Sprintf("expected %s, found %s", want, got))
 	return false
+}
+
+// pointerConvention tells a C callback pointer type (c) from the two
+// conventions A19 keeps distinct from it: a Pert function value and a
+// data pointer (other).
+func pointerConvention(t types.Type) (c, other bool) {
+	switch t := t.(type) {
+	case *types.Func:
+		return t.C, !t.C
+	case *types.RawPtr:
+		return false, true
+	}
+	return false, false
 }
 
 // T12, T25: check the view shape here. Storage provenance is enforced by

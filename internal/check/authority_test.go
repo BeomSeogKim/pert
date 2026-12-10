@@ -107,7 +107,30 @@ func TestAuthorityCSignatures(t *testing.T) {
 		{"integer-repr enum", `@repr(u8) enum E { A = 0 } @export("f") fn f(x: E) {}`, []string{"ABI.0001"}},
 		{"native result", `@export("f") fn f() -> Option<u8> { return None; }`, []string{"ABI.0001"}},
 		{"native function value", `@export("f") fn f(g: fn(u8) -> u8) {}`, []string{"ABI.0001"}},
-		{"C callback outside the milestone ABI", `@export("f") fn f(g: extern(C) fn(u8) -> u8) {}`, []string{"ABI.0001"}},
+		{"C callback", `@export("f") fn f(g: extern(C) fn(u8) -> u8) {}`, nil},
+		{"C callback taking and returning a C struct", `
+			@repr(C) struct S { a: f64, b: [f64; 3] }
+			@export("f") fn f(g: extern(C) fn(S, u32) -> S) {}
+		`, nil},
+		{"C callback with a borrow mode", `@export("f") fn f(g: extern(C) fn(read u8)) {}`, []string{"ABI.0001"}},
+		{"C callback with a bool parameter", `fn f(g: extern(C) fn(bool)) {}`, []string{"ABI.0001"}},
+		{"C callback with a native result", `fn f(g: extern(C) fn() -> Option<u8>) {}`, []string{"ABI.0001"}},
+		{"empty C struct", `@repr(C) struct S {} @export("f") fn f(s: S) {}`, []string{"ABI.0001"}},
+		{"C struct of every permitted field", `
+			@repr(C) struct Inner { x: u8 }
+			@repr(C) struct S { a: i8, b: u16, c: i32, d: u64, e: isize, f: usize, g: f32, h: f64,
+				i: extern(C) fn(u8), j: Inner, k: [Inner; 2], l: [[u32; 2]; 3] }
+		`, nil},
+		{"C struct fields without a C layout", `
+			struct Native { x: u8 }
+			@repr(C) struct Empty {}
+			enum E { A }
+			@repr(C) struct S { a: bool, b: char, c: Native, d: Empty, e: [u8; 0], f: E,
+				g: fn(u8), h: Option<u8>, i: View<Bytes> from static, j: () }
+		`, []string{"TYPE.0011", "TYPE.0011", "TYPE.0011", "TYPE.0011", "TYPE.0011", "TYPE.0011",
+			"TYPE.0011", "TYPE.0011", "TYPE.0011", "TYPE.0011"}},
+		{"C struct by-value cycle", `@repr(C) struct A { b: B } @repr(C) struct B { a: A }`, []string{"TYPE.0011", "TYPE.0011"}},
+		{"native struct may hold anything", `struct S { a: bool, b: () }`, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

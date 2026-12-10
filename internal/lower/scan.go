@@ -75,7 +75,7 @@ func (b *builder) scan(node any) {
 			b.unsupported(n.Sp, "%s literal", n.Kind)
 		}
 	case *syntax.PathExpr:
-		if _, ok := b.info.Types[n].(*types.Func); ok {
+		if f, ok := b.info.Types[n].(*types.Func); ok && !f.C {
 			b.unsupported(n.Sp, "first-class function value")
 		}
 	case *syntax.UnaryExpr:
@@ -99,7 +99,11 @@ func (b *builder) scan(node any) {
 			}
 		case *check.Func, *check.VariantObj, *check.TypeObj:
 		default:
-			b.unsupported(n.Sp, "indirect call")
+			if f, ok := b.info.Types[n.Fun].(*types.Func); ok && f.C {
+				b.scan(n.Fun) // A23: a call through a C callback pointer
+			} else {
+				b.unsupported(n.Sp, "indirect call")
+			}
 		}
 		for _, arg := range n.Args {
 			b.scan(arg.X)

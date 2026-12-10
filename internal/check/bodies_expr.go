@@ -59,6 +59,8 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 		return c.matchExpr(e, want)
 	case *syntax.MoveExpr:
 		return c.moveExpr(e, want)
+	case *syntax.LayoutExpr:
+		return c.layoutExpr(e)
 	case *syntax.ArmReturn:
 		c.returnValue(e.Value, e.Sp)
 		return bodyNever

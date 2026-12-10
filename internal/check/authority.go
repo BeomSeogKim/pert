@@ -1,6 +1,8 @@
 package check
 
 import (
+	"fmt"
+
 	"pert/internal/diag"
 	"pert/internal/source"
 	"pert/internal/syntax"
@@ -52,6 +54,7 @@ func (c *authorityChecker) decl(decl syntax.Decl) {
 		}
 		c.signature(d.Params, d.Result, true, true)
 	case *syntax.StructDecl:
+		c.reprC(d)
 		for _, f := range d.Fields {
 			c.typ(f.Type, false)
 		}
@@ -97,11 +100,68 @@ func isCABIType(t types.Type, result bool) bool {
 			t.Kind == types.F32 || t.Kind == types.F64 || (result && t.Kind == types.Unit)
 	case *types.RawPtr:
 		return true
+	case *types.Func:
+		return t.C
 	case *types.Named:
-		if d, ok := t.Obj.Decl.(*syntax.StructDecl); ok {
-			a := findAttr(d.Attrs, "repr")
-			return a != nil && reprForm(a) == 'C'
+		// T16: an empty struct has no C layout; a struct with a field
+		// without one already has TYPE.0011.
+		return isReprC(t) && len(t.Obj.Fields) > 0
+	}
+	return false
+}
+
+// isReprC reports whether t is a @repr(C) struct (T16).
+func isReprC(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	if !ok {
+		return false
+	}
+	d, ok := n.Obj.Decl.(*syntax.StructDecl)
+	if !ok {
+		return false
+	}
+	a := findAttr(d.Attrs, "repr")
+	return a != nil && reprForm(a) == 'C'
+}
+
+// T16, A19: each field of a @repr(C) struct is an A19 integer, float, data
+// pointer or C callback pointer, a nested nonempty @repr(C) struct, or a
+// positive-length array of these, through finite by-value layouts.
+func (c *authorityChecker) reprC(d *syntax.StructDecl) {
+	obj, ok := c.info.Defs[d.Name].(*TypeObj)
+	if !ok || obj.Named == nil || !isReprC(obj.Named) {
+		return
+	}
+	fields := obj.Named.Obj.Fields
+	for i, f := range d.Fields {
+		if i < len(fields) && !cField(fields[i].Type, map[*types.TypeName]bool{obj.Named.Obj: true}) {
+			c.report("TYPE.0011", f.Sp, fmt.Sprintf("field %s of type %s has no C-compatible layout", f.Name.Name, fields[i].Type))
 		}
+	}
+}
+
+func cField(t types.Type, enclosing map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Basic:
+		return t.Kind == types.Invalid || types.IsInteger(t) || t.Kind == types.F32 || t.Kind == types.F64
+	case *types.RawPtr:
+		return true
+	case *types.Func:
+		return t.C
+	case *types.Array:
+		return t.Len > 0 && cField(t.Elem, enclosing)
+	case *types.Named:
+		if !isReprC(t) || len(t.Obj.Fields) == 0 || enclosing[t.Obj] {
+			return false
+		}
+		enclosing[t.Obj] = true
+		defer delete(enclosing, t.Obj)
+		for _, f := range t.Obj.Fields {
+			if !cField(f.Type, enclosing) {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -138,7 +198,19 @@ func (c *authorityChecker) typ(t syntax.Type, allowRaw bool) {
 		c.expr(t.Len)
 	case *syntax.FnType:
 		for _, p := range t.Params {
+			if t.Kind == syntax.ExternCFn {
+				// Y11: by value, without a mode, each type under A19.
+				switch {
+				case p.Mode != syntax.NoMode:
+					c.report("ABI.0001", p.Sp, "C callback parameter cannot use a Pert borrow mode")
+				case !isCABIType(c.info.TypeOf[p.Type], false):
+					c.report("ABI.0001", p.Sp, "C callback parameter type has no C ABI representation")
+				}
+			}
 			c.typ(p.Type, allowRaw)
+		}
+		if t.Kind == syntax.ExternCFn && t.Result != nil && !isCABIType(c.info.TypeOf[t.Result], true) {
+			c.report("ABI.0001", authorityTypeSpan(t.Result), "C callback result type has no C ABI representation")
 		}
 		c.typ(t.Result, allowRaw)
 	}

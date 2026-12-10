@@ -217,7 +217,7 @@ func (c *typeChecker) view(t *syntax.NamedType, seq types.Type) types.Type {
 
 // T25: a function type keeps modes, the result and the noalloc contract.
 func (c *typeChecker) function(t *syntax.FnType) types.Type {
-	f := &types.Func{Noalloc: t.Kind == syntax.NoallocFn, Result: types.Typ[types.Unit]}
+	f := &types.Func{Noalloc: t.Kind == syntax.NoallocFn, C: t.Kind == syntax.ExternCFn, Result: types.Typ[types.Unit]}
 	for _, param := range t.Params {
 		f.Params = append(f.Params, types.Param{Mode: param.Mode, Type: c.typeOf(param.Type)})
 	}

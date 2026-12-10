@@ -94,7 +94,7 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 	case *syntax.TryExpr:
 		b.unsupported(e.Sp, "try expression")
 	case *syntax.LayoutExpr:
-		b.unsupported(e.Sp, "%s layout expression", e.Op)
+		return b.layout(e, e.Sp)
 	case *syntax.MoveExpr:
 		// O1, O4: a move transfers the place's current value; the
 		// ownership pass has already ended the source's initialization.
@@ -152,6 +152,8 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 			}
 		case *syntax.UnitExpr:
 			return b.constant(unit, "()", site)
+		case *syntax.LayoutExpr:
+			return b.layout(e, site)
 		case *syntax.PathExpr:
 			switch ref := b.use(e.Path).(type) {
 			case *check.Const:
@@ -164,6 +166,12 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 		b.unsupported(site, "initializer of constant %s", obj.Name())
 		return nil
 	}
+}
+
+// T17, K12: a layout query is a usize constant of the target; every v0
+// target has 64-bit pointers and usize (G1).
+func (b *builder) layout(e *syntax.LayoutExpr, site source.Span) *ir.Value {
+	return b.constant(size, strconv.FormatUint(check.LayoutValue(b.info, e, 64), 10), site)
 }
 
 var binaryOps = map[string]ir.OpKind{
@@ -305,7 +313,7 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 }
 
 // I1, I5: resolve the direct callee first, then lower arguments in source
-// order. The milestone IR has no first-class or indirect call operation.
+// order. The only indirect call is through a C callback pointer.
 func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	if _, ok := b.object(e.Fun).(*check.TypeObj); ok {
 		return b.construct(e, t)
@@ -333,6 +341,18 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	case *check.Builtin:
 		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
 	default:
+		// A23, Y11: a call through a C callback pointer value.
+		if f, ok := b.info.Types[e.Fun].(*types.Func); ok && f.C {
+			callee := b.expr(e.Fun)
+			if !b.live() {
+				return nil
+			}
+			args := b.arguments(e.Args, false, nil)
+			if !b.live() {
+				return nil
+			}
+			return b.emit(ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}, t, e.Sp)
+		}
 		b.unsupported(e.Sp, "indirect call")
 		return nil
 	}

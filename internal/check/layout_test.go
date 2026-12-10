@@ -1,0 +1,76 @@
+package check
+
+import (
+	"testing"
+
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// T15, T16, T32: sizes and alignments on a 64-bit v0 target, and the
+// offsets of T17.
+func TestLayout(t *testing.T) {
+	prog := program(t, map[string]string{"app::a": `
+		@repr(C) struct S { a: u8, b: u64, c: u16 }
+		struct Empty {}
+		struct Cycle { c: Cycle }
+		@repr(u32) enum R { A = 1 }
+		enum E { A, B }
+		enum P { A(u8) }
+	`})
+	Collect(prog)
+	Resolve(prog)
+	DeclTypes(prog)
+	named := map[string]types.Type{}
+	for _, d := range prog.Packages[0].Modules[0].File.Decls {
+		var id *syntax.Ident
+		switch d := d.(type) {
+		case *syntax.StructDecl:
+			id = d.Name
+		case *syntax.EnumDecl:
+			id = d.Name
+		}
+		named[id.Name] = prog.Info.Defs[id].(*TypeObj).Named
+	}
+	u8, u64 := types.Typ[types.U8], types.Typ[types.U64]
+	cases := []struct {
+		name        string
+		t           types.Type
+		size, align uint64
+		state       LayoutState
+	}{
+		{"C struct", named["S"], 24, 8, Sized},
+		{"empty struct", named["Empty"], 0, 1, Sized},
+		{"by-value cycle", named["Cycle"], 0, 0, Unsized},
+		{"repr enum", named["R"], 4, 4, Sized},
+		{"native enum", named["E"], 1, 1, Sized},
+		{"payload enum", named["P"], 0, 0, Unsupported},
+		{"unit", types.Typ[types.Unit], 0, 1, Sized},
+		{"never", types.Typ[types.Never], 0, 1, Sized},
+		{"char", types.Typ[types.Char], 4, 4, Sized},
+		{"bool", types.Typ[types.Bool], 1, 1, Sized},
+		{"usize", types.Typ[types.Usize], 8, 8, Sized},
+		{"text", types.Typ[types.Text], 0, 0, Unsized},
+		{"bytes", &types.Slice{Elem: u8}, 0, 0, Unsized},
+		{"view", &types.View{Seq: &types.Slice{Elem: u8}}, 16, 8, Sized},
+		{"empty array", &types.Array{Elem: u64, Len: 0}, 0, 8, Sized},
+		{"array of structs", &types.Array{Elem: named["S"], Len: 3}, 72, 8, Sized},
+		{"array beyond usize", &types.Array{Elem: u64, Len: 1 << 61}, 0, 0, Unsized},
+		{"option", &types.Option{Elem: types.Typ[types.U32]}, 8, 4, Sized},
+		{"result", &types.Result{Ok: u8, Err: u64}, 16, 8, Sized},
+		{"raw pointer", &types.RawPtr{Elem: u8}, 8, 8, Sized},
+		{"C callback", &types.Func{C: true, Result: types.Typ[types.Unit]}, 8, 8, Sized},
+		{"invalid", types.Typ[types.Invalid], 0, 0, Unknown},
+	}
+	for _, tc := range cases {
+		size, align, state := Layout(tc.t, 64)
+		if size != tc.size || align != tc.align || state != tc.state {
+			t.Errorf("%s: got %d, %d, %d; want %d, %d, %d", tc.name, size, align, state, tc.size, tc.align, tc.state)
+		}
+	}
+	for i, want := range []uint64{0, 8, 16} {
+		if got, state := FieldOffset(named["S"].(*types.Named), i, 64); got != want || state != Sized {
+			t.Errorf("offset of field %d: got %d (%d), want %d", i, got, state, want)
+		}
+	}
+}

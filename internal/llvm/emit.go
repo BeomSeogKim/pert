@@ -77,6 +77,8 @@ type emitter struct {
 	temps      int
 	labels     int
 	structs    map[*types.TypeName]bool // structs whose layout is being printed
+	allocas    strings.Builder          // C ABI temporaries, at the top of the entry block
+	sret       string                   // the sret parameter of a C ABI function, or ""
 	err        error
 }
 
@@ -163,6 +165,10 @@ func (e *emitter) storageType(t types.Type) string {
 		}
 	case *types.RawPtr:
 		return "ptr"
+	case *types.Func:
+		if t.C {
+			return "ptr" // A19, Y11: a C callback pointer
+		}
 	case *types.Array:
 		return fmt.Sprintf("[%d x %s]", t.Len, e.storageType(t.Elem))
 	case *types.View, *types.Slice:
@@ -219,12 +225,11 @@ func (e *emitter) structType(t *types.Named) string {
 
 func cABI(fn *ir.Func) bool { return fn.CABI || fn.Extern || fn.Exported != "" }
 
-// I17, A18-A20: only the scalar ABI subset is lowered here. The card's
-// bool lowering uses the same extension attribute as Darwin C _Bool.
-func (e *emitter) abiAttr(t types.Type, fn *ir.Func) string {
-	if !cABI(fn) {
-		return ""
-	}
+// I17, A18-A20: cAttr gives the extension attribute of a scalar or
+// pointer C ABI type; cClass says how a @repr(C) struct crosses (T16).
+// The card's bool lowering uses the same extension attribute as Darwin C
+// _Bool.
+func (e *emitter) cAttr(t types.Type) string {
 	if width := integerWidth(t); width != 0 {
 		if width < 32 {
 			if types.IsSigned(t) {
@@ -234,37 +239,41 @@ func (e *emitter) abiAttr(t types.Type, fn *ir.Func) string {
 		}
 		return ""
 	}
-	if b, ok := t.(*types.Basic); ok {
-		switch b.Kind {
+	switch t := t.(type) {
+	case *types.Basic:
+		switch t.Kind {
 		case types.Bool:
 			return "zeroext"
 		case types.F32, types.F64:
 			return ""
 		}
+	case *types.RawPtr:
+		return ""
+	case *types.Func:
+		if t.C {
+			return ""
+		}
 	}
-	if _, ok := t.(*types.RawPtr); !ok {
-		e.fail("unsupported C ABI type %v", t)
-	}
+	e.fail("unsupported C ABI type %v", t)
 	return ""
 }
 
 func (e *emitter) resultType(fn *ir.Func) string {
+	if cABI(fn) {
+		typ, _ := e.cResult(fn.Result)
+		return typ
+	}
 	if fn.Result == nil || unit(fn.Result) {
 		return "void"
 	}
-	typ := e.storageType(fn.Result)
-	if attr := e.abiAttr(fn.Result, fn); attr != "" {
-		return attr + " " + typ
-	}
-	return typ
+	return e.storageType(fn.Result)
 }
 
 func (e *emitter) parameterType(t types.Type, fn *ir.Func) string {
-	typ := e.storageType(t)
-	if attr := e.abiAttr(t, fn); attr != "" {
-		return typ + " " + attr
+	if cABI(fn) {
+		return e.cParam(t)
 	}
-	return typ
+	return e.storageType(t)
 }
 
 func symbol(fn *ir.Func) string {
@@ -294,6 +303,17 @@ func quoteSymbol(name string) string { return `@"` + llvmBytes(name) + `"` }
 func (e *emitter) function(out *strings.Builder) {
 	fn := e.fn
 	var params []string
+	var prologue strings.Builder
+	e.code = &prologue
+	if cABI(fn) {
+		if _, sret := e.cResult(fn.Result); sret != "" {
+			e.sret = "%sret"
+			if !fn.Extern {
+				sret += " " + e.sret
+			}
+			params = append(params, sret)
+		}
+	}
 	for _, param := range fn.Params {
 		if !hasValue(param) {
 			if cABI(fn) {
@@ -303,7 +323,16 @@ func (e *emitter) function(out *strings.Builder) {
 		}
 		decl := e.parameterType(param.Type, fn)
 		if !fn.Extern {
-			decl += " " + valueName(param)
+			name := valueName(param)
+			if cABI(fn) {
+				if pass, abi := e.cClass(param.Type, false); pass != cDirect {
+					// T16: rebuild the struct value from its C ABI form.
+					raw := name + ".c"
+					e.fromC(name, raw, param.Type, pass, abi)
+					name = raw
+				}
+			}
+			decl += " " + name
 		}
 		params = append(params, decl)
 	}
@@ -347,6 +376,9 @@ func (e *emitter) function(out *strings.Builder) {
 		fmt.Fprintf(out, "%s:\n", blockName(b))
 		if i > 0 {
 			e.phis(out, b)
+		} else {
+			out.WriteString(e.allocas.String())
+			out.WriteString(prologue.String())
 		}
 		out.WriteString(bodies[i].String())
 	}
@@ -404,10 +436,23 @@ func (e *emitter) terminator(term ir.Term) {
 	case *ir.Switch:
 		e.switchTerm(t)
 	case *ir.Return:
-		if hasValue(t.Value) {
-			e.line("ret %s %s", e.storageType(t.Value.Type), valueName(t.Value))
-		} else {
+		switch {
+		case !hasValue(t.Value):
 			e.line("ret void")
+		case !cABI(e.fn):
+			e.line("ret %s %s", e.storageType(t.Value.Type), valueName(t.Value))
+		default:
+			typ := t.Value.Type
+			pass, abi := e.cClass(typ, true)
+			switch pass {
+			case cDirect:
+				e.line("ret %s %s", e.storageType(typ), valueName(t.Value))
+			case cIndirect:
+				e.line("store %s %s, ptr %s", e.storageType(typ), valueName(t.Value), e.sret)
+				e.line("ret void")
+			default:
+				e.line("ret %s %s", abi, e.toC(valueName(t.Value), typ, pass, abi))
+			}
 		}
 	case *ir.Trap:
 		e.trap(t.Kind, t.Site)

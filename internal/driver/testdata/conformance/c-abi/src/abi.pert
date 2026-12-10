@@ -1,0 +1,301 @@
+// T16, A19: @repr(C) structs by value and by pointer, the layout queries
+// of T17 and C callback pointers (A23, Y11) across the C boundary of
+// aarch64-apple-darwin; harness.c declares the same C types.
+@repr(C)
+struct Small {
+    a: u8,
+    b: u16,
+    c: u32
+}
+
+@repr(C)
+struct Odd {
+    a: u8,
+    b: u8,
+    c: u8
+}
+
+@repr(C)
+struct Mid {
+    a: u64,
+    b: u8
+}
+
+@repr(C)
+struct Mixed {
+    f: f32,
+    i: i32
+}
+
+@repr(C)
+struct Floats {
+    x: f32,
+    y: f32,
+    z: f32
+}
+
+@repr(C)
+struct Doubles {
+    v: [f64; 2],
+    w: f64,
+    u: f64
+}
+
+@repr(C)
+struct Big {
+    a: u64,
+    b: u64,
+    c: u32,
+    d: [u8; 5]
+}
+
+@repr(C)
+struct Nested {
+    s: Small,
+    t: i8,
+    cb: extern(C) fn(u32) -> u32,
+    arr: [i16; 3]
+}
+
+const BIG_SIZE: usize = sizeof(Big);
+
+// C calls Pert with structs by value in each ABI class.
+@export("p_small")
+fn small(s: Small, k: u32) -> Small {
+    return Small(a: s.a + 1, b: s.b + 2, c: s.c + k);
+}
+
+@export("p_odd")
+fn odd(o: Odd) -> Odd {
+    return Odd(a: o.c, b: o.a, c: o.b);
+}
+
+@export("p_mid")
+fn mid(m: Mid, n: Mid) -> Mid {
+    return Mid(a: m.a + n.a, b: m.b ^ n.b);
+}
+
+@export("p_mixed")
+fn mixed(m: Mixed) -> Mixed {
+    return Mixed(f: m.f, i: m.i - 1);
+}
+
+@export("p_floats")
+fn floats(f: Floats) -> Floats {
+    return Floats(x: f.z, y: f.x, z: f.y);
+}
+
+@export("p_doubles")
+fn doubles(d: Doubles) -> Doubles {
+    return Doubles(v: copy(d.v), w: d.u, u: d.w);
+}
+
+@export("p_big")
+fn big(b: Big, k: u64) -> Big {
+    return Big(a: b.b, b: b.a + k, c: b.c, d: copy(b.d));
+}
+
+@export("p_nested")
+fn nested(n: Nested) -> Nested {
+    return Nested(s: small(copy(n.s), 1), t: n.t, cb: n.cb, arr: copy(n.arr));
+}
+
+// Registers run out: the later structs go on the stack.
+@export("p_many")
+fn many(a: Mid, b: Mid, c: Mid, d: Mid, e: Small, f: Doubles, g: Doubles, h: Floats, i: Big, j: Odd)
+    -> Big {
+    return Big(
+        a: a.a + b.a + c.a + d.a + convert<u64>(e.c) + i.a,
+        b: convert<u64>(j.c),
+        c: convert<u32>(d.b),
+        d: copy(i.d)
+    );
+}
+
+@export("p_many_floats")
+fn many_floats(
+    a: Mid,
+    b: Mid,
+    c: Mid,
+    d: Mid,
+    e: Small,
+    f: Doubles,
+    g: Doubles,
+    h: Floats,
+    i: Big,
+    j: Odd
+)
+    -> Floats {
+    return move(h);
+}
+
+// Pert calls C with structs by value.
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_make_big") fn c_make_big(seed: u32) -> Big;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_take") fn c_take(s: Small, o: Odd, m: Mid, x: Mixed, f: Floats, d: Doubles, b: Big)
+    -> u64;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_floats") fn c_floats(f: Floats) -> Floats;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_mid") fn c_mid(m: Mid) -> Mid;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_odd") fn c_odd(o: Odd) -> Odd;
+
+@trusted("c_make_big has no precondition")
+@export("p_via_c_big")
+fn via_c_big(seed: u32) -> Big {
+    return c_make_big(seed);
+}
+
+@trusted("c_take has no precondition")
+@export("p_via_c_take")
+fn via_c_take(s: Small, o: Odd, m: Mid, x: Mixed, f: Floats, d: Doubles, b: Big) -> u64 {
+    return c_take(move(s), move(o), move(m), move(x), move(f), move(d), move(b));
+}
+
+@trusted("c_floats has no precondition")
+@export("p_via_c_floats")
+fn via_c_floats(f: Floats) -> Floats {
+    return c_floats(move(f));
+}
+
+@trusted("c_mid has no precondition")
+@export("p_via_c_mid")
+fn via_c_mid(m: Mid) -> Mid {
+    return c_mid(move(m));
+}
+
+@trusted("c_odd has no precondition")
+@export("p_via_c_odd")
+fn via_c_odd(o: Odd) -> Odd {
+    return c_odd(move(o));
+}
+
+// Structs by pointer: Pert lends C a pointer to its own storage, and
+// forwards a pointer C supplied.
+@unsafe_call("p designates a live Big")
+@authority(none)
+extern(C, "c_read_big") fn c_read_big(p: RawPtr<Big>) -> u64;
+
+@trusted("the array outlives the call and C only reads it")
+@export("p_big_by_pointer")
+fn big_by_pointer(b: Big) -> u64 {
+    let arr = [move(b)];
+    return c_read_big(raw_data(arr[..]));
+}
+
+@trusted("forwards the caller's obligation")
+@unsafe_call("p designates a live Big")
+@export("p_forward_pointer")
+fn forward_pointer(p: RawPtr<Big>) -> u64 {
+    return c_read_big(p);
+}
+
+@unsafe_call("none")
+@export("p_identity_pointer")
+fn identity_pointer(p: RawPtr<Big>) -> RawPtr<Big> {
+    return p;
+}
+
+// C callback pointers called from Pert.
+@trusted("cb is a C function of this type")
+@export("p_apply")
+fn apply(cb: extern(C) fn(u32) -> u32, x: u32) -> u32 {
+    return cb(x) + 1;
+}
+
+@trusted("cb is a C function of this type")
+@export("p_apply_structs")
+fn apply_structs(cb: extern(C) fn(Small, Floats, Big) -> Big, s: Small, f: Floats, b: Big) -> Big {
+    return cb(move(s), move(f), move(b));
+}
+
+@trusted("n.cb is a C function of this type")
+@export("p_apply_field")
+fn apply_field(n: Nested, x: u32) -> u32 {
+    return n.cb(x);
+}
+
+@export("p_identity_callback")
+fn identity_callback(cb: extern(C) fn(u32) -> u32) -> extern(C) fn(u32) -> u32 {
+    return cb;
+}
+
+@export("p_twice")
+fn twice(x: u32) -> u32 {
+    return x * 2;
+}
+
+// C callback pointers handed to C, which calls them.
+@unsafe_call("cb is a C function of this type")
+@authority(none)
+extern(C, "c_invoke") fn c_invoke(cb: extern(C) fn(u32) -> u32, x: u32) -> u32;
+
+@unsafe_call("n.cb is a C function of this type")
+@authority(none)
+extern(C, "c_invoke_nested") fn c_invoke_nested(n: Nested, x: u32) -> u32;
+
+@trusted("cb is a C function of this type")
+@export("p_invoke_in_c")
+fn invoke_in_c(cb: extern(C) fn(u32) -> u32, x: u32) -> u32 {
+    return c_invoke(cb, x);
+}
+
+@trusted("cb is a C function of this type")
+@export("p_invoke_nested_in_c")
+fn invoke_nested_in_c(cb: extern(C) fn(u32) -> u32, x: u32) -> u32 {
+    return c_invoke_nested(Nested(s: Small(a: 1, b: 2, c: 3), t: -4, cb: cb, arr: [5, 6, 7]), x);
+}
+
+// T17: the layout queries, compared with C's sizeof, _Alignof and offsetof.
+@export("p_layout")
+fn layout(i: u32) -> usize {
+    return match i {
+        0 => sizeof(Small),
+        1 => alignof(Small),
+        2 => offsetof(Small, b),
+        3 => offsetof(Small, c),
+        4 => sizeof(Odd),
+        5 => alignof(Odd),
+        6 => offsetof(Odd, c),
+        7 => sizeof(Mid),
+        8 => alignof(Mid),
+        9 => offsetof(Mid, b),
+        10 => sizeof(Mixed),
+        11 => alignof(Mixed),
+        12 => offsetof(Mixed, i),
+        13 => sizeof(Floats),
+        14 => alignof(Floats),
+        15 => offsetof(Floats, z),
+        16 => sizeof(Doubles),
+        17 => alignof(Doubles),
+        18 => offsetof(Doubles, u),
+        19 => BIG_SIZE,
+        20 => alignof(Big),
+        21 => offsetof(Big, c),
+        22 => offsetof(Big, d),
+        23 => sizeof(Nested),
+        24 => alignof(Nested),
+        25 => offsetof(Nested, t),
+        26 => offsetof(Nested, cb),
+        27 => offsetof(Nested, arr),
+        28 => sizeof(extern(C) fn(u32) -> u32),
+        29 => alignof(extern(C) fn(u32) -> u32),
+        30 => sizeof([Small; 3]),
+        31 => alignof(i8),
+        32 => sizeof(usize),
+        33 => sizeof(f64),
+        34 => alignof(u16),
+        _ => 0xffff
+    };
+}

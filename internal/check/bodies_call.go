@@ -44,11 +44,20 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		for _, a := range e.Args {
 			c.expr(a.X, invalid)
 		}
+		if _, raw := t.(*types.RawPtr); raw {
+			// A19, A23: a data pointer is not a C callback pointer.
+			c.report("ABI.0002", bodySpan(e.Fun), fmt.Sprintf("call requires a function or C callback pointer, found %s", t))
+			return invalid
+		}
 		if t != invalid && t != bodyNever {
 			c.report("TYPE.0001", bodySpan(e.Fun), fmt.Sprintf("call requires a function, found %s", t))
 			return invalid
 		}
 		return t
+	}
+	if f.C && !c.trusted {
+		// A13, I10: a call through a C callback pointer is a foreign call.
+		c.report("AUTH.0008", e.Sp, "call through a C callback pointer requires a trusted body")
 	}
 
 	result := f.Result

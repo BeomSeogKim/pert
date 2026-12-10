@@ -150,11 +150,13 @@ type Param struct {
 	Type Type
 }
 
-// Func is a function type (T25).
+// Func is a function type (T25), or with C set a C callback pointer type
+// extern(C) fn(...), distinct from every Pert function type (A19, Y11).
 type Func struct {
 	Params  []Param
 	Result  Type
 	Noalloc bool // a required contract (C1)
+	C       bool // extern(C) fn(...)
 }
 
 func (f *Func) String() string {
@@ -169,6 +171,9 @@ func (f *Func) String() string {
 	s := "fn(" + strings.Join(ps, ", ") + ") -> " + f.Result.String()
 	if f.Noalloc {
 		s = "noalloc " + s
+	}
+	if f.C {
+		s = "extern(C) " + s
 	}
 	return s
 }
@@ -249,7 +254,7 @@ func Identical(a, b Type) bool {
 		return ok && Identical(x.Elem, y.Elem)
 	case *Func:
 		y, ok := b.(*Func)
-		if !ok || x.Noalloc != y.Noalloc || len(x.Params) != len(y.Params) || !Identical(x.Result, y.Result) {
+		if !ok || x.Noalloc != y.Noalloc || x.C != y.C || len(x.Params) != len(y.Params) || !Identical(x.Result, y.Result) {
 			return false
 		}
 		for i := range x.Params {
