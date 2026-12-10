@@ -1,0 +1,274 @@
+package check
+
+import (
+	"maps"
+	"sort"
+
+	"pert/internal/diag"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// Ownership checks moves, initialization and parameter modes of every
+// body after Bodies, for the subset Bodies accepts.
+func Ownership(prog *Program) []diag.Occurrence {
+	var ds []diag.Occurrence
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			start := len(ds)
+			for _, decl := range mod.File.Decls {
+				fn, ok := decl.(*syntax.FnDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				c := ownershipChecker{
+					info:     prog.Info,
+					state:    make(ownershipState),
+					borrowed: make(map[Object]bool),
+				}
+				for _, p := range fn.Params {
+					obj, ok := c.info.Defs[p.Name].(*Param)
+					if ok && obj.Type != nil && obj.Type != invalid {
+						c.state[obj] = ownershipInitialized
+						c.borrowed[obj] = p.Mode != syntax.NoMode
+					}
+				}
+				c.block(fn.Body)
+				ds = append(ds, c.diagnostics...)
+			}
+			local := ds[start:]
+			sort.SliceStable(local, func(i, j int) bool {
+				return local[i].Span.(diag.Span).Start < local[j].Span.(diag.Span).Start
+			})
+		}
+	}
+	return ds
+}
+
+type ownershipStatus uint8
+
+const (
+	ownershipInitialized ownershipStatus = 1 << iota
+	ownershipMoved
+)
+
+// O6, T30: a nil state is an unreachable edge. The union of the states
+// of a binding on reaching edges distinguishes a definite move from a
+// read that is initialized only on some paths.
+type ownershipState map[Object]ownershipStatus
+
+func joinOwnership(a, b ownershipState) ownershipState {
+	if a == nil {
+		return maps.Clone(b)
+	}
+	if b == nil {
+		return maps.Clone(a)
+	}
+	joined := make(ownershipState, len(a))
+	for obj, state := range a {
+		if other, ok := b[obj]; ok {
+			joined[obj] = state | other
+		}
+	}
+	return joined
+}
+
+type ownershipLoop struct {
+	breaks, continues ownershipState
+}
+
+type ownershipChecker struct {
+	info        *Info
+	state       ownershipState
+	borrowed    map[Object]bool
+	loop        *ownershipLoop
+	solvingLoop bool
+	diagnostics []diag.Occurrence
+}
+
+func (c *ownershipChecker) report(code string, span source.Span, message string) {
+	if !c.solvingLoop {
+		c.diagnostics = append(c.diagnostics, diag.At(code, diag.Error, span, message))
+	}
+}
+
+func (c *ownershipChecker) block(b *syntax.Block) {
+	for _, s := range b.Stmts {
+		if c.state == nil {
+			return
+		}
+		c.stmt(s)
+	}
+	for _, s := range b.Stmts {
+		if let, ok := s.(*syntax.LetStmt); ok {
+			delete(c.state, c.info.Defs[let.Name])
+		}
+	}
+}
+
+func (c *ownershipChecker) stmt(s syntax.Stmt) {
+	switch s := s.(type) {
+	case *syntax.Block:
+		c.block(s)
+	case *syntax.LetStmt:
+		c.expr(s.Value, ownershipTake)
+		if c.state != nil {
+			c.bind(s.Name, false)
+		}
+	case *syntax.AssignStmt:
+		// I3, O6: identifying the destination does not read its value.
+		// Only a simple assignment to a whole var is typed by Bodies.
+		obj, ok := c.placeObject(s.Target).(*Local)
+		if s.Op == "=" && ok && obj.Var && c.typed(s.Target) && c.typed(s.Value) {
+			c.expr(s.Value, ownershipTake)
+			if c.state != nil {
+				c.state[obj] = ownershipInitialized
+			}
+		}
+	case *syntax.ReturnStmt:
+		c.expr(s.Value, ownershipTake)
+		c.state = nil
+	case *syntax.DiscardStmt:
+		c.expr(s.Value, ownershipRead)
+	case *syntax.ExprStmt:
+		c.expr(s.X, ownershipRead)
+	case *syntax.IfStmt:
+		c.branch(s.Cond, func() { c.block(s.Then) }, func() { c.stmt(s.Else) })
+	case *syntax.MatchStmt:
+		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) {
+			arm := s.Arms[i]
+			c.matchArm(arm.Pats, borrowed, func() { c.block(arm.Body) })
+		})
+	case *syntax.ForStmt:
+		iter := c.info.Types[s.Iter]
+		if _, view := iter.(*types.View); s.End == nil && (view || iter == bodyNever) {
+			c.forStmt(s)
+		}
+	}
+}
+
+func (c *ownershipChecker) bind(id *syntax.Ident, borrowed bool) {
+	if local, ok := c.info.Defs[id].(*Local); ok && local.Type != nil && local.Type != invalid {
+		c.state[local] = ownershipInitialized
+		c.borrowed[local] = borrowed && !bodyCopies(local.Type)
+	}
+}
+
+// I2: only the selected path runs. For an unknown condition, keep the
+// states from the arms that can fall through.
+func (c *ownershipChecker) branch(cond syntax.Expr, then, otherwise func()) {
+	t := c.info.Types[cond]
+	if t != bodyBool && t != bodyNever {
+		return
+	}
+	c.expr(cond, ownershipRead)
+	if c.state == nil {
+		return
+	}
+	if value, known := ownershipBool(cond); known {
+		if value {
+			then()
+		} else {
+			otherwise()
+		}
+		return
+	}
+	otherEntry := maps.Clone(c.state)
+	then()
+	first := c.state
+	c.state = otherEntry
+	otherwise()
+	c.state = joinOwnership(first, c.state)
+}
+
+func ownershipBool(e syntax.Expr) (value, known bool) {
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.Lit:
+		if e.Kind == "bool" {
+			return e.Text == "true", true
+		}
+	case *syntax.UnaryExpr:
+		if e.Op == "!" {
+			value, known := ownershipBool(e.X)
+			return !value, known
+		}
+	}
+	return false, false
+}
+
+// F1: match inspects a named place and transfers a temporary or the
+// result of an explicit move. A non-copy payload of inspected storage
+// is a shared loan.
+func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, bool)) {
+	if !c.typed(subject) {
+		return
+	}
+	c.expr(subject, ownershipRead)
+	base := c.state
+	if base == nil {
+		return
+	}
+	borrowed := c.matchBorrows(subject)
+	var joined ownershipState
+	for i := 0; i < count; i++ {
+		c.state = maps.Clone(base)
+		arm(i, borrowed)
+		joined = joinOwnership(joined, c.state)
+	}
+	c.state = joined
+}
+
+func (c *ownershipChecker) matchArm(pats []syntax.Pattern, borrowed bool, body func()) {
+	// Bodies accepts one pattern per arm.
+	if len(pats) != 1 {
+		return
+	}
+	pat, bound := pats[0].(*syntax.VariantPat)
+	if bound {
+		for _, id := range pat.Bindings {
+			c.bind(id, borrowed)
+		}
+	}
+	body()
+	if bound {
+		for _, id := range pat.Bindings {
+			delete(c.state, c.info.Defs[id])
+		}
+	}
+}
+
+// S14, O6: the source is evaluated once. Fall-through and continue feed
+// the next iteration, while break joins the exhausted and empty paths.
+// Issue diagnostics only after the loop head reaches its fixed point.
+func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
+	c.expr(s.Iter, ownershipRead)
+	entry := c.state
+	if entry == nil {
+		return
+	}
+
+	outer, wasSolving := c.loop, c.solvingLoop
+	head := entry
+	c.solvingLoop = true
+	for {
+		c.forIteration(s, head)
+		back := joinOwnership(c.state, c.loop.continues)
+		next := joinOwnership(entry, back)
+		if maps.Equal(head, next) {
+			break
+		}
+		head = next
+	}
+	c.solvingLoop = wasSolving
+	c.forIteration(s, head)
+	c.state = joinOwnership(head, c.loop.breaks)
+	c.loop = outer
+}
+
+func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState) {
+	c.loop = &ownershipLoop{}
+	c.state = maps.Clone(head)
+	c.bind(s.Binding, true)
+	c.block(s.Body)
+}

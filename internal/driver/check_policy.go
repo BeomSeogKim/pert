@@ -23,6 +23,7 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 	ds = append(ds, check.DeclTypes(prog)...)
 	ds = append(ds, check.Authority(prog)...)
 	ds = append(ds, checkBodies(prog)...)
+	ds = append(ds, check.Ownership(prog)...)
 	// D6, D21, P24: carry failed premises into allocation and policy checking.
 	prog.RecordCheckFailures(ds)
 	_, costs := check.Noalloc(prog)
