@@ -11,6 +11,7 @@ import (
 
 func run(t *testing.T, name string) (*result.Result, string) {
 	t.Helper()
+	fixtureToolchain(t)
 	r := Check(filepath.Join("testdata", name))
 	if r == nil {
 		t.Fatal("nil result")
@@ -37,6 +38,10 @@ func TestGivenOutcomes(t *testing.T) {
 		{"badlock", "invalid_invocation", "PLAN.0018", 2}, // lock lacks the plan's target
 		{"badname", "violated", "NAME.0011", 1},           // src/bad-name.pert
 		{"deps", "internal_failure", "TOOL.0011", 3},      // plan with a dependency
+		{"undefined", "violated", "NAME.0001", 1},         // unresolved source name
+		{"policy", "violated", "RULE.0001", 1},
+		{"noncanonical", "satisfied", "", 0},
+		{"digest", "missing_prerequisite", "PLAN.0021", 2},
 	}
 	for _, c := range cases {
 		r, codes := run(t, c.dir)

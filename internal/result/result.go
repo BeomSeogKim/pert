@@ -57,6 +57,52 @@ type CheckEvidence struct {
 	Failure *Failure `json:"failure,omitempty"`
 }
 
+// CheckFixture records the evidence available for a rule fixture (V19, V20).
+type CheckFixture struct {
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"`
+	SelectedBy  string            `json:"selected_by"`
+	Target      string            `json:"target"`
+	Outcome     string            `json:"outcome"`
+	Reason      string            `json:"reason"`
+	Entered     bool              `json:"entered"`
+	DeadlineMS  int               `json:"deadline_ms"`
+	Stdout      diag.Unavailable  `json:"stdout"`
+	Stderr      diag.Unavailable  `json:"stderr"`
+	Occurrences []string          `json:"occurrences"`
+	Diagnostics []diag.Occurrence `json:"diagnostics"`
+}
+
+// Policy is the V11–V12 policy evidence.
+type Policy struct {
+	Identity   any        `json:"identity"` // digest or unavailable while fixture identities are unresolved
+	Expected   any        `json:"expected"`
+	Baseline   string     `json:"baseline"`
+	RuleResult string     `json:"rule_result"`
+	Report     string     `json:"report"`
+	Exemptions int        `json:"exemptions"`
+	Rules      []Rule     `json:"rules"`
+	Exempted   []Exempted `json:"exempted"`
+}
+
+type Rule struct {
+	Rule       string `json:"rule"`
+	Target     string `json:"target"`
+	Outcome    string `json:"outcome"`
+	Subjects   int    `json:"subjects"`
+	Uncertain  int    `json:"uncertain"`
+	Violations int    `json:"violations"`
+	Exempted   int    `json:"exempted"`
+}
+
+type Exempted struct {
+	Rule    string      `json:"rule"`
+	Target  string      `json:"target"`
+	Witness string      `json:"witness"`
+	Spans   []diag.Span `json:"spans"`
+	Because string      `json:"because"`
+}
+
 // Result is the envelope. Field order is the key order of V1. A field typed
 // any holds either its value or a diag.Unavailable; no field is ever nil
 // when written (V1).

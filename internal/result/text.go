@@ -190,6 +190,28 @@ func (r *Result) WriteText(w io.Writer) error {
 		return err
 	}
 
+	if p, ok := r.Policy.(Policy); ok {
+		if err := rec("policy", Field{"identity", p.Identity}, Field{"expected", p.Expected},
+			Field{"baseline", p.Baseline}, Field{"rule_result", p.RuleResult},
+			Field{"report", p.Report}, Field{"exemptions", p.Exemptions}); err != nil {
+			return err
+		}
+		for _, rule := range p.Rules {
+			if err := rec("rule", Field{"rule", rule.Rule}, Field{"target", rule.Target},
+				Field{"outcome", rule.Outcome}, Field{"subjects", rule.Subjects},
+				Field{"uncertain", rule.Uncertain}, Field{"violations", rule.Violations},
+				Field{"exempted", rule.Exempted}); err != nil {
+				return err
+			}
+		}
+		for _, exempt := range p.Exempted {
+			if err := rec("exempt", Field{"rule", exempt.Rule}, Field{"target", exempt.Target},
+				Field{"witness", exempt.Witness}, Field{"spans", exempt.Spans}, Field{"because", exempt.Because}); err != nil {
+				return err
+			}
+		}
+	}
+
 	// V25: text target records are ordered by target and product.
 	var targets []Target
 	for _, entry := range r.Targets {
@@ -248,12 +270,25 @@ func (r *Result) WriteText(w io.Writer) error {
 		}
 	}
 
-	if evidence, ok := r.Evidence.(CheckEvidence); ok && evidence.Failure != nil {
-		f := evidence.Failure
-		if err := rec("failure",
-			Field{"stage", f.Stage}, Field{"fingerprint", f.Fingerprint},
-			Field{"target", f.Target}, Field{"flags", f.Flags}, Field{"replay", f.Replay}); err != nil {
-			return err
+	if evidence, ok := r.Evidence.(CheckEvidence); ok {
+		if items, ok := evidence.Items.([]CheckFixture); ok {
+			for _, item := range items {
+				if err := rec("item", Field{"id", item.ID}, Field{"kind", item.Kind},
+					Field{"selected_by", item.SelectedBy}, Field{"target", item.Target},
+					Field{"outcome", item.Outcome}, Field{"reason", item.Reason},
+					Field{"entered", item.Entered}, Field{"deadline_ms", item.DeadlineMS},
+					Field{"stdout", item.Stdout}, Field{"stderr", item.Stderr},
+					Field{"occurrences", item.Occurrences}, Field{"diagnostics", item.Diagnostics}); err != nil {
+					return err
+				}
+			}
+		}
+		if f := evidence.Failure; f != nil {
+			if err := rec("failure",
+				Field{"stage", f.Stage}, Field{"fingerprint", f.Fingerprint},
+				Field{"target", f.Target}, Field{"flags", f.Flags}, Field{"replay", f.Replay}); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -2,12 +2,15 @@
 package driver
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"slices"
 	"time"
 
+	"pert/internal/check"
 	"pert/internal/diag"
+	"pert/internal/format"
 	"pert/internal/lex"
 	"pert/internal/load"
 	"pert/internal/plan"
@@ -16,14 +19,14 @@ import (
 	"pert/internal/syntax"
 )
 
-// Check runs pert check on the package whose build.plan.json is in dir and
-// returns its result. This slice ends after parsing the package's modules.
+// Check runs pert check on the package whose build.plan.json is in dir.
 func Check(dir string) *result.Result {
-	c := checkRun{fs: os.DirFS(dir), elapsed: make(map[string]float64)}
+	c := checkRun{
+		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		format: "unavailable", missingPins: make(map[string]bool), failed: make(map[string]bool),
+	}
 	outcome, findings := c.run()
 
-	// V1, V6–V8, V13, X23: pin verification, input identity and the
-	// semantic check are outside this slice. A parse alone is not a check.
 	reason := "stage_not_reached"
 	switch outcome {
 	case "invalid_invocation":
@@ -34,9 +37,22 @@ func Check(dir string) *result.Result {
 	r := result.New("check", nil, reason)
 	r.Outcome = outcome
 	r.ElapsedMS = c.elapsed
-	r.End.Complete = false // D8: semantic and policy coverage is incomplete.
+	r.Format = c.format
+	r.End.Complete = false // D8: body checking and rule-fixture verification are incomplete.
 	r.Configuration = unavailable("not_observable")
-	evidence := result.CheckEvidence{Items: []any{}}
+	if c.toolchainID != "" {
+		r.Toolchain = c.toolchainID
+	}
+	if c.plan != nil && len(c.plan.Policy) == 0 && outcome != "invalid_invocation" {
+		r.Policy = unavailable("not_requested") // V11
+		r.RuleSet = unavailable("not_requested")
+	} else if c.policy != nil {
+		r.Policy = *c.policy
+		r.RuleSet = c.policy.Identity
+	} else if c.plan != nil && len(c.plan.Policy) != 0 && outcome != "invalid_invocation" {
+		r.Policy = unavailable("stage_not_reached") // V11
+	}
+	evidence := result.CheckEvidence{Items: c.fixtureItems()}
 	if outcome == "internal_failure" {
 		// D22, V19: dependencies are one stable pre-target failure class.
 		evidence.Failure = &result.Failure{
@@ -47,25 +63,31 @@ func Check(dir string) *result.Result {
 	}
 	r.Evidence = evidence
 
-	var targets []string
-	if c.plan != nil {
-		for _, t := range c.plan.Targets {
-			if !slices.Contains(targets, t.ID) {
-				targets = append(targets, t.ID)
-			}
-		}
-	}
+	targets := c.targets()
 	for _, target := range targets {
-		r.Targets = append(r.Targets, targetResult(target, outcome, reason))
+		stageReason := reason
+		if c.missingPins[target] {
+			stageReason = "missing_prerequisite"
+		} else if c.toolchainID != "" && !c.missingSource {
+			stageReason = "stage_not_reached"
+		}
+		r.Targets = append(r.Targets, targetResult(target, c.failed[target], stageReason))
 	}
 	recordDiagnostics(r, targets, findings)
 	return r
 }
 
 type checkRun struct {
-	fs      fs.FS
-	plan    *plan.Plan
-	elapsed map[string]float64
+	dir           string
+	fs            fs.FS
+	plan          *plan.Plan
+	elapsed       map[string]float64
+	format        string
+	toolchainID   string
+	missingPins   map[string]bool
+	missingSource bool
+	failed        map[string]bool
+	policy        *result.Policy
 }
 
 func unavailable(reason string) diag.Unavailable {
@@ -78,8 +100,20 @@ func (c *checkRun) measure(stage string) func() {
 	return func() { c.elapsed[stage] += float64(time.Since(start)) / float64(time.Millisecond) }
 }
 
-// V4, J15–J17, G7, S19: each input stage gates the next. Pin verification
-// and dependency resolution are deferred in this slice.
+func (c *checkRun) targets() []string {
+	var targets []string
+	if c.plan != nil {
+		for _, t := range c.plan.Targets {
+			if !slices.Contains(targets, t.ID) {
+				targets = append(targets, t.ID)
+			}
+		}
+	}
+	return targets
+}
+
+// V4, J15–J17, G7, S19: pin errors gate the semantic stages of the
+// affected targets, while parsing and format status are source evidence.
 func (c *checkRun) run() (string, []diag.Occurrence) {
 	if ds := c.readPlan(); len(ds) != 0 {
 		return "invalid_invocation", ds
@@ -87,32 +121,76 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(c.plan.Dependencies) != 0 {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
 	}
-	if outcome, ds := c.checkLock(); len(ds) != 0 {
+	lock, outcome, ds := c.readLock()
+	if len(ds) != 0 {
 		return outcome, ds
 	}
+	prog, frontEnd := c.parse()
+	verified, pins := c.verifyLock(lock)
+	ds = append(frontEnd, pins...)
+	c.missingSource = slices.ContainsFunc(frontEnd, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" })
+	if !c.missingSource {
+		if hasError(frontEnd) {
+			for _, target := range verified {
+				c.failed[target] = true
+			}
+		} else if len(verified) != 0 {
+			findings := c.checkProgram(prog, verified)
+			ds = append(ds, findings...)
+		}
+	}
+	if !hasError(frontEnd) {
+		c.checkFormat(prog.Packages[0].Modules)
+	}
+	if len(pins) != 0 || c.missingSource {
+		return "missing_prerequisite", ds
+	}
+	if hasError(ds) {
+		return "violated", ds
+	}
+	return "satisfied", ds
+}
+
+func (c *checkRun) parse() (*check.Program, []diag.Occurrence) {
 	done := c.measure("load")
 	modules, ds := load.Modules(c.fs, c.plan.Package, c.plan.SourceRoot)
 	done()
-	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" }) {
-		return "missing_prerequisite", ds
+	if hasError(ds) {
+		return nil, ds
 	}
-	if len(ds) != 0 {
-		return "violated", ds
-	}
+	pkg := &check.Package{Name: c.plan.Package}
 	for _, m := range modules {
 		done := c.measure("lex")
 		tokens, lexical := lex.Lex(m.File)
 		done()
 		done = c.measure("parse")
-		_, syntactic := syntax.Parse(m.File, tokens)
+		tree, syntactic := syntax.Parse(m.File, tokens)
 		done()
 		ds = append(ds, lexical...)
 		ds = append(ds, syntactic...)
+		pkg.Modules = append(pkg.Modules, &check.Module{Path: m.Path, Src: m.File, File: tree, Package: pkg})
 	}
-	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Sev == diag.Error }) {
-		return "violated", ds
+	return &check.Program{Packages: []*check.Package{pkg}}, ds
+}
+
+// S5: formatting evidence is independent of semantic and policy errors.
+func (c *checkRun) checkFormat(modules []*check.Module) {
+	defer c.measure("format")()
+	c.format = "canonical"
+	for _, m := range modules {
+		canonical, ds := format.Source(m.Src)
+		if len(ds) != 0 {
+			c.format = "unavailable"
+			return
+		}
+		if !bytes.Equal(canonical, m.Src.Bytes) {
+			c.format = "not_canonical"
+		}
 	}
-	return "satisfied", ds
+}
+
+func hasError(ds []diag.Occurrence) bool {
+	return slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Sev == diag.Error })
 }
 
 func (c *checkRun) readPlan() []diag.Occurrence {
@@ -142,26 +220,21 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 	return ds
 }
 
-func (c *checkRun) checkLock() (string, []diag.Occurrence) {
+func (c *checkRun) readLock() (*plan.Lock, string, []diag.Occurrence) {
 	defer c.measure("lock")()
 	const name = "build.lock.json"
 	data, err := fs.ReadFile(c.fs, name)
 	if err != nil {
-		return "missing_prerequisite", inputError("PLAN.0020", "missing_prerequisite", "Cannot read build.lock.json.")
+		return nil, "missing_prerequisite", inputError("PLAN.0020", "missing_prerequisite", "Cannot read build.lock.json.")
 	}
 	l, ds := plan.ParseLock(&source.File{Path: c.plan.Package + "/" + name, Bytes: data})
 	if len(ds) == 0 {
-		// The plan stores J3 relative paths. J16 requires G25 logical paths.
-		bindings := make([]string, len(c.plan.Bindings))
-		for i, path := range c.plan.Bindings {
-			bindings[i] = c.plan.Package + "/" + path
-		}
-		ds = plan.CheckLock(c.plan, l, nil, bindings)
+		ds = plan.CheckLock(c.plan, l, nil, logicalBindings(c.plan))
 	}
 	if len(ds) == 0 {
-		return "", nil
+		return l, "", nil
 	}
-	return "invalid_invocation", ds
+	return nil, "invalid_invocation", ds
 }
 
 func inputError(code, reason, msg string) []diag.Occurrence {
@@ -170,9 +243,9 @@ func inputError(code, reason, msg string) []diag.Occurrence {
 
 // G14, V13: a front-end error can fail check. A clean parse leaves the
 // check stage unavailable, and every stage depending on it was unreached.
-func targetResult(target, outcome, reason string) result.Target {
+func targetResult(target string, failed bool, reason string) result.Target {
 	check := result.Stage{Outcome: "unavailable", Reason: reason, Artifact: unavailable(reason)}
-	if outcome == "violated" {
+	if failed {
 		check = result.Stage{Outcome: "failed", Artifact: unavailable("not_observable")}
 	}
 	later := result.Stage{Outcome: "unavailable", Reason: "stage_not_reached", Artifact: unavailable("stage_not_reached")}

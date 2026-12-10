@@ -1,0 +1,4 @@
+schema 1.0;
+select hot_functions = Decl where kind == fn;
+rule hot every hot_functions must exists(contract, declared and status == verified)
+    because "Hot functions need a verified allocation contract.";

@@ -11,11 +11,14 @@ import (
 
 	"pert/internal/diag"
 	"pert/internal/golden"
+	"pert/internal/plan"
 	"pert/internal/result"
+	"pert/internal/source"
+	"pert/internal/toolchain"
 )
 
 func TestCheckGoldens(t *testing.T) {
-	for _, name := range []string{"ok", "syntax", "lexical", "noplan", "badplan", "nolock", "badlock", "badname", "deps"} {
+	for _, name := range []string{"ok", "syntax", "lexical", "noplan", "badplan", "nolock", "badlock", "badname", "deps", "undefined", "policy", "noncanonical", "digest"} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := run(t, name)
 			// Keep V3's measured stage set in both snapshots, with deterministic
@@ -44,20 +47,20 @@ func TestCheckGoldens(t *testing.T) {
 }
 
 func TestCheckStagesAndBindings(t *testing.T) {
+	tc := fixtureToolchain(t)
 	const binding = `"bindings":["api.bindings"]`
 	dir := packageCopy(t, "ok", func(name, src string) string {
 		switch name {
 		case "build.plan.json":
 			return strings.TrimSpace(src[:strings.LastIndex(src, "}")]) + "," + binding + "}"
-		case "build.lock.json":
-			digest := "sha256:" + strings.Repeat("0", 64)
-			return strings.TrimSpace(src[:strings.LastIndex(src, "}")]) + `,"bindings":{"app/api.bindings":"` + digest + `"}}`
 		}
 		return src
 	})
-	writeFile(t, filepath.Join(dir, "api.bindings"), "")
+	bindingPath := filepath.Join(dir, "api.bindings")
+	writeFile(t, bindingPath, "binding")
+	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
 	r := Check(dir)
-	if r.Outcome != "satisfied" || r.End.Complete || len(r.ElapsedMS) != 5 {
+	if r.Outcome != "satisfied" || r.End.Complete || len(r.ElapsedMS) != 8 || r.Format != "canonical" {
 		t.Fatalf("outcome %s, end %+v, stages %v, diagnostics %v", r.Outcome, r.End, r.ElapsedMS, r.Diagnostics)
 	}
 	stages := r.Targets[0].(result.Target).Stages
@@ -67,12 +70,19 @@ func TestCheckStagesAndBindings(t *testing.T) {
 		}
 	}
 
+	writeFile(t, bindingPath, "changed binding")
+	r = Check(dir)
+	if r.Outcome != "missing_prerequisite" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "PLAN.0021" {
+		t.Fatalf("changed binding: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	}
+	writeFile(t, bindingPath, "binding")
+
 	root := filepath.Join(dir, "src")
 	if err := os.Rename(root, root+"-moved"); err != nil {
 		t.Fatal(err)
 	}
 	r = Check(dir)
-	if r.Outcome != "missing_prerequisite" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "PLAN.0022" || len(r.ElapsedMS) != 3 {
+	if r.Outcome != "missing_prerequisite" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "PLAN.0022" || len(r.ElapsedMS) != 4 {
 		t.Fatalf("outcome %s, stages %v, diagnostics %v", r.Outcome, r.ElapsedMS, r.Diagnostics)
 	}
 	if strings.Contains(r.Diagnostics[0].Msg, dir) {
@@ -81,17 +91,16 @@ func TestCheckStagesAndBindings(t *testing.T) {
 }
 
 func TestCheckOrdersAndGroupsTargetIndependentErrors(t *testing.T) {
+	tc := fixtureToolchain(t)
 	const arm, linux = "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"
 	dir := packageCopy(t, "syntax", func(name, src string) string {
 		switch name {
 		case "build.plan.json":
 			return strings.Replace(src, `"targets": [`, `"targets": [{"id":"`+linux+`"},`, 1)
-		case "build.lock.json":
-			digest := "sha256:" + strings.Repeat("0", 64)
-			return strings.Replace(src, `"`+arm+`":`, `"`+linux+`":{"descriptor":"`+digest+`"},"`+arm+`":`, 1)
 		}
 		return src
 	})
+	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
 	writeFile(t, filepath.Join(dir, "src", "b.pert"), "\"unterminated\n")
 	r := Check(dir)
 	if r.Outcome != "violated" || r.End.Errors != 4 || len(r.Diagnostics) != 4 {
@@ -115,6 +124,179 @@ func TestCheckOrdersAndGroupsTargetIndependentErrors(t *testing.T) {
 		!strings.Contains(b.String(), group) || strings.Count(b.String(), "\ndiag\t") != 2 {
 		t.Fatalf("target-independent diagnostics did not group: %s", b.String())
 	}
+}
+
+func TestCheckAllocationContract(t *testing.T) {
+	tc := fixtureToolchain(t)
+	dir := packageCopy(t, "policy", func(_ string, contents string) string { return contents })
+	rules, err := os.ReadFile(filepath.Join("testdata", "policy", "rules.rules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyPath := filepath.Join(dir, "rules.rules")
+	writeFile(t, policyPath, string(rules))
+	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
+
+	src := filepath.Join(dir, "src", "a.pert")
+	writeFile(t, src, "@noalloc\nfn a() {}\n")
+	r := Check(dir)
+	p, ok := r.Policy.(result.Policy)
+	if r.Outcome != "satisfied" || len(r.Diagnostics) != 0 || !ok || len(p.Rules) != 1 || p.Rules[0].Outcome != "satisfied" {
+		t.Fatalf("verified Contract row: outcome %s, policy %+v, diagnostics %v", r.Outcome, r.Policy, r.Diagnostics)
+	}
+
+	writeFile(t, src, "@noalloc\nfn a(b: Buffer) { _ = b; }\n")
+	r = Check(dir)
+	if r.Outcome != "violated" || r.End.Errors != 2 || len(r.Diagnostics) != 2 ||
+		r.Diagnostics[0].Code != "COST.0002" || r.Diagnostics[1].Code != "RULE.0001" {
+		t.Fatalf("unknown allocation: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	}
+	writeFile(t, src, "@noalloc\nfn a() -> u8 { return missing(); }\n")
+	r = Check(dir)
+	if len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "NAME.0001" {
+		t.Fatalf("failed binding: diagnostics %v", r.Diagnostics)
+	}
+	if r.Policy != unavailable("stage_not_reached") {
+		t.Fatalf("policy ran after a failed declaration premise: %+v", r.Policy)
+	}
+
+	writeFile(t, src, "fn a(unused: u8) {}\n")
+	if err := os.Remove(policyPath); err != nil {
+		t.Fatal(err)
+	}
+	r = Check(dir)
+	if r.Outcome != "violated" || r.End.Errors != 1 || r.End.Reports != 1 || r.Diagnostics[0].Code != "PLAN.0022" ||
+		r.Diagnostics[1].Code != "NAME.0009" || r.Diagnostics[1].Sev != diag.Report {
+		t.Fatalf("missing policy and report: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	}
+	writeFile(t, policyPath, "schema 1.0;\n")
+	r = Check(dir)
+	if r.Outcome != "satisfied" || r.End.Errors != 0 || r.End.Reports != 1 {
+		t.Fatalf("report-only check: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	}
+}
+
+func TestCheckPolicyTargetsAndExemptions(t *testing.T) {
+	tc := fixtureToolchain(t)
+	const arm, linux = "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"
+	dir := packageCopy(t, "policy", func(name, contents string) string {
+		if name == "build.plan.json" {
+			return strings.Replace(contents, `"targets": [`, `"targets": [{"id":"`+linux+`"},`, 1)
+		}
+		return contents
+	})
+	writeFile(t, filepath.Join(dir, "src", "a.pert"), "fn a() -> u8 { return b(); }\nfn b() -> u8 { return 1; }\n")
+	writeFile(t, filepath.Join(dir, "rules.rules"), `schema 1.0;
+select all = Decl;
+select none = Decl where under(app::missing);
+rule z exemptible every all must not exists(calls, true) because "no calls";
+rule missing every none must true because "required";
+rule b every all must not true because "stop b";
+rule a every all must not true because "stop a";
+exempt z at call app::a::a -> app::a::b because "allowed";
+`)
+	lock := fixtureLock(t, tc, dir)
+	lockPath := filepath.Join(dir, "build.lock.json")
+	writeFile(t, lockPath, string(lock))
+	r := Check(dir)
+	p, ok := r.Policy.(result.Policy)
+	if r.Outcome != "violated" || !ok || p.Exemptions != 1 || len(p.Exempted) != 2 || len(p.Rules) != 8 || len(r.Diagnostics) != 10 {
+		t.Fatalf("multi-target policy: outcome %s, policy %+v, diagnostics %v", r.Outcome, r.Policy, r.Diagnostics)
+	}
+	for i, target := range []string{arm, linux} {
+		e := p.Exempted[i]
+		if e.Target != target || e.Rule != "app::z" || e.Witness != "call app::a::a -> app::a::b" ||
+			len(e.Spans) != 1 || e.Spans[0].Path != "app/src/a.pert" || e.Because != "allowed" {
+			t.Errorf("exemption %d: %+v", i, e)
+		}
+		d := r.Diagnostics[i]
+		if d.Code != "RULE.0007" || d.Target != target {
+			t.Errorf("non-witness %d: %+v", i, d)
+		}
+	}
+	for i, d := range r.Diagnostics[2:] {
+		rule := []string{"app::a", "app::b"}[i/4]
+		target := []string{arm, linux}[(i/2)%2]
+		subject := []string{"app::a::a", "app::a::b"}[i%2]
+		if d.Code != "RULE.0001" || d.Rule != rule || d.Target != target || d.Subject != subject {
+			t.Errorf("witness %d: %+v", i, d)
+		}
+	}
+
+	// J17: a target descriptor mismatch does not gate the other target.
+	needle := []byte(`"` + linux + `": {` + "\n      " + `"descriptor": "`)
+	before, after, ok := bytes.Cut(lock, needle)
+	if !ok {
+		t.Fatalf("fixture lock has no descriptor for %s", linux)
+	}
+	changed := append(append(append([]byte{}, before...), needle...), "sha256:"+strings.Repeat("0", 64)...)
+	changed = append(changed, after[len("sha256:")+64:]...)
+	writeFile(t, lockPath, string(changed))
+	r = Check(dir)
+	if r.Outcome != "missing_prerequisite" || r.Diagnostics[0].Code != "PLAN.0021" || r.Diagnostics[0].Target != linux {
+		t.Fatalf("descriptor mismatch: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	}
+	if r.Targets[0].(result.Target).Stages.Check.Reason != "missing_prerequisite" ||
+		r.Targets[1].(result.Target).Stages.Check.Outcome != "failed" {
+		t.Fatalf("descriptor mismatch stage records: %+v", r.Targets)
+	}
+	for _, d := range r.Diagnostics[1:] {
+		if d.Target != arm {
+			t.Errorf("unexpected diagnostic for an unverified target: %+v", d)
+		}
+	}
+}
+
+// J36: regenerate the checked-in locks, including the CLI fixture's, from
+// the test toolchain. The pin mismatch fixture changes only the compiler pin.
+func TestCheckFixtureLocks(t *testing.T) {
+	tc := fixtureToolchain(t)
+	for _, name := range []string{"ok", "syntax", "lexical", "badname", "undefined", "policy", "noncanonical", "digest"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join("testdata", name)
+			lock := fixtureLock(t, tc, dir)
+			if name == "digest" {
+				digest, err := tc.ComponentDigest("compiler")
+				if err != nil {
+					t.Fatal(err)
+				}
+				lock = bytes.Replace(lock, []byte(digest), []byte("sha256:"+strings.Repeat("0", 64)), 1)
+			}
+			golden.Check(t, filepath.Join(dir, "build.lock.json"), lock)
+		})
+	}
+}
+
+func fixtureToolchain(t *testing.T) *toolchain.Toolchain {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("testdata", "toolchain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PERT_TOOLCHAIN_ROOT", root)
+	tc, ds := toolchain.Open(root)
+	if len(ds) != 0 {
+		t.Fatalf("fixture toolchain: %v", ds)
+	}
+	return tc
+}
+
+func fixtureLock(t *testing.T, tc *toolchain.Toolchain, dir string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "build.plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ds := plan.Parse(&source.File{Path: "build.plan.json", Bytes: b})
+	if len(ds) != 0 {
+		t.Fatalf("fixture plan: %v", ds)
+	}
+	p.Bindings = logicalBindings(p)
+	lock, err := toolchain.WriteLock(p, tc, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lock
 }
 
 func TestOccurrenceOrdinals(t *testing.T) {

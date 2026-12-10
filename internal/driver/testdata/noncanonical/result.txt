@@ -1,0 +1,12 @@
+result 1.0 check satisfied
+plan	id={"unavailable":"stage_not_reached"}	inputs={"unavailable":"stage_not_reached"}	config={"unavailable":"not_observable"}	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules={"unavailable":"not_requested"}	format="not_canonical"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","stage_not_reached"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+time	stage="check"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="verify"	ms=0
+end	complete=false	errors=0	reports=0	omitted=0

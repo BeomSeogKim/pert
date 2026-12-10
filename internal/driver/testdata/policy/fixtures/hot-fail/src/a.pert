@@ -1,0 +1,2 @@
+fn a() {}
+//~ RULE.0001 rule=hot as=missing_contract "fn a() {}"
