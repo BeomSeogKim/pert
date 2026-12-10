@@ -1,0 +1,25 @@
+result 1.0 query answered
+plan	id="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906"	inputs="sha256:9d1384191180add205bc68a3320dc1e53e9eff975378c4d90142a6ef5849ad3a"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	format="canonical"	selectors=["parameter-authority","app::os::decoder_abi::decode_c"]
+policy	identity="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="violated"	report="no_baseline"	exemptions=0
+rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="violated"	subjects=1	uncertain=0	violations=1	exempted=0
+rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="TYPE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/os/bad.pert:1:18"	span=["app/src/os/bad.pert",17,22]	msg="expected usize, found bool"	id=["occ:sha256:a8c0b3514a642298f728f74e50e5aea73c012ec4a1b2378e822c2eb720be122b"]
+diag	code="RULE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/codec/hot.pert:1:1"	span=["app/src/codec/hot.pert",0,24]	msg="The project rule is violated."	rule="app::layers"	fact=["imports","app::codec::hot","app::os::example"]	subject="app::codec::hot"	witness="import app::codec::hot -> app::os::example"	rule_span=["app/rules/decoder.rules",221,350]	because="Keep the decoder independent of the C adapter"	exempt="no"	id=["occ:sha256:ef7ba030e6ffa9c4d3844aa520b34a6b48061c414e89b6584254c481bc154f1e"]
+row	kind="parameter-authority"	id="app::os::decoder_abi::decode_c"	span={"unavailable":"not_observable"}	scope="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906 aarch64-apple-darwin debug"	data={"authority":[],"exposes_io":false,"index":0,"owner":"app::os::decoder_abi::decode_c","table":"Param","type":"(NamedType Path=RawPtr Args=[(NamedType Path=u8)])"}
+row	kind="parameter-authority"	id="app::os::decoder_abi::decode_c"	span={"unavailable":"not_observable"}	scope="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906 aarch64-apple-darwin debug"	data={"authority":[],"exposes_io":false,"index":1,"owner":"app::os::decoder_abi::decode_c","table":"Param","type":"(NamedType Path=usize)"}
+row	kind="parameter-authority"	id="app::os::decoder_abi::decode_c"	span={"unavailable":"not_observable"}	scope="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906 aarch64-apple-darwin debug"	data={"authority":[],"exposes_io":false,"index":2,"owner":"app::os::decoder_abi::decode_c","table":"Param","type":"(NamedType Path=u32)"}
+row	kind="parameter-authority"	id="app::os::decoder_abi::decode_c"	span={"unavailable":"not_observable"}	scope="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906 aarch64-apple-darwin debug"	data={"authority":[],"exposes_io":false,"index":3,"owner":"app::os::decoder_abi::decode_c","table":"Param","type":"(NamedType Path=RawPtr Args=[(NamedType Path=RawPtr Args=[(NamedType Path=u8)])])"}
+row	kind="parameter-authority"	id="app::os::decoder_abi::decode_c"	span={"unavailable":"not_observable"}	scope="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906 aarch64-apple-darwin debug"	data={"authority":[],"exposes_io":false,"index":4,"owner":"app::os::decoder_abi::decode_c","table":"Param","type":"(NamedType Path=RawPtr Args=[(NamedType Path=usize)])"}
+time	stage="check"	ms=0
+time	stage="fixtures"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="policy"	ms=0
+time	stage="verify"	ms=0
+end	complete=true	errors=2	reports=0	omitted=0

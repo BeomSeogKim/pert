@@ -1,0 +1,19 @@
+result 1.0 explain explained
+plan	id="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906"	inputs="sha256:9d1384191180add205bc68a3320dc1e53e9eff975378c4d90142a6ef5849ad3a"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	format="canonical"	selectors=["occ:sha256:048db8d4ee708d972dd5dcfb17596fbdf67cd157443fa79bba9e7777ee38dbc2"]
+policy	identity="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="violated"	report="no_baseline"	exemptions=0
+rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="violated"	subjects=1	uncertain=0	violations=1	exempted=0
+rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+explain	code="RULE.0001"	status="active"	meaning="A project rule is violated by a non-exempt witness, including the prohibited direct-import example."	trigger={"unavailable":"not_observable"}	fails={"unavailable":"not_observable"}	passes={"unavailable":"not_observable"}	rules=["P7","P9","P20","J31","J32"]	occurrence={"id":"occ:sha256:048db8d4ee708d972dd5dcfb17596fbdf67cd157443fa79bba9e7777ee38dbc2","code":"RULE.0001","sev":"error","target":"aarch64-apple-darwin","at":"app/fixtures/hot/fail/src/codec/hot.pert:1:1","span":["app/fixtures/hot/fail/src/codec/hot.pert",0,18],"msg":"The project rule is violated.","rule":"app::hot","fact":["decl","app::codec::hot::decode"],"subject":"app::codec::hot::decode","witness":"decl app::codec::hot::decode","rule_span":["app/rules/decoder.rules",352,493],"because":"Bound decoder allocations","exempt":"no"}
+time	stage="check"	ms=0
+time	stage="fixtures"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="policy"	ms=0
+time	stage="verify"	ms=0
+end	complete=true	errors=0	reports=0	omitted=0

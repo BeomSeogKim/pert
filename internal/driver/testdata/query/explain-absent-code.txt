@@ -1,0 +1,4 @@
+result 1.0 explain absent
+plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="unavailable"	selectors=["TYPE.9999"]
+diag	code="TOOL.0004"	targets=[""]	span={"unavailable":"not_observable"}	msg="The registry has no code TYPE.9999."	id=["occ:sha256:296a3f6c9b5a8f34c70a26755d5adff20c22309a897fe9ef8924589256a178de"]
+end	complete=true	errors=1	reports=0	omitted=0

@@ -40,6 +40,10 @@ func run(args []string) int {
 		r = driver.Fmt(".", rest[1:])
 	case rest[0] == "build":
 		r = driver.Build(".", rest[1:])
+	case rest[0] == "query":
+		r = driver.Query(".", rest[1:])
+	case rest[0] == "explain":
+		r = driver.Explain(".", rest[1:])
 	default:
 		// The other commands are not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
@@ -50,6 +54,10 @@ func run(args []string) int {
 		}
 	} else if r.Command == "fmt" {
 		if err := driver.WriteFmtText(os.Stdout, r); err != nil {
+			return 3
+		}
+	} else if r.Command == "query" || r.Command == "explain" {
+		if err := driver.WriteLookupText(os.Stdout, r); err != nil {
 			return 3
 		}
 	} else if r.Command == "check" || r.Command == "build" {
