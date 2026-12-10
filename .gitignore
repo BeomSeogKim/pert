@@ -8,7 +8,10 @@
 # dependencies / build
 node_modules/
 dist/
+# build output of packages (pert build)
 build/
+# the binary that `go build ./cmd/pert` writes to the repository root
+/pert
 __pycache__/
 *.pyc
 .venv/

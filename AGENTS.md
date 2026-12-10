@@ -6,7 +6,9 @@ to this file; edit `AGENTS.md` only.
 ## Status
 
 Implementation started: the stage-0 compiler is a Go module at the root of
-this repository (`cmd/pert`, `internal/...`); it does nothing useful yet.
+this repository (`cmd/pert`, `internal/...`); on the milestone subset of the
+language it checks, builds and formats a package and writes its lock
+(`pert check`, `build`, `fmt`, `plan --write-lock`), as `README.md` describes.
 `README.md` says what Pert is. `spec/` holds the specification, with the
 status Draft; `spec/README.md` says how to read it and what is still open.
 

@@ -1,7 +1,9 @@
 package driver
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"pert/internal/diag"
@@ -21,13 +23,12 @@ func logicalBindings(p *plan.Plan) []string {
 
 func (c *checkRun) verifyLock(lock *plan.Lock) ([]string, []diag.Occurrence) {
 	defer c.measure("verify")()
-	root := toolchain.Root(c.plan.Toolchain)
-	tc, ds := toolchain.Open(root)
+	tc, root, ds := openToolchain(c.plan.Toolchain, c.dir)
 	if len(ds) != 0 {
 		for _, target := range c.targets() {
 			c.missingPins[target] = true
 		}
-		return nil, localPinDiagnostics(ds, c.dir, root, "")
+		return nil, ds
 	}
 
 	p := *c.plan
@@ -46,6 +47,27 @@ func (c *checkRun) verifyLock(lock *plan.Lock) ([]string, []diag.Occurrence) {
 		}
 	}
 	return verified, ds
+}
+
+// J37: openToolchain opens the locally selected toolchain named name. When
+// it cannot, each diagnostic names the directory it looked in and whether
+// PERT_TOOLCHAIN_ROOT or the default chose it.
+func openToolchain(name, dir string) (*toolchain.Toolchain, string, []diag.Occurrence) {
+	root := toolchain.Root(name)
+	tc, ds := toolchain.Open(root)
+	if len(ds) == 0 {
+		return tc, root, nil
+	}
+	where := "; looked in " + strconv.Quote(root) + ", named by PERT_TOOLCHAIN_ROOT (J37)"
+	if os.Getenv("PERT_TOOLCHAIN_ROOT") == "" {
+		where = "; looked in " + strconv.Quote(root) + ", the default $HOME/.pert/toolchains/" + name +
+			" because PERT_TOOLCHAIN_ROOT is not set (J37)"
+	}
+	ds = localPinDiagnostics(ds, dir, root, "")
+	for i := range ds {
+		ds[i].Msg += where
+	}
+	return nil, root, ds
 }
 
 // G25: filesystem errors from the toolchain can name paths below either

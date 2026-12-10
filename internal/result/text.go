@@ -181,12 +181,16 @@ func (r *Result) WriteText(w io.Writer) error {
 	b.WriteString("result " + r.Schema + " " + cmd + " " + r.Outcome + "\n")
 
 	// V28: the keys id, inputs, config and rules are plan_id, input_hash,
-	// configuration and rule_set.
+	// configuration and rule_set; view is the plan view of a plan result.
+	var view any
+	if e, ok := r.Evidence.(PlanEvidence); ok {
+		view = e.Plan
+	}
 	if err := rec("plan",
 		Field{"id", r.PlanID}, Field{"inputs", r.InputHash},
 		Field{"config", r.Configuration}, Field{"toolchain", r.Toolchain},
 		Field{"rules", r.RuleSet}, Field{"format", r.Format},
-		Field{"selectors", r.Selectors}); err != nil {
+		Field{"selectors", r.Selectors}, Field{"view", view}); err != nil {
 		return err
 	}
 
@@ -288,6 +292,8 @@ func (r *Result) WriteText(w io.Writer) error {
 		failure = evidence.Failure
 	case BuildEvidence:
 		failure = &evidence.Failure
+	case PlanEvidence:
+		failure = evidence.Failure
 	}
 	if f := failure; f != nil {
 		if err := rec("failure",

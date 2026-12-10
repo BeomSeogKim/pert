@@ -1,0 +1,177 @@
+package driver
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"pert/internal/golden"
+	"pert/internal/result"
+)
+
+// copyMilestone copies the milestone package name to a temporary directory.
+func copyMilestone(t *testing.T, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(milestoneDir, name))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// X12, V4, V23, V28: plan resolves the clean package; the text carries the
+// plan view in the plan record. Durations are masked.
+func TestPlanMilestone(t *testing.T) {
+	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
+	r := Plan(filepath.Join(milestoneDir, "clean"), nil)
+	if r.Outcome != "resolved" || result.ExitStatus(r.Outcome) != 0 {
+		t.Fatalf("outcome %s, diagnostics %+v", r.Outcome, r.Diagnostics)
+	}
+	var got bytes.Buffer
+	if err := r.WriteText(&got); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(milestoneRecords(got.String()), "\n")
+	golden.Check(t, filepath.Join(milestoneDir, "expected", "plan.txt"), []byte(text))
+
+	// V10: plan reports the identities that check reports.
+	c := Check(filepath.Join(milestoneDir, "clean"))
+	if r.PlanID != c.PlanID || r.InputHash != c.InputHash || r.Toolchain != c.Toolchain || r.RuleSet != c.RuleSet {
+		t.Errorf("plan identities %v %v %v %v differ from check %v %v %v %v",
+			r.PlanID, r.InputHash, r.Toolchain, r.RuleSet, c.PlanID, c.InputHash, c.Toolchain, c.RuleSet)
+	}
+}
+
+// J36: --write-lock writes the lock that the milestone keeps, also over an
+// absent or malformed lock, and plain plan never writes one.
+func TestPlanWriteLock(t *testing.T) {
+	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
+	want, err := os.ReadFile(filepath.Join(milestoneDir, "clean", "build.lock.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := copyMilestone(t, "clean")
+	lock := filepath.Join(dir, "build.lock.json")
+	for _, before := range []string{"", "{ not a lock"} {
+		if before == "" {
+			os.Remove(lock)
+		} else if err := os.WriteFile(lock, []byte(before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		plain := Plan(dir, nil)
+		if plain.Outcome == "resolved" {
+			t.Fatalf("plan over lock %q resolved", before)
+		}
+		if got, _ := os.ReadFile(lock); string(got) != before {
+			t.Fatalf("plain plan changed the lock to %q", got)
+		}
+		r := Plan(dir, []string{"--write-lock"})
+		if r.Outcome != "resolved" {
+			t.Fatalf("plan --write-lock over lock %q: %s %+v", before, r.Outcome, r.Diagnostics)
+		}
+		if got, _ := os.ReadFile(lock); !bytes.Equal(got, want) {
+			t.Fatalf("written lock differs from the milestone lock:\n%s", got)
+		}
+	}
+	if c := Check(dir); c.Outcome != "satisfied" {
+		t.Errorf("check after --write-lock: %s %+v", c.Outcome, c.Diagnostics)
+	}
+}
+
+// J16, J36, G25: the lock pins binding files by logical path, and check
+// verifies the lock that plan wrote.
+func TestPlanWriteLockBindings(t *testing.T) {
+	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
+	dir := t.TempDir()
+	files := map[string]string{
+		"build.plan.json": `{"schema": "1.0", "package": "hello", "bindings": ["include/hello.h"],
+ "targets": [{"id": "aarch64-apple-darwin"}], "toolchain": "milestone"}`,
+		"include/hello.h": "unsigned hello_add(unsigned, unsigned);\n",
+		"src/math.pert":   "fn add(a: u32, b: u32) -> u32 {\n    return a + b;\n}\n",
+	}
+	for name, text := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := Plan(dir, []string{"--write-lock"}); r.Outcome != "resolved" {
+		t.Fatalf("plan --write-lock: %s %+v", r.Outcome, r.Diagnostics)
+	}
+	lock, _ := os.ReadFile(filepath.Join(dir, "build.lock.json"))
+	if !bytes.Contains(lock, []byte(`"hello/include/hello.h": "sha256:`)) {
+		t.Errorf("the lock does not pin the binding by logical path:\n%s", lock)
+	}
+	if c := Check(dir); c.Outcome != "satisfied" {
+		t.Errorf("check after --write-lock: %s %+v", c.Outcome, c.Diagnostics)
+	}
+}
+
+// J37: a missing toolchain names the directory looked in and what chose it;
+// nothing is written.
+func TestPlanMissingToolchain(t *testing.T) {
+	dir := copyMilestone(t, "clean")
+	lock := filepath.Join(dir, "build.lock.json")
+	os.Remove(lock)
+	missing := filepath.Join(t.TempDir(), "missing")
+	home := t.TempDir()
+	for _, tc := range []struct {
+		env, want string
+	}{
+		{missing, `looked in "` + missing + `", named by PERT_TOOLCHAIN_ROOT`},
+		{"", `looked in "` + filepath.Join(home, ".pert", "toolchains", "milestone") + `", the default`},
+	} {
+		t.Setenv("PERT_TOOLCHAIN_ROOT", tc.env)
+		t.Setenv("HOME", home)
+		r := Plan(dir, []string{"--write-lock"})
+		if r.Outcome != "missing_prerequisite" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "PLAN.0020" ||
+			!strings.Contains(r.Diagnostics[0].Msg, tc.want) {
+			t.Errorf("PERT_TOOLCHAIN_ROOT=%q: %s %+v, want a message with %s", tc.env, r.Outcome, r.Diagnostics, tc.want)
+		}
+		if _, err := os.Stat(lock); err == nil {
+			t.Errorf("PERT_TOOLCHAIN_ROOT=%q: a lock was written", tc.env)
+		}
+	}
+	// check names the directory the same way.
+	t.Setenv("PERT_TOOLCHAIN_ROOT", missing)
+	r := Check(filepath.Join(milestoneDir, "clean"))
+	if r.Outcome != "missing_prerequisite" || !strings.Contains(r.Diagnostics[0].Msg, "named by PERT_TOOLCHAIN_ROOT") {
+		t.Errorf("check: %s %+v", r.Outcome, r.Diagnostics)
+	}
+}
+
+// TOOL.0001: plan takes --write-lock at most once and nothing else.
+func TestPlanArguments(t *testing.T) {
+	for _, args := range [][]string{{"--write-lock", "--write-lock"}, {"--config", "debug"}, {"lock"}} {
+		r := Plan(filepath.Join(milestoneDir, "clean"), args)
+		if r.Outcome != "invalid_invocation" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "TOOL.0001" {
+			t.Errorf("plan %v: %s %+v", args, r.Outcome, r.Diagnostics)
+		}
+	}
+}
+
+// D22, V19: a lock that cannot be written is an internal failure with its
+// own stage and fingerprint.
+func TestPlanWriteLockFailure(t *testing.T) {
+	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
+	dir := copyMilestone(t, "clean")
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	lock := filepath.Join(dir, "build.lock.json")
+	if err := os.Chmod(lock, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	r := Plan(dir, []string{"--write-lock"})
+	e, ok := r.Evidence.(result.PlanEvidence)
+	if r.Outcome != "internal_failure" || !ok || e.Failure == nil ||
+		e.Failure.Stage != "write_lock" || e.Failure.Fingerprint != "lock-write-failed" {
+		t.Fatalf("%s %+v %+v", r.Outcome, r.Evidence, r.Diagnostics)
+	}
+}

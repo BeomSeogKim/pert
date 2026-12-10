@@ -12,6 +12,15 @@ import (
 // V6, J20: this check slice resolves only the root package. Hash the source
 // tree before module-name filtering, and use owner paths for fixture trees.
 func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) string {
+	files, err := inputFiles(fsys, p, planDigest, lockDigest)
+	if err != nil {
+		return ""
+	}
+	return plan.TreeDigest(files)
+}
+
+// inputFiles maps the logical path of every V6 input file to its digest.
+func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[string]string, error) {
 	prefix := p.Package + "/"
 	files := map[string]string{
 		prefix + "build.plan.json": planDigest,
@@ -21,23 +30,25 @@ func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) stri
 	for _, b := range p.Benchmarks {
 		paths = append(paths, b.Fixture)
 	}
-	if addFileDigests(fsys, files, prefix, paths) != nil ||
-		addTreeDigests(fsys, files, prefix, p.SourceRoot, ".pert") != nil {
-		return ""
+	if err := addFileDigests(fsys, files, prefix, paths); err != nil {
+		return nil, err
+	}
+	if err := addTreeDigests(fsys, files, prefix, p.SourceRoot, ".pert"); err != nil {
+		return nil, err
 	}
 	for _, f := range p.Fixtures {
 		for _, dir := range []string{f.Pass, f.Fail} {
-			if addTreeDigests(fsys, files, prefix, dir, "") != nil {
-				return ""
+			if err := addTreeDigests(fsys, files, prefix, dir, ""); err != nil {
+				return nil, err
 			}
 		}
 	}
 	for _, f := range p.CompileFixtures {
-		if addTreeDigests(fsys, files, prefix, f.Path, "") != nil {
-			return ""
+		if err := addTreeDigests(fsys, files, prefix, f.Path, ""); err != nil {
+			return nil, err
 		}
 	}
-	return plan.TreeDigest(files)
+	return files, nil
 }
 
 // P18, J35: the three groups are sorted separately. A rule fixture has its

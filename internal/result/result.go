@@ -57,6 +57,13 @@ type CheckEvidence struct {
 	Failure *Failure `json:"failure,omitempty"`
 }
 
+// PlanEvidence holds the evidence of a plan result: the plan view (V19,
+// V23), and the failure of an internal failure.
+type PlanEvidence struct {
+	Plan    any      `json:"plan"`
+	Failure *Failure `json:"failure,omitempty"`
+}
+
 // BuildEvidence holds the V19 evidence of an internal build failure.
 type BuildEvidence struct {
 	Failure Failure `json:"failure"`

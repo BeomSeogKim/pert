@@ -2,9 +2,10 @@
 package main
 
 import (
-	"fmt"
+	"io"
 	"os"
 
+	"pert/internal/diag"
 	"pert/internal/driver"
 	"pert/internal/result"
 )
@@ -15,10 +16,10 @@ var commands = map[string]bool{
 }
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], os.Stdout))
 }
 
-func run(args []string) int {
+func run(args []string, stdout io.Writer) int {
 	jsonOut := false
 	var rest []string
 	for _, a := range args {
@@ -32,8 +33,10 @@ func run(args []string) int {
 	switch {
 	case len(rest) == 0 || !commands[rest[0]]:
 		r = result.New("", rest, "invalid_invocation")
-		r.Command = r.PlanID // unavailable: not a command
+		r.Command = diag.Unavailable{Reason: "invalid_invocation"} // V1: not a command
 		r.Outcome = "invalid_invocation"
+	case rest[0] == "plan":
+		r = driver.Plan(".", rest[1:])
 	case rest[0] == "check":
 		r = driver.Check(".", rest[1:]...)
 	case rest[0] == "fmt":
@@ -50,29 +53,22 @@ func run(args []string) int {
 		// The other commands are not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
 	}
-	if jsonOut {
-		if err := r.WriteJSON(os.Stdout); err != nil {
-			return 3
-		}
-	} else if r.Command == "fmt" {
-		if err := driver.WriteFmtText(os.Stdout, r); err != nil {
-			return 3
-		}
-	} else if r.Command == "query" || r.Command == "explain" {
-		if err := driver.WriteLookupText(os.Stdout, r); err != nil {
-			return 3
-		}
-	} else if r.Command == "test" {
-		if err := driver.WriteTestText(os.Stdout, r); err != nil {
-			return 3
-		}
-	} else if r.Command == "check" || r.Command == "build" {
+	var err error
+	switch {
+	case jsonOut:
+		err = r.WriteJSON(stdout)
+	case r.Command == "fmt":
+		err = driver.WriteFmtText(stdout, r)
+	case r.Command == "query" || r.Command == "explain":
+		err = driver.WriteLookupText(stdout, r)
+	case r.Command == "test":
+		err = driver.WriteTestText(stdout, r)
+	default:
 		// X17: both encodings use the same result.
-		if err := r.WriteText(os.Stdout); err != nil {
-			return 3
-		}
-	} else {
-		fmt.Printf("result %s %v %s\n", r.Schema, r.Command, r.Outcome)
+		err = r.WriteText(stdout)
+	}
+	if err != nil {
+		return 3
 	}
 	return result.ExitStatus(r.Outcome)
 }

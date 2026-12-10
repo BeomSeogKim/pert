@@ -142,7 +142,8 @@ $ pert check | tail -1
 end	complete=true	errors=0	reports=0	omitted=0
 ```
 
-The repository keeps the full expected text of both checks in
+The repository keeps the full expected text of both checks, and of
+`pert plan` on the clean package, in
 `internal/driver/testdata/milestone/expected/`, with durations and
 messages masked as `*`.
 
@@ -236,13 +237,38 @@ code="PLAN.0021"
 ```
 
 A plan whose toolchain name or targets differ from the lock fails with
-`PLAN.0018`, and a missing lock with `PLAN.0020`.
+`PLAN.0018`, and a missing lock with `PLAN.0020`. A missing toolchain fails
+with `PLAN.0020`, whose message names the directory `pert` looked in and
+whether `PERT_TOOLCHAIN_ROOT` or the default chose it.
 
-`pert plan --write-lock` (spec J36) is not implemented yet. The only code
-that writes a lock today is `toolchain.WriteLock`, which the tests call. To
-regenerate the two milestone locks, run this in the repository root (not in
-`$work`) and review the diff, which is empty while the toolchain is
-unchanged:
+`pert plan --write-lock` (spec J36) writes the lock from the plan and the
+installed toolchain; no other command writes it. While the toolchain is
+unchanged it writes the same lock again:
+
+```console
+$ cd ../clean
+$ cp build.lock.json "$work/clean.lock"
+$ pert plan --write-lock | head -1
+result 1.0 plan resolved
+$ cmp build.lock.json "$work/clean.lock" && echo unchanged
+unchanged
+```
+
+To accept a changed toolchain, write the lock again with it selected:
+
+```console
+$ export PERT_TOOLCHAIN_ROOT="$work/milestone/changed"
+$ pert check | head -1
+result 1.0 check missing_prerequisite
+$ pert plan --write-lock | head -1
+result 1.0 plan resolved
+$ pert check | head -1
+result 1.0 check satisfied
+```
+
+The repository's two milestone locks are test data. To regenerate them, run
+this in the repository root (not in `$work`) and review the diff, which is
+empty while the toolchain is unchanged:
 
 ```sh
 go test ./internal/driver -run TestMilestoneLocks -update

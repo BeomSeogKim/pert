@@ -1,0 +1,272 @@
+package driver
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"pert/internal/diag"
+	"pert/internal/plan"
+	"pert/internal/result"
+	"pert/internal/toolchain"
+)
+
+// Plan runs pert plan on the package whose build.plan.json is in dir
+// (X12): it resolves the plan and its lock and shows the inputs. With
+// --write-lock it first writes build.lock.json from the plan and the
+// installed toolchain (J36, J37). Plain plan neither writes the lock nor
+// verifies its pins: J17 does not list plan.
+func Plan(dir string, args []string) *result.Result {
+	writeLock := false
+	for _, a := range args {
+		if a != "--write-lock" || writeLock {
+			r := result.New("plan", args, "invalid_invocation")
+			r.Outcome = "invalid_invocation"
+			r.Evidence = result.PlanEvidence{Plan: unavailable("invalid_invocation")}
+			r.End.Complete = false
+			recordDiagnostics(r, nil, inputError("TOOL.0001", "invalid_invocation", "Expected no argument or --write-lock once."))
+			return r
+		}
+		writeLock = true
+	}
+	c := checkRun{
+		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		format: "unavailable", missingPins: make(map[string]bool),
+	}
+	outcome, view, failure, findings := c.resolve(writeLock, args)
+
+	reason := "not_requested"
+	switch outcome {
+	case "invalid_invocation":
+		reason = "plan_error"
+	case "missing_prerequisite", "internal_failure":
+		reason = outcome
+	}
+	r := result.New("plan", args, reason)
+	r.Outcome = outcome
+	c.populateResult(r)
+	// C16: plan takes no configuration; V10: no identity depends on one.
+	r.Configuration = unavailable("not_requested")
+	evidence := result.PlanEvidence{Plan: unavailable(reason), Failure: failure}
+	if view != nil {
+		evidence.Plan = *view
+	}
+	r.Evidence = evidence
+	// G14, V13: plan requests no stage of any target.
+	notRequested := unavailable("not_requested")
+	stage := result.Stage{Outcome: "not_requested", Artifact: notRequested}
+	for _, target := range c.targets() {
+		r.Targets = append(r.Targets, result.Target{
+			Target: target, Product: notRequested, Build: notRequested, Runner: notRequested,
+			Stages: result.Stages{Check: stage, Emit: stage, Link: stage, Exec: stage},
+		})
+	}
+	recordDiagnostics(r, c.targets(), findings)
+	return r
+}
+
+// resolve reads the plan, writes the lock when asked (J36), reads the lock
+// against the plan (J15, J16) and computes the identities (V6-V8, P18). The
+// failure is the D22 evidence of an internal failure.
+func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *result.Failure, []diag.Occurrence) {
+	if ds := c.readPlan(); len(ds) != 0 {
+		return "invalid_invocation", nil, nil, ds
+	}
+	// D22, V19: an internal failure has a stable stage and fingerprint.
+	failure := func(stage, fingerprint string) *result.Failure {
+		return &result.Failure{
+			Stage: stage, Fingerprint: fingerprint,
+			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
+			Replay: strings.Join(append([]string{"pert", "plan"}, args...), " "),
+		}
+	}
+	if len(c.plan.Dependencies) != 0 {
+		// The same pre-target failure class as check and build.
+		return "internal_failure", nil, failure("dependencies", "dependencies-unsupported"),
+			inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
+	}
+	if writeLock {
+		if outcome, ds := c.writeLock(); len(ds) != 0 {
+			var f *result.Failure
+			if outcome == "internal_failure" {
+				f = failure("write_lock", "lock-write-failed")
+			}
+			return outcome, nil, f, ds
+		}
+	}
+	lock, outcome, ds := c.readLock()
+	if len(ds) != 0 {
+		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
+		return outcome, nil, nil, ds
+	}
+	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
+	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
+	files, err := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
+	if err != nil {
+		// J3, PLAN.0022: as in check, an input the plan declares is absent.
+		return "missing_prerequisite", nil, nil, inputError("PLAN.0022", "missing_prerequisite",
+			"Cannot read a declared input: "+err.Error()+".")
+	}
+	c.inputHash = plan.TreeDigest(files)
+	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
+	c.complete = true
+	view := newPlanView(c.plan, files)
+	return "resolved", &view, nil, nil
+}
+
+// J36, J37: write build.lock.json from the plan and the installed
+// toolchain. Nothing is written unless every digest was computed.
+func (c *checkRun) writeLock() (string, []diag.Occurrence) {
+	defer c.measure("write_lock")()
+	tc, root, ds := openToolchain(c.plan.Toolchain, c.dir)
+	if len(ds) != 0 {
+		return "missing_prerequisite", ds
+	}
+	p := *c.plan
+	p.Bindings = logicalBindings(c.plan)
+	b, err := toolchain.WriteLock(&p, tc, c.dir)
+	if err != nil {
+		// J17, PLAN.0020: an input the lock pins is absent or unreadable.
+		return "missing_prerequisite", localPinDiagnostics([]diag.Occurrence{{
+			Code: "PLAN.0020", Sev: diag.Error, Span: unavailable("missing_prerequisite"),
+			Msg: "cannot write the lock: " + err.Error() + " (J36)",
+		}}, c.dir, root, "")
+	}
+	if err := os.WriteFile(filepath.Join(c.dir, "build.lock.json"), b, 0o644); err != nil {
+		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")
+	}
+	return "", nil
+}
+
+// planView is the plan view of V23: the plan of chapter 11 with every
+// default resolved (G5), in the key order of the plan schema, and the added
+// keys packages, files and tools.
+type planView struct {
+	Schema          string                     `json:"schema"`
+	Package         string                     `json:"package"`
+	SourceRoot      string                     `json:"source_root"`
+	Products        []viewProduct              `json:"products"`
+	Targets         []viewTarget               `json:"targets"`
+	Dependencies    map[string]viewDependency  `json:"dependencies"`
+	Toolchain       string                     `json:"toolchain"`
+	Bindings        []string                   `json:"bindings"`
+	Policy          []string                   `json:"policy"`
+	Fixtures        map[string]viewRuleFixture `json:"fixtures"`
+	CompileFixtures []viewCompileFixture       `json:"compile_fixtures"`
+	Tests           viewTests                  `json:"tests"`
+	Benchmarks      []viewBenchmark            `json:"benchmarks"`
+	// Stage 0 resolves the root package only.
+	Packages []string          `json:"packages"`
+	Files    map[string]string `json:"files"` // V6 input files by logical path
+	// The V9 tool lines need identities of the SDK, linker and driver that
+	// stage 0 observes only while a link runs.
+	Tools any `json:"tools"`
+}
+
+type viewProduct struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Entry string `json:"entry"`
+}
+
+type viewTarget struct {
+	ID       string   `json:"id"`
+	MinOS    string   `json:"min_os"`
+	MinLibc  string   `json:"min_libc,omitempty"` // J7: Linux only
+	Features []string `json:"features"`
+}
+
+type viewDependency struct {
+	Path string `json:"path"`
+}
+
+type viewRuleFixture struct {
+	Pass    string `json:"pass"`
+	Fail    string `json:"fail"`
+	Witness string `json:"witness"`
+}
+
+type viewCompileFixture struct {
+	Path     string         `json:"path"`
+	Spanless []viewSpanless `json:"spanless"`
+}
+
+type viewSpanless struct {
+	Code   string `json:"code"`
+	Rule   string `json:"rule,omitempty"`
+	Target string `json:"target,omitempty"`
+}
+
+type viewTests struct {
+	MaxParallel int            `json:"max_parallel"`
+	DeadlineMS  int            `json:"deadline_ms"`
+	Deadlines   map[string]int `json:"deadlines"`
+	Inputs      []string       `json:"inputs"`
+}
+
+type viewBenchmark struct {
+	ID            string   `json:"id"`
+	Function      string   `json:"function"`
+	Fixture       string   `json:"fixture"`
+	FixtureDigest string   `json:"fixture_digest"`
+	Checksum      string   `json:"checksum"`
+	Unit          string   `json:"unit"`
+	Units         int      `json:"units"`
+	Warmup        int      `json:"warmup"`
+	Samples       int      `json:"samples"`
+	Batch         int      `json:"batch"`
+	Margin        *float64 `json:"margin,omitempty"` // C28: absent when not given
+}
+
+func newPlanView(p *plan.Plan, files map[string]string) planView {
+	v := planView{
+		Schema: p.Schema, Package: p.Package, SourceRoot: p.SourceRoot,
+		Products: []viewProduct{}, Targets: []viewTarget{},
+		Dependencies: map[string]viewDependency{}, Toolchain: p.Toolchain,
+		Bindings: orEmpty(p.Bindings), Policy: orEmpty(p.Policy),
+		Fixtures: map[string]viewRuleFixture{}, CompileFixtures: []viewCompileFixture{},
+		Tests: viewTests{
+			MaxParallel: p.Tests.MaxParallel, DeadlineMS: p.Tests.DeadlineMS,
+			Deadlines: map[string]int{}, Inputs: orEmpty(p.Tests.Inputs),
+		},
+		Benchmarks: []viewBenchmark{},
+		Packages:   []string{p.Package}, Files: files, Tools: unavailable("not_observable"),
+	}
+	for _, x := range p.Products {
+		v.Products = append(v.Products, viewProduct{Kind: x.Kind, Name: x.Name, Entry: x.Entry})
+	}
+	for _, t := range p.Targets {
+		v.Targets = append(v.Targets, viewTarget{ID: t.ID, MinOS: t.MinOS, MinLibc: t.MinLibc, Features: orEmpty(t.Features)})
+	}
+	for name, d := range p.Dependencies {
+		v.Dependencies[name] = viewDependency{Path: d.Path}
+	}
+	for rule, f := range p.Fixtures {
+		v.Fixtures[rule] = viewRuleFixture{Pass: f.Pass, Fail: f.Fail, Witness: f.Witness}
+	}
+	for _, f := range p.CompileFixtures {
+		cf := viewCompileFixture{Path: f.Path, Spanless: []viewSpanless{}}
+		for _, s := range f.Spanless {
+			cf.Spanless = append(cf.Spanless, viewSpanless{Code: s.Code, Rule: s.Rule, Target: s.Target})
+		}
+		v.CompileFixtures = append(v.CompileFixtures, cf)
+	}
+	for id, ms := range p.Tests.Deadlines {
+		v.Tests.Deadlines[id] = ms
+	}
+	for _, b := range p.Benchmarks {
+		v.Benchmarks = append(v.Benchmarks, viewBenchmark{
+			ID: b.ID, Function: b.Function, Fixture: b.Fixture, FixtureDigest: b.FixtureDigest,
+			Checksum: b.Checksum, Unit: b.Unit, Units: b.Units, Warmup: b.Warmup,
+			Samples: b.Samples, Batch: b.Batch, Margin: b.Margin,
+		})
+	}
+	return v
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

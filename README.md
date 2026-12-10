@@ -51,8 +51,8 @@ go build ./cmd/pert
 export PATH="$PWD:$PATH"
 ```
 
-`go build` writes the binary `pert` to the repository root; git does not
-ignore it, so delete it when you are done.
+`go build` writes the binary `pert` to the repository root, where git
+ignores it.
 
 ### The toolchain directory
 
@@ -109,19 +109,21 @@ EOF
 ```
 
 The lock pins the digests of the toolchain's components and target
-descriptors, and of the package's binding files. The specification says
-`pert plan --write-lock` writes it (J36), but stage 0 does not implement
-`pert plan` yet. Until it does, a lock depends only on the toolchain's name
-and contents, the plan's targets and its bindings, so a package that uses
-the `milestone` toolchain, only the target `aarch64-apple-darwin` and no
-bindings can use the example package's lock unchanged:
+descriptors, and of the package's binding files. `pert plan --write-lock`
+writes it from the plan and the installed toolchain (spec J36); no other
+command writes it. Run it again whenever the toolchain, the targets or the
+binding files change (see [Locks](docs/stage0.md#locks)):
 
-```sh
-cp ../milestone/clean/build.lock.json .
+```console
+$ pert plan --write-lock | head -1
+result 1.0 plan resolved
+$ ls
+build.lock.json
+build.plan.json
+src
 ```
 
-For any other toolchain or target there is no command that writes a lock;
-see [Locks](docs/stage0.md#locks). Now check and build the package:
+Now check and build the package:
 
 ```console
 $ pert check | head -1
@@ -157,19 +159,26 @@ follows from the outcome.
 | `pert fmt [--check] [file...]` | `canonical`: every file is canonical, or was rewritten | 0 |
 | | `not_canonical` (with `--check`) or `syntax_error` | 1 |
 | | `invalid_invocation` | 2 |
-| `pert plan`, `run`, `test`, `bench`, `query`, `explain`, `guide` | `internal_failure`: not implemented yet | 3 |
+| `pert plan [--write-lock]` | `resolved`: prints the plan with its defaults and the digest of every input; with `--write-lock`, first writes `build.lock.json` | 0 |
+| | `invalid_invocation`: an unknown argument, or a plan and lock that disagree | 2 |
+| | `missing_prerequisite`: no lock (without `--write-lock`), a declared file that is absent, or (with `--write-lock`) no toolchain | 2 |
+| | `internal_failure`: the package has dependencies | 3 |
+| `pert run`, `bench`, `guide` | `internal_failure`: not implemented yet | 3 |
 
 `check` and `build` default to `--config debug`. `fmt` without files
 formats every module of the plan except fixture sources; with `--check` it
-reports and changes nothing.
+reports and changes nothing. `plan` without `--write-lock` reads the lock
+but does not compare it with the installed toolchain; `check` and `build`
+do.
 
 ```console
 $ pert check > /dev/null; echo "exit $?"
 exit 0
 $ pert check --json | head -c 48; echo
 {"schema":"1.0","command":"check","selectors":[]
-$ pert test; echo "exit $?"
-result 1.0 test internal_failure
+$ pert run | head -1
+result 1.0 run internal_failure
+$ pert run > /dev/null; echo "exit $?"
 exit 3
 ```
 
@@ -195,9 +204,9 @@ exit 3
 - **Targets and products.** `pert build` builds only a `static_library` for
   `aarch64-apple-darwin`. Another product kind or target fails with
   `TARGET.0006`.
-- **Commands.** `pert plan` (so also `--write-lock`), `run`, `test`,
-  `bench`, `query`, `explain` and `guide` are not implemented. `@test`
-  functions are checked but not run.
+- **Commands.** `pert run`, `bench` and `guide` are not implemented.
+  `pert plan` does not show the tools a link would use: `tools` in its plan
+  view is unavailable.
 - **Dependencies.** A package with dependencies fails with `TOOL.0011`.
 
 ## License
