@@ -1,0 +1,29 @@
+@export("add_u32")
+fn add_u32(a: u32, b: u32) -> u32 {
+    return a + b;
+}
+
+@export("sub_u32")
+fn sub_u32(a: u32, b: u32) -> u32 {
+    return a - b;
+}
+
+@export("mul_u8")
+fn mul_u8(a: u8, b: u8) -> u8 {
+    return a * b;
+}
+
+@export("add_i32")
+fn add_i32(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+@export("neg_i32")
+fn neg_i32(a: i32) -> i32 {
+    return 0 - a;
+}
+
+@export("mul_i64")
+fn mul_i64(a: i64, b: i64) -> i64 {
+    return a * b;
+}
