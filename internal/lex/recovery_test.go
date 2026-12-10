@@ -71,3 +71,14 @@ func TestByteSpans(t *testing.T) {
 		}
 	}
 }
+
+func TestIsIdent(t *testing.T) {
+	for s, want := range map[string]bool{
+		"x": true, "_0": true, "Foo_9": true, "package": true,
+		"": false, "_": false, "fn": false, "true": false, "9a": false, "a-b": false, "é": false,
+	} {
+		if got := IsIdent(s); got != want {
+			t.Errorf("IsIdent(%q) = %v, want %v", s, got, want)
+		}
+	}
+}

@@ -180,16 +180,41 @@ func (l *lexer) word() {
 	for identContinue(l.byteAt(l.pos)) {
 		l.pos++
 	}
-	switch l.text[start:l.pos] {
-	case "_":
+	switch w := l.text[start:l.pos]; {
+	case w == "_":
 		l.emit(Underscore, start)
-	case "as", "break", "const", "continue", "else", "enum", "extern", "false",
-		"fn", "for", "if", "import", "in", "let", "match", "move", "pub", "read",
-		"return", "static", "struct", "true", "var", "while", "write":
+	case Reserved(w):
 		l.emit(Keyword, start)
 	default:
 		l.emit(Ident, start)
 	}
+}
+
+var reserved = map[string]bool{
+	"as": true, "break": true, "const": true, "continue": true, "else": true,
+	"enum": true, "extern": true, "false": true, "fn": true, "for": true,
+	"if": true, "import": true, "in": true, "let": true, "match": true,
+	"move": true, "pub": true, "read": true, "return": true, "static": true,
+	"struct": true, "true": true, "var": true, "while": true, "write": true,
+}
+
+// Reserved reports whether w is a reserved word of chapter 02.
+func Reserved(w string) bool {
+	return reserved[w]
+}
+
+// IsIdent reports whether s is an identifier under S2: it matches
+// [A-Za-z_][A-Za-z0-9_]*, is not reserved and is not a bare "_".
+func IsIdent(s string) bool {
+	if s == "" || s == "_" || reserved[s] || !identStart(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !identContinue(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // punctuation prefers the longest match, including at type closers (Y1, S36).

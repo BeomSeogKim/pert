@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"pert/internal/diag"
+	"pert/internal/lex"
 	"pert/internal/source"
 )
 
@@ -114,7 +115,7 @@ func Parse(f *source.File) (*Plan, []diag.Occurrence) {
 		"dependencies", "toolchain", "bindings", "policy", "fixtures", "compile_fixtures",
 		"tests", "benchmarks"}, []string{"schema", "package", "targets", "toolchain"})
 	if v := f2["package"]; v != nil {
-		p.Package, _ = c.form(v, isIdent, "an identifier")
+		p.Package, _ = c.form(v, lex.IsIdent, "an identifier")
 	}
 	if v := f2["source_root"]; v != nil {
 		if s, ok := c.path(v, false); ok {
@@ -419,7 +420,7 @@ func (c *checker) dependencies(n *node) map[string]Dependency {
 	}
 	out := map[string]Dependency{}
 	for _, m := range n.mems {
-		if !isIdent(m.key) {
+		if !lex.IsIdent(m.key) {
 			c.report("PLAN.0005", m.ks, m.ke, quote(m.key)+" is not an identifier")
 			continue
 		}
@@ -443,7 +444,7 @@ func (c *checker) fixtures(n *node) map[string]RuleFixture {
 	}
 	out := map[string]RuleFixture{}
 	for _, m := range n.mems {
-		if !isIdent(m.key) {
+		if !lex.IsIdent(m.key) {
 			c.report("PLAN.0005", m.ks, m.ke, quote(m.key)+" is not an identifier")
 			continue
 		}
@@ -459,7 +460,7 @@ func (c *checker) fixtures(n *node) map[string]RuleFixture {
 			r.Fail, _ = c.path(x, false)
 		}
 		if x := v["witness"]; x != nil {
-			r.Witness, _ = c.form(x, isIdent, "an identifier")
+			r.Witness, _ = c.form(x, lex.IsIdent, "an identifier")
 		}
 		out[m.key] = r
 	}
@@ -494,7 +495,7 @@ func (c *checker) compileFixtures(n *node) []CompileFixture {
 							sp.Code, _ = c.form(y, isCode, "a diagnostic code")
 						}
 						if y := x["rule"]; y != nil {
-							sp.Rule, _ = c.form(y, isIdent, "an identifier")
+							sp.Rule, _ = c.form(y, lex.IsIdent, "an identifier")
 						}
 						if y := x["target"]; y != nil {
 							sp.Target, _ = c.form(y, isTargetID, "a target ID (G1)")

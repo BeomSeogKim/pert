@@ -4,19 +4,11 @@ import (
 	"strconv"
 	"strings"
 
+	"pert/internal/lex"
 	"pert/internal/registry"
 )
 
 // The forms of the notation of chapter 11 (J1-J14).
-
-// reserved lists the reserved words of chapter 02 (S2).
-var reserved = map[string]bool{}
-
-func init() {
-	for _, w := range strings.Fields("as break const continue else enum extern false fn for if import in let match move pub read return static struct true var while write") {
-		reserved[w] = true
-	}
-}
 
 var targetIDs = []string{
 	"aarch64-apple-darwin",
@@ -58,23 +50,6 @@ func isTargetID(s string) bool {
 	return false
 }
 
-// isIdent reports the identifier of S2.
-func isIdent(s string) bool {
-	if s == "" || s == "_" || reserved[s] {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_':
-		case isDigit(c) && i > 0:
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // isName reports name := [a-z][a-z0-9_-]*.
 func isName(s string) bool {
 	if s == "" {
@@ -95,7 +70,7 @@ func isName(s string) bool {
 // isMPath reports mpath := ident ("::" ident)*.
 func isMPath(s string) bool {
 	for _, c := range strings.Split(s, "::") {
-		if !isIdent(c) {
+		if !lex.IsIdent(c) {
 			return false
 		}
 	}
