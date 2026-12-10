@@ -1,7 +1,7 @@
 result 1.0 check violated
-plan	id={"unavailable":"stage_not_reached"}	inputs={"unavailable":"stage_not_reached"}	config={"unavailable":"not_observable"}	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules={"unavailable":"not_requested"}	format="unavailable"
+plan	id="sha256:5722da0191ceffc68da22354ab29148eaa490492932fa31e26565de6fc3d1e58"	inputs="sha256:415a73a4bf164bee91ce619a6e041f978fb9db6afeceffe3cb0480cbe1413e01"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
-diag	code="NAME.0011"	targets=["aarch64-apple-darwin"]	span={"unavailable":"not_observable"}	msg="\"app/src/bad-name.pert\" is not a module: component \"bad-name\" is not an identifier"	id=["occ:sha256:fe45d27607f5f939025d1e5880ac0ebf906a558c9cbda397a5ddef7c60dd8de1"]
+diag	code="NAME.0011"	targets=["aarch64-apple-darwin"]	span={"unavailable":"not_observable"}	msg="\"app/src/bad-name.pert\" is not a module: component \"bad-name\" is not an identifier"	id=["occ:sha256:6ccf266e0a1b2beef0ca6566299a5e606127645176dc3a5a268540e526402762"]
 time	stage="load"	ms=0
 time	stage="lock"	ms=0
 time	stage="plan"	ms=0

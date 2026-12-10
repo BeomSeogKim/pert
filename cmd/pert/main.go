@@ -35,14 +35,7 @@ func run(args []string) int {
 		r.Command = r.PlanID // unavailable: not a command
 		r.Outcome = "invalid_invocation"
 	case rest[0] == "check":
-		if len(rest) == 1 {
-			r = driver.Check(".")
-		} else {
-			r = result.New("check", rest[1:], "invalid_invocation")
-			r.Outcome = "invalid_invocation"
-			r.Evidence = result.CheckEvidence{Items: []any{}}
-			r.End.Complete = false
-		}
+		r = driver.Check(".", rest[1:]...)
 	case rest[0] == "fmt":
 		r = driver.Fmt(".", rest[1:])
 	default:

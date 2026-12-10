@@ -20,7 +20,17 @@ import (
 )
 
 // Check runs pert check on the package whose build.plan.json is in dir.
-func Check(dir string) *result.Result {
+func Check(dir string, args ...string) *result.Result {
+	configuration := "debug" // C16, owner proposal Q-E.
+	if len(args) == 2 && args[0] == "--config" && (args[1] == "release" || args[1] == "debug") {
+		configuration = args[1]
+	} else if len(args) != 0 {
+		r := result.New("check", args, "invalid_invocation")
+		r.Outcome = "invalid_invocation"
+		r.Evidence = result.CheckEvidence{Items: []any{}}
+		r.End.Complete = false
+		return r
+	}
 	c := checkRun{
 		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool), failed: make(map[string]bool),
@@ -39,20 +49,45 @@ func Check(dir string) *result.Result {
 	r.ElapsedMS = c.elapsed
 	r.Format = c.format
 	r.End.Complete = false // D8: rule-fixture verification (P16) is incomplete.
-	r.Configuration = unavailable("not_observable")
+	r.Configuration = configuration
+	if c.inputHash != "" {
+		r.InputHash = c.inputHash
+	} else if c.lockDigest != "" {
+		r.InputHash = unavailable("missing_prerequisite")
+	}
+	if c.planID != "" {
+		r.PlanID = c.planID
+	} else if c.lockDigest != "" {
+		r.PlanID = unavailable("missing_prerequisite")
+	}
 	if c.toolchainID != "" {
 		r.Toolchain = c.toolchainID
 	}
+	if c.ruleSetID != "" {
+		r.RuleSet = c.ruleSetID
+	} else if c.lockDigest != "" {
+		r.RuleSet = unavailable("missing_prerequisite")
+	}
 	if c.plan != nil && len(c.plan.Policy) == 0 && outcome != "invalid_invocation" {
 		r.Policy = unavailable("not_requested") // V11
-		r.RuleSet = unavailable("not_requested")
 	} else if c.policy != nil {
-		r.Policy = *c.policy
-		r.RuleSet = c.policy.Identity
+		if c.ruleSetID != "" {
+			c.policy.Identity = c.ruleSetID
+			r.Policy = *c.policy
+		} else {
+			r.Policy = unavailable("missing_prerequisite")
+		}
 	} else if c.plan != nil && len(c.plan.Policy) != 0 && outcome != "invalid_invocation" {
 		r.Policy = unavailable("stage_not_reached") // V11
 	}
-	evidence := result.CheckEvidence{Items: c.fixtureItems()}
+	items := c.fixtureItems()
+	for i := range items {
+		item := &items[i]
+		for j, d := range rankOccurrences(r, item.ID, item.Diagnostics) {
+			item.Diagnostics[j] = d.Occurrence
+		}
+	}
+	evidence := result.CheckEvidence{Items: items}
 	if outcome == "internal_failure" {
 		// D22, V19: dependencies are one stable pre-target failure class.
 		evidence.Failure = &result.Failure{
@@ -84,6 +119,11 @@ type checkRun struct {
 	elapsed       map[string]float64
 	format        string
 	toolchainID   string
+	planDigest    string
+	lockDigest    string
+	inputHash     string
+	planID        string
+	ruleSetID     string
 	missingPins   map[string]bool
 	missingSource bool
 	failed        map[string]bool
@@ -124,13 +164,18 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	}
 	lock, outcome, ds := c.readLock()
 	if len(ds) != 0 {
+		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
 		return outcome, ds
 	}
-	// J17: pins are verified before any other stage. When no target has
-	// its pins, no later stage is reached (V13).
+	// J17: verify pins before discovering modules. V6–V10 still identify
+	// the declared inputs when the installed pins fail verification.
 	verified, pins := c.verifyLock(lock)
+	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
+	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
+	c.inputHash = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
+	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	if len(verified) == 0 && len(pins) != 0 {
-		return "missing_prerequisite", pins
+		return "missing_prerequisite", pins // V13: no later target stage was reached.
 	}
 	prog, frontEnd := c.parse()
 	ds = append(frontEnd, pins...)
@@ -209,6 +254,9 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 	f := &source.File{Path: name, Bytes: data}
 	p, ds := plan.Parse(f)
 	c.plan = p
+	if len(ds) == 0 {
+		c.planDigest = plan.FileDigest(data)
+	}
 	if p != nil && p.Package != "" {
 		f.Path = p.Package + "/" + name
 	}
@@ -238,6 +286,7 @@ func (c *checkRun) readLock() (*plan.Lock, string, []diag.Occurrence) {
 		ds = plan.CheckLock(c.plan, l, nil, logicalBindings(c.plan))
 	}
 	if len(ds) == 0 {
+		c.lockDigest = plan.FileDigest(data)
 		return l, "", nil
 	}
 	return nil, "invalid_invocation", ds

@@ -331,6 +331,11 @@ func packageCopy(t *testing.T, fixture string, change func(name, content string)
 		}
 		writeFile(t, filepath.Join(dir, name), change(name, string(contents)))
 	}
+	if fixture == "policy" {
+		if err := os.CopyFS(filepath.Join(dir, "fixtures"), os.DirFS(filepath.Join("testdata", fixture, "fixtures"))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dir
 }
 

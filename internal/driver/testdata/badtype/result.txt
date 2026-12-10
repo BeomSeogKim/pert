@@ -1,7 +1,7 @@
 result 1.0 check violated
-plan	id={"unavailable":"stage_not_reached"}	inputs={"unavailable":"stage_not_reached"}	config={"unavailable":"not_observable"}	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules={"unavailable":"not_requested"}	format="canonical"
+plan	id="sha256:2ace72798548d7d989f364d1b116f8eac4c44d6713aa94a5683abbcc82dd40fc"	inputs="sha256:48dedfa71f1afb4b752ccec06bca5f281d72760d83c6d5567e0593d7e733a223"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
-diag	code="TYPE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:2:12"	span=["app/src/a.pert",26,31]	msg="expected u8, found bool"	id=["occ:sha256:6e2713369641c634c6dc9bd8a5dcdb908793bfda34ef5ce23d6b68d1e2c1b5f0"]
+diag	code="TYPE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:2:12"	span=["app/src/a.pert",26,31]	msg="expected u8, found bool"	id=["occ:sha256:4537b8546e3ef0da771a4d0e42c3470d0bc2adfe10e1d867173deeda11eac971"]
 time	stage="check"	ms=0
 time	stage="format"	ms=0
 time	stage="lex"	ms=0

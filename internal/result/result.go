@@ -75,7 +75,7 @@ type CheckFixture struct {
 
 // Policy is the V11–V12 policy evidence.
 type Policy struct {
-	Identity   any        `json:"identity"` // digest or unavailable while fixture identities are unresolved
+	Identity   string     `json:"identity"`
 	Expected   any        `json:"expected"`
 	Baseline   string     `json:"baseline"`
 	RuleResult string     `json:"rule_result"`

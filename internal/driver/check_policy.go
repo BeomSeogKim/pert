@@ -90,7 +90,6 @@ type ruleTarget struct{ rule, target string }
 // Evaluation supplies membership counts, including uncertain subjects.
 func policyResult(targets []policy.TargetResults, ds []diag.Occurrence, covered []policy.Exempted, allTargets bool) *result.Policy {
 	r := &result.Policy{
-		Identity: unavailable("not_observable"), // P18 requires isolated fixture input identities.
 		Expected: unavailable("not_requested"), Baseline: "absent",
 		RuleResult: "satisfied", Report: "no_baseline",
 		Rules: []result.Rule{}, Exempted: []result.Exempted{},

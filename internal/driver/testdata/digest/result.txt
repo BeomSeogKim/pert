@@ -1,7 +1,7 @@
 result 1.0 check missing_prerequisite
-plan	id={"unavailable":"missing_prerequisite"}	inputs={"unavailable":"missing_prerequisite"}	config={"unavailable":"not_observable"}	toolchain={"unavailable":"missing_prerequisite"}	rules={"unavailable":"not_requested"}	format="unavailable"
+plan	id="sha256:f0167d592d42fda05c9be24ba2acbcb794f81e1c504f8a03a23a4b1b53e0a444"	inputs="sha256:bb36825b69b97010685cf0e395233900f9aceb5277d97774317e710cc73154c9"	config="debug"	toolchain="sha256:d4780f1b55464336d7a38dc53ede319e3057dd57cc053948ed8106d3976ab0fb"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","missing_prerequisite"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
-diag	code="PLAN.0021"	targets=["aarch64-apple-darwin"]	span={"unavailable":"missing_prerequisite"}	msg="the component \"compiler\" has digest sha256:a83af331d1ed3055cfb2ddf9247fbfd549d6a72fce2bcae85118d07da65a47b4, the lock pins sha256:0000000000000000000000000000000000000000000000000000000000000000 (J17)"	id=["occ:sha256:aff9a1945f2671a08ff20b03ccbbeda013d30d0610aba4464676436965cdb25b"]
+diag	code="PLAN.0021"	targets=["aarch64-apple-darwin"]	span={"unavailable":"missing_prerequisite"}	msg="the component \"compiler\" has digest sha256:a83af331d1ed3055cfb2ddf9247fbfd549d6a72fce2bcae85118d07da65a47b4, the lock pins sha256:0000000000000000000000000000000000000000000000000000000000000000 (J17)"	id=["occ:sha256:12e40d9e6222f0f08946e0d050abbb51f4cd6bad8f069893a72d4aa6c782cef8"]
 time	stage="lock"	ms=0
 time	stage="plan"	ms=0
 time	stage="verify"	ms=0

@@ -2,7 +2,6 @@ package driver
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"pert/internal/diag"
@@ -45,16 +44,6 @@ func (c *checkRun) verifyLock(lock *plan.Lock) ([]string, []diag.Occurrence) {
 		} else {
 			verified = append(verified, target.ID)
 		}
-	}
-	if len(verified) != 0 {
-		// V8: order the whole component lines, including their digests.
-		components := lock.Toolchains[p.Toolchain].Components
-		lines := make([]string, 0, len(components))
-		for name, digest := range components {
-			lines = append(lines, "component "+digest+" "+name+"\n")
-		}
-		slices.Sort(lines)
-		c.toolchainID = plan.FileDigest([]byte(strings.Join(lines, "")))
 	}
 	return verified, ds
 }

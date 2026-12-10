@@ -1,5 +1,5 @@
 result 1.0 check satisfied
-plan	id={"unavailable":"stage_not_reached"}	inputs={"unavailable":"stage_not_reached"}	config={"unavailable":"not_observable"}	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules={"unavailable":"not_requested"}	format="not_canonical"
+plan	id="sha256:89f30e4a8fa46f895c62b7c368fb1889ef0a0eb78f2b8cc5c4a8bbf552d20251"	inputs="sha256:6ff68f10d9701103089f039e93e3a730b0149d8e82c868c0171f561cf3015723"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="not_canonical"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","stage_not_reached"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 time	stage="check"	ms=0
 time	stage="format"	ms=0

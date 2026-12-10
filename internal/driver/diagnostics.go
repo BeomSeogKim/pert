@@ -25,24 +25,7 @@ type rankedOccurrence struct {
 // D7, V14–V16: the driver fills target and ID on each JSON occurrence;
 // the result writer groups only the compact text.
 func recordDiagnostics(r *result.Result, targets []string, findings []diag.Occurrence) {
-	var occurrences []rankedOccurrence
-	for _, d := range scopeDiagnostics(findings, targets) {
-		domain := registry.DomainIndex(d.Code)
-		span, _ := d.Span.(diag.Span)
-		spanJSON, _ := json.Marshal(d.Span)
-		compact, _ := json.Marshal(d)
-		// ID is the first member. Its removal leaves the sort order of
-		// the remaining compact objects unchanged (V15).
-		_, canonical, _ := bytes.Cut(compact, []byte(","))
-		// The plan, configuration and item lines are empty in this slice.
-		identity := strings.Join([]string{"", d.Target, "", d.Code, string(spanJSON), d.Rule, d.Witness, ""}, "\n") + "\n"
-		occurrences = append(occurrences, rankedOccurrence{d, span, domain, identity, canonical})
-	}
-	slices.SortStableFunc(occurrences, compareOccurrences)
-	ordinals := make(map[string]int)
-	for _, o := range occurrences {
-		ordinals[o.identity]++
-		o.ID = "occ:" + plan.FileDigest([]byte(o.identity+strconv.Itoa(ordinals[o.identity])+"\n"))
+	for _, o := range rankOccurrences(r, "", scopeDiagnostics(findings, targets)) {
 		r.Diagnostics = append(r.Diagnostics, o.Occurrence)
 		switch o.Sev {
 		case diag.Error:
@@ -51,6 +34,37 @@ func recordDiagnostics(r *result.Result, targets []string, findings []diag.Occur
 			r.End.Reports++
 		}
 	}
+}
+
+// V15: assign ordinals in compact JSON order before applying D7's output order.
+func rankOccurrences(r *result.Result, item string, findings []diag.Occurrence) []rankedOccurrence {
+	planID, _ := r.PlanID.(string)
+	configuration, _ := r.Configuration.(string)
+	occurrences := make([]rankedOccurrence, 0, len(findings))
+	for _, d := range findings {
+		span, present := d.Span.(diag.Span)
+		var spanJSON []byte
+		if present {
+			spanJSON, _ = json.Marshal(span)
+		}
+		compact, _ := json.Marshal(d)
+		// The first member is always id. Dropping its common opening brace
+		// as well leaves the compact JSON comparison unchanged.
+		_, canonical, _ := bytes.Cut(compact, []byte(","))
+		identity := strings.Join([]string{planID, d.Target, configuration, d.Code, string(spanJSON), d.Rule, d.Witness, item}, "\n") + "\n"
+		occurrences = append(occurrences, rankedOccurrence{d, span, registry.DomainIndex(d.Code), identity, canonical})
+	}
+	slices.SortStableFunc(occurrences, func(a, b rankedOccurrence) int {
+		return bytes.Compare(a.canonical, b.canonical)
+	})
+	ordinals := make(map[string]int)
+	for i := range occurrences {
+		o := &occurrences[i]
+		ordinals[o.identity]++
+		o.ID = "occ:" + plan.FileDigest([]byte(o.identity+strconv.Itoa(ordinals[o.identity])+"\n"))
+	}
+	slices.SortStableFunc(occurrences, compareOccurrences)
+	return occurrences
 }
 
 // V16: only findings without a target are copied to every applicable target.
