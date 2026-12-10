@@ -179,6 +179,12 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 		})
 	case *syntax.ForStmt:
 		c.forStmt(s)
+	case *syntax.WhileStmt:
+		c.whileStmt(s)
+	case *syntax.BreakStmt:
+		c.loopExit(s.Sp, false)
+	case *syntax.ContinueStmt:
+		c.loopExit(s.Sp, true)
 	}
 }
 
@@ -332,6 +338,34 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	}
 	c.locals = c.locals[:depth]
 	c.tails = append([]int{head}, loop.breaks...)
+	c.loop = outer
+}
+
+// S13, S15: the head precedes the condition, so continue and the back
+// edge evaluate it again; the loop leaves where it is false or at a break.
+func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
+	if t := c.info.Types[s.Cond]; t != bodyBool && t != bodyNever {
+		return
+	}
+	head := c.emit(loanEvent{at: bodySpan(s.Cond)})
+	if head < 0 {
+		return
+	}
+	outer := c.loop
+	loop := &loanLoop{head: head, depth: len(c.locals)}
+	c.loop = loop
+	c.expr(s.Cond, false)
+	exit := c.tails
+	if value, known := ownershipBool(s.Cond); known && value {
+		exit = nil
+	} else if known {
+		c.tails = nil
+	}
+	c.block(s.Body)
+	for _, tail := range c.tails {
+		c.edge(tail, head)
+	}
+	c.tails = append(exit, loop.breaks...)
 	c.loop = outer
 }
 
