@@ -18,6 +18,45 @@ type End struct {
 	More     string `json:"more,omitempty"` // only if Omitted > 0
 }
 
+// Stage records one target stage and its artifact (V13).
+type Stage struct {
+	Outcome  string `json:"outcome"`
+	Reason   string `json:"reason,omitempty"`
+	Artifact any    `json:"artifact"`
+}
+
+// Stages records the four stages of a target (V13).
+type Stages struct {
+	Check Stage `json:"check"`
+	Emit  Stage `json:"emit"`
+	Link  Stage `json:"link"`
+	Exec  Stage `json:"exec"`
+}
+
+// Target holds the result for one target and product (G14, V13).
+type Target struct {
+	Target  string `json:"target"`
+	Product any    `json:"product"`
+	Build   any    `json:"build"`
+	Runner  any    `json:"runner"`
+	Stages  Stages `json:"stages"`
+}
+
+// Failure records internal failure evidence (D22, V19).
+type Failure struct {
+	Stage       string `json:"stage"`
+	Fingerprint string `json:"fingerprint"`
+	Target      any    `json:"target"`
+	Flags       any    `json:"flags"`
+	Replay      any    `json:"replay"`
+}
+
+// CheckEvidence holds the evidence of a check result (V19).
+type CheckEvidence struct {
+	Items   any      `json:"items"`
+	Failure *Failure `json:"failure,omitempty"`
+}
+
 // Result is the envelope. Field order is the key order of V1. A field typed
 // any holds either its value or a diag.Unavailable; no field is ever nil
 // when written (V1).

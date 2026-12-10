@@ -1,0 +1,7 @@
+result 1.0 check missing_prerequisite
+plan	id={"unavailable":"missing_prerequisite"}	inputs={"unavailable":"missing_prerequisite"}	config={"unavailable":"not_observable"}	toolchain={"unavailable":"missing_prerequisite"}	rules={"unavailable":"missing_prerequisite"}	format="unavailable"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","missing_prerequisite"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="PLAN.0020"	targets=["aarch64-apple-darwin"]	span={"unavailable":"missing_prerequisite"}	msg="Cannot read build.lock.json."	id=["occ:sha256:7bb515f93d4861adb4c579f04a424ff0bd80996fd2a14ca780705d284ae28ffb"]
+time	stage="lock"	ms=0
+time	stage="plan"	ms=0
+end	complete=false	errors=1	reports=0	omitted=0

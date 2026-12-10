@@ -1,0 +1,15 @@
+{
+  "schema": "1.0",
+  "package": "app",
+  "targets": [
+    {
+      "id": "aarch64-apple-darwin"
+    }
+  ],
+  "toolchain": "test",
+  "dependencies": {
+    "core": {
+      "path": "../core"
+    }
+  }
+}

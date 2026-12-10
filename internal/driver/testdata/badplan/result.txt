@@ -1,0 +1,6 @@
+result 1.0 check invalid_invocation
+plan	id={"unavailable":"plan_error"}	inputs={"unavailable":"plan_error"}	config={"unavailable":"not_observable"}	toolchain={"unavailable":"plan_error"}	rules={"unavailable":"plan_error"}	format="unavailable"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","plan_error"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="PLAN.0004"	targets=["aarch64-apple-darwin"]	at="app/build.plan.json:1:1"	span=["app/build.plan.json",0,1]	msg="the required key \"toolchain\" is missing"	id=["occ:sha256:69f036f6f397f530b8c72d4bc11b0e24b73f8e32ef628d1d67751cfb4d590d2e"]
+time	stage="plan"	ms=0
+end	complete=false	errors=1	reports=0	omitted=0

@@ -153,6 +153,14 @@ Next:
 	return groups, nil
 }
 
+// textValue is the compact stage tuple (V28).
+func (s Stage) textValue() [2]any {
+	if s.Outcome == "unavailable" {
+		return [2]any{s.Outcome, s.Reason}
+	}
+	return [2]any{s.Outcome, s.Artifact}
+}
+
 // WriteText writes the text rendering of r (X17, V25). Nothing is written
 // if a record cannot be rendered.
 func (r *Result) WriteText(w io.Writer) error {
@@ -180,6 +188,32 @@ func (r *Result) WriteText(w io.Writer) error {
 		Field{"rules", r.RuleSet}, Field{"format", r.Format},
 		Field{"selectors", r.Selectors}); err != nil {
 		return err
+	}
+
+	// V25: text target records are ordered by target and product.
+	var targets []Target
+	for _, entry := range r.Targets {
+		if target, ok := entry.(Target); ok {
+			targets = append(targets, target)
+		}
+	}
+	sort.SliceStable(targets, func(i, j int) bool {
+		left, right := targets[i], targets[j]
+		if left.Target != right.Target {
+			return left.Target < right.Target
+		}
+		leftProduct, _ := left.Product.(string)
+		rightProduct, _ := right.Product.(string)
+		return leftProduct < rightProduct
+	})
+	for _, target := range targets {
+		if err := rec("target",
+			Field{"target", target.Target}, Field{"product", target.Product},
+			Field{"build", target.Build}, Field{"runner", target.Runner},
+			Field{"check", target.Stages.Check.textValue()}, Field{"emit", target.Stages.Emit.textValue()},
+			Field{"link", target.Stages.Link.textValue()}, Field{"exec", target.Stages.Exec.textValue()}); err != nil {
+			return err
+		}
 	}
 
 	groups, err := groupDiagnostics(r.Diagnostics)
@@ -210,6 +244,15 @@ func (r *Result) WriteText(w io.Writer) error {
 			Field{"witness", first.Witness}, Field{"rule_span", ruleSpan},
 			Field{"because", first.Because}, Field{"repair", first.Repair},
 			Field{"exempt", first.Exempt}, Field{"id", ids}); err != nil {
+			return err
+		}
+	}
+
+	if evidence, ok := r.Evidence.(CheckEvidence); ok && evidence.Failure != nil {
+		f := evidence.Failure
+		if err := rec("failure",
+			Field{"stage", f.Stage}, Field{"fingerprint", f.Fingerprint},
+			Field{"target", f.Target}, Field{"flags", f.Flags}, Field{"replay", f.Replay}); err != nil {
 			return err
 		}
 	}

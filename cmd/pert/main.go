@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"pert/internal/driver"
 	"pert/internal/result"
 )
 
@@ -33,12 +34,26 @@ func run(args []string) int {
 		r = result.New("", rest, "invalid_invocation")
 		r.Command = r.PlanID // unavailable: not a command
 		r.Outcome = "invalid_invocation"
+	case rest[0] == "check":
+		if len(rest) == 1 {
+			r = driver.Check(".")
+		} else {
+			r = result.New("check", rest[1:], "invalid_invocation")
+			r.Outcome = "invalid_invocation"
+			r.Evidence = result.CheckEvidence{Items: []any{}}
+			r.End.Complete = false
+		}
 	default:
-		// No command is implemented yet.
+		// The other commands are not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
 	}
 	if jsonOut {
 		if err := r.WriteJSON(os.Stdout); err != nil {
+			return 3
+		}
+	} else if r.Command == "check" {
+		// X17: both check encodings use the same result.
+		if err := r.WriteText(os.Stdout); err != nil {
 			return 3
 		}
 	} else {

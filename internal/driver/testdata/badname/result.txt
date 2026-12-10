@@ -1,0 +1,8 @@
+result 1.0 check violated
+plan	id={"unavailable":"stage_not_reached"}	inputs={"unavailable":"stage_not_reached"}	config={"unavailable":"not_observable"}	toolchain={"unavailable":"stage_not_reached"}	rules={"unavailable":"stage_not_reached"}	format="unavailable"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="NAME.0011"	targets=["aarch64-apple-darwin"]	span={"unavailable":"not_observable"}	msg="\"app/src/bad-name.pert\" is not a module: component \"bad-name\" is not an identifier"	id=["occ:sha256:fe45d27607f5f939025d1e5880ac0ebf906a558c9cbda397a5ddef7c60dd8de1"]
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="plan"	ms=0
+end	complete=false	errors=1	reports=0	omitted=0

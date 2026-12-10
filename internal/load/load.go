@@ -31,7 +31,7 @@ func Modules(fsys fs.FS, pkg, srcRoot string) ([]Module, []diag.Occurrence) {
 		finds = append(finds, finding{logical, diag.Occurrence{
 			Code: code,
 			Sev:  diag.Error,
-			Span: diag.Unavailable{Reason: "file path"},
+			Span: diag.Unavailable{Reason: "not_observable"},
 			Msg:  msg,
 		}})
 	}
