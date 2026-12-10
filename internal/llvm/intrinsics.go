@@ -1,22 +1,40 @@
 package llvm
 
 import (
-	"fmt"
-
 	"pert/internal/ir"
 	"pert/internal/types"
 )
 
 func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 	switch op.Callee {
-	case "load_be":
+	case "load_be", "load_le":
 		e.loadBE(op, result, typ)
+	case "store_be", "store_le":
+		e.store(op, result, typ)
 	case "convert":
 		// T5: the checker has proved the conversion preserves every value.
 		arg := op.Args[0]
 		e.emitValue(result, "%s", resizeInteger(valueName(arg), integerWidth(arg.Type), integerWidth(op.TypeArgs[0]), types.IsSigned(arg.Type)))
-	case "checked_add":
+	case "checked_add", "checked_sub", "checked_mul", "checked_neg":
 		e.checkedAdd(op, result, typ)
+	case "checked_int":
+		e.checkedInt(op, result, typ)
+	case "low_bits":
+		// T6: the checker has proved the destination is narrower.
+		arg := op.Args[0]
+		e.emitValue(result, "%s", resizeInteger(valueName(arg), integerWidth(arg.Type), integerWidth(op.TypeArgs[0]), false))
+	case "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg":
+		e.wrapping(op, result, typ)
+	case "saturating_add", "saturating_sub", "saturating_mul", "saturating_neg":
+		e.saturating(op, result, typ)
+	case "checked_div", "checked_rem":
+		e.checkedDivision(op, result, typ)
+	case "rotate_left", "rotate_right", "swap_bytes", "count_ones", "leading_zeros", "trailing_zeros":
+		e.bits(op, result)
+	case "equal_elements":
+		e.equalElements(op, result)
+	case "fill":
+		e.fill(op)
 	case "checked_slice":
 		e.checkedSlice(op, result, typ)
 	case "len":
@@ -45,25 +63,12 @@ func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 
 // E29, B11: check the full range before performing an unaligned load.
 func (e *emitter) loadBE(op *ir.Op, result, typ string) {
-	src, at := valueName(op.Args[0]), valueName(op.Args[1])
 	word := op.TypeArgs[0]
 	wordType, size := e.storageType(word), integerWidth(word)/8
-	length := e.temp("extractvalue %s %s, 1", viewType, src)
-	enough := e.temp("icmp uge i64 %s, %d", length, size)
-	limit := e.temp("sub i64 %s, %d", length, size)
-	startFits := e.temp("icmp ule i64 %s, %s", at, limit)
-	fits := e.temp("and i1 %s, %s", enough, startFits)
-	ok, done := e.freshLabel("load"), e.freshLabel("loaded")
-	from := e.label
-	e.line("br i1 %s, label %%%s, label %%%s", fits, ok, done)
-	e.start(ok)
-	data := e.temp("extractvalue %s %s, 0", viewType, src)
-	ptr := e.temp("getelementptr inbounds i8, ptr %s, i64 %s", data, at)
+	from, ok, done, ptr := e.byteRange(op.Args[0], op.Args[1], size, "load")
 	value := e.temp("load %s, ptr %s, align 1", wordType, ptr)
-	if size > 1 {
-		name := "llvm.bswap." + wordType
-		e.intrinsics[name] = fmt.Sprintf("declare %s @%s(%s)\n", wordType, name, wordType)
-		value = e.temp("call %s @%s(%s %s)", wordType, name, wordType, value)
+	if op.Callee == "load_be" {
+		value = e.swapBytes(value, wordType, size)
 	}
 	tag := e.temp("insertvalue %s undef, i8 0, 0", typ)
 	loaded := e.temp("insertvalue %s %s, %s %s, 1", typ, tag, wordType, value)
@@ -74,9 +79,10 @@ func (e *emitter) loadBE(op *ir.Op, result, typ string) {
 
 // E17: the overflow bit chooses None or Some in the T19 layout.
 func (e *emitter) checkedAdd(op *ir.Op, result, typ string) {
-	lhs, rhs := op.Args[0], op.Args[1]
+	lhs := op.Args[0]
 	elem := e.storageType(lhs.Type)
-	pair, checked := e.overflowArithmetic("add", elem, valueName(lhs), valueName(rhs), types.IsSigned(lhs.Type))
+	inst, x, y := e.arithmeticOperands(op)
+	pair, checked := e.overflowArithmetic(inst, elem, x, y, types.IsSigned(lhs.Type))
 	value := e.temp("extractvalue %s %s, 0", pair, checked)
 	overflow := e.temp("extractvalue %s %s, 1", pair, checked)
 	tag := e.temp("select i1 %s, i8 0, i8 1", overflow)

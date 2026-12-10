@@ -251,19 +251,8 @@ func variantPayload(v *VariantObj, subject types.Type) (types.Type, bool) {
 // K3: check overload domains explicitly and record an instantiated callee
 // type for the unqualified intrinsic path.
 func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Arg, want types.Type, sp source.Span) (types.Type, types.Type) {
-	typeArgs, count := 0, 0
-	switch name {
-	case "convert":
-		typeArgs, count = 1, 1
-	case "load_be":
-		typeArgs, count = 1, 2
-	case "checked_add", "assert_eq", "raw_read_bytes", "raw_store":
-		count = 2
-	case "checked_slice":
-		count = 3
-	case "len", "assert", "raw_data":
-		count = 1
-	default:
+	typeArgs, count, ok := intrinsicArity(name)
+	if !ok {
 		t := c.unsupported(sp, "intrinsic "+name)
 		return t, t
 	}
@@ -301,6 +290,43 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		diverges = diverges || got == bodyNever
 		return got
 	}
+	// infer takes an operand's type from the operand itself, with an
+	// integer context only fixing the type of literals (T2).
+	infer := func(i int, hint types.Type, mode syntax.Mode) types.Type {
+		got := c.expr(args[i].X, hint)
+		params[i] = types.Param{Type: got, Mode: mode}
+		bad = bad || got == invalid
+		diverges = diverges || got == bodyNever
+		return got
+	}
+	// O10, O18, O35: a write argument lends a writable place.
+	write := func(i int, t types.Type) types.Type {
+		got := c.writeArg(args[i], t)
+		if t == nil {
+			t = got
+		}
+		params[i] = types.Param{Type: t, Mode: syntax.Write}
+		bad = bad || got == invalid
+		diverges = diverges || got == bodyNever
+		return got
+	}
+	// K8, K9: the element type of a slice operand; an array is borrowed
+	// explicitly with a[..] (O18).
+	sliceElem := func(i int, t types.Type) types.Type {
+		if t == invalid || t == bodyNever {
+			return invalid
+		}
+		if s, ok := t.(*types.Slice); ok {
+			return s.Elem
+		}
+		code := "TYPE.0027"
+		if _, array := t.(*types.Array); array {
+			code = "TYPE.0009"
+		}
+		c.report(code, args[i].Sp, fmt.Sprintf("%s requires a slice, found %s", name, t))
+		bad = true
+		return invalid
+	}
 	domain := func(t types.Type, condition bool, message string) {
 		if t != invalid && t != bodyNever && !condition {
 			c.report("TYPE.0027", sp, message)
@@ -319,27 +345,58 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 			bad = true
 		}
 		result = explicit
-	case "load_be": // E29, B11
-		get(0, bytes, syntax.Read)
+	case "checked_int", "low_bits", "checked_enum": // T6, T21, K5
+		src := get(0, nil, syntax.NoMode)
+		srcInteger := src == invalid || src == bodyNever || types.IsInteger(src)
+		switch {
+		case explicit == invalid:
+			bad = true
+		case name == "checked_enum" && (!reprEnum(explicit) || !srcInteger):
+			c.report("TYPE.0005", sp, fmt.Sprintf("checked_enum from %s to %s requires an integer and a fieldless enum with an unsigned @repr", src, explicit))
+			bad = true
+		case name != "checked_enum" && (!types.IsInteger(explicit) || !srcInteger):
+			c.report("TYPE.0005", sp, fmt.Sprintf("%s from %s to %s requires integer types", name, src, explicit))
+			bad = true
+		case name == "low_bits" && src != invalid && src != bodyNever && c.intWidth(src) <= c.intWidth(explicit):
+			c.report("TYPE.0005", sp, fmt.Sprintf("low_bits from %s to %s requires a narrower destination on the %d-bit target", src, explicit, c.ptrBits))
+			bad = true
+		}
+		result = explicit
+		if name != "low_bits" {
+			result = &types.Option{Elem: explicit}
+		}
+	case "load_be", "load_le", "store_be", "store_le": // E29, B11
+		store := name == "store_be" || name == "store_le"
+		if store {
+			write(0, bytes)
+		} else {
+			get(0, bytes, syntax.Read)
+		}
 		get(1, bodySize, syntax.NoMode)
 		switch {
 		case explicit == invalid:
 			bad = true
 		case !types.IsInteger(explicit) || explicit == types.Typ[types.Isize] || explicit == bodySize:
-			c.report("TYPE.0006", sp, "load_be requires a fixed-width integer type argument")
+			c.report("TYPE.0006", sp, name+" requires a fixed-width integer type argument")
 			bad = true
+			explicit = invalid
+		}
+		ok := explicit
+		if store {
+			get(2, explicit, syntax.NoMode)
+			ok = bodyUnit
 		}
 		err := c.mod.Scope.Parent.Lookup("BoundsError").(*TypeObj).Named
-		result = &types.Result{Ok: explicit, Err: err}
-	case "checked_add", "assert_eq": // E17, E25–E26, X6
+		result = &types.Result{Ok: ok, Err: err}
+	case "checked_add", "checked_sub", "checked_mul", "checked_div", "checked_rem",
+		"wrapping_add", "wrapping_sub", "wrapping_mul",
+		"saturating_add", "saturating_sub", "saturating_mul", "assert_eq": // E17–E19, E25–E26, X6
 		var operand types.Type
 		mode := syntax.NoMode
-		if name == "checked_add" {
-			if o, ok := want.(*types.Option); ok && types.IsInteger(o.Elem) {
-				operand = o.Elem
-			}
-		} else {
+		if name == "assert_eq" {
 			mode = syntax.Read
+		} else {
+			operand = integerContext(name, want)
 		}
 		x, y := c.operands(args[0].X, args[1].X, operand)
 		if x == invalid || y == invalid {
@@ -354,13 +411,59 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 			return invalid, invalid
 		}
 		params[0], params[1] = types.Param{Type: x, Mode: mode}, types.Param{Type: x, Mode: mode}
-		if name == "checked_add" {
-			domain(x, types.IsInteger(x), "checked_add requires integer operands")
-			result = &types.Option{Elem: x}
-		} else {
+		switch {
+		case name == "assert_eq":
 			domain(x, bodyEquality(x, make(map[*types.TypeName]bool)), "assert_eq requires an equality type")
 			result = bodyUnit
+		case optionResult(name):
+			domain(x, types.IsInteger(x), name+" requires integer operands")
+			result = &types.Option{Elem: x}
+		default:
+			domain(x, types.IsInteger(x), name+" requires integer operands")
+			result = x
 		}
+	case "wrapping_neg", "saturating_neg", "checked_neg": // E17
+		x := infer(0, integerContext(name, want), syntax.NoMode)
+		domain(x, types.IsInteger(x) && types.IsSigned(x), name+" requires a signed integer operand")
+		result = x
+		if optionResult(name) {
+			result = &types.Option{Elem: x}
+		}
+	case "rotate_left", "rotate_right", "swap_bytes": // E22
+		x := infer(0, integerContext(name, want), syntax.NoMode)
+		if name != "swap_bytes" {
+			get(1, bodySize, syntax.NoMode)
+		}
+		domain(x, types.IsInteger(x), name+" requires an integer operand")
+		result = x
+	case "count_ones", "leading_zeros", "trailing_zeros": // E22
+		x := infer(0, nil, syntax.NoMode)
+		domain(x, types.IsInteger(x), name+" requires an integer operand")
+		result = bodySize
+	case "equal_elements": // E26–E28, K8
+		elem := sliceElem(0, sequence(get(0, nil, syntax.Read))) // O17
+		var other types.Type = invalid
+		if elem != invalid {
+			other = &types.Slice{Elem: elem}
+		}
+		get(1, other, syntax.Read)
+		params[0].Type = other
+		domain(elem, elem == invalid || bodyEquality(elem, make(map[*types.TypeName]bool)), "equal_elements requires an equality element type")
+		result = bodyBool
+	case "fill": // O1, K9
+		elem := sliceElem(0, write(0, nil))
+		if elem != invalid {
+			params[0].Type = &types.Slice{Elem: elem}
+		}
+		get(1, elem, syntax.NoMode)
+		domain(elem, elem == invalid || bodyCopies(elem), "fill requires an implicitly copying element type")
+		result = bodyUnit
+	case "copy": // O2–O3
+		x := infer(0, want, syntax.Read)
+		domain(x, duplicable(x, make(map[*types.TypeName]bool)), "copy requires a duplicable type")
+		result = x
+	case "unreachable": // E10–E11
+		result = bodyNever
 	case "len": // B2
 		t := sequence(get(0, nil, syntax.Read))
 		domain(t, indexElem(t) != nil || t == types.Typ[types.Text] || t == nominalType("Buffer"), "len requires a sequence or view")
@@ -436,17 +539,7 @@ func (c *bodyChecker) conversionFits(src, dst types.Type) bool {
 	if !types.IsInteger(src) || !types.IsInteger(dst) {
 		return false
 	}
-	width := c.ptrBits
-	switch src {
-	case types.Typ[types.I8], types.Typ[types.U8]:
-		width = 8
-	case types.Typ[types.I16], types.Typ[types.U16]:
-		width = 16
-	case types.Typ[types.I32], types.Typ[types.U32]:
-		width = 32
-	case types.Typ[types.I64], types.Typ[types.U64]:
-		width = 64
-	}
+	width := c.intWidth(src)
 	min := new(big.Int)
 	if types.IsSigned(src) {
 		width--

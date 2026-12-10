@@ -61,8 +61,8 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 	case *syntax.TypedCallExpr:
 		if b, ok := c.info.Uses[e.Head].(*Builtin); ok {
 			params := make([]types.Param, len(e.Args))
-			if len(params) != 0 && b.Name() == "load_be" {
-				params[0].Mode = syntax.Read
+			for i := range params {
+				params[i].Mode = typedIntrinsicMode(b.Name(), i)
 			}
 			c.call(e.Sp, e.Args, &types.Func{Params: params}, b, 0, c.info.Types[e], out)
 		}
@@ -327,7 +327,12 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 			shared = append(shared, arg.X)
 		case mode == syntax.Write && arg.Write:
 			owner := ownershipChecker{info: c.info}
-			values[i] = c.expr(arg.X, true)
+			place := arg.X
+			if wholeArrayPlace(place) {
+				// O18: write a[..] borrows the array place itself, not a view of it.
+				place = ungroupOwnership(place).(*syntax.IndexExpr).X
+			}
+			values[i] = c.expr(place, true)
 			if owner.mutable(arg.X) {
 				uses = append(uses, c.borrow(arg, values[i], loanExclusive))
 			}
@@ -467,6 +472,10 @@ func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, value
 			}
 			return loanWrap(refs, "Some")
 		}
+	case "copy":
+		// O2, O3: a copy holds the views of its source, which keeps the
+		// loans of those views live through the copy's uses.
+		e.value = func(in loanState) loanRefs { return maps.Clone(in[values[0]]) }
 	case "raw_data":
 		// A30: keep origin metadata in the pointer without keeping the
 		// source view live through the pointer's uses.

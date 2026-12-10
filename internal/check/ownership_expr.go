@@ -56,11 +56,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	case *syntax.TypedCallExpr:
 		// K3: Bodies records the result but no callee type for these calls.
 		for i, arg := range e.Args {
-			mode := syntax.NoMode
-			if i == 0 && e.Head.Name == "load_be" {
-				mode = syntax.Read
-			}
-			c.argument(arg, mode)
+			c.argument(arg, typedIntrinsicMode(e.Head.Name, i))
 		}
 	case *syntax.IfExpr:
 		c.branch(e.Cond, func() {
@@ -219,8 +215,10 @@ func (c *ownershipChecker) borrowedPlace(e syntax.Expr) bool {
 func (c *ownershipChecker) mutable(e syntax.Expr) bool {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.IndexExpr:
+		// O18, O35: an element place, or the whole-array place a[..], of
+		// mutable storage; a view never lends writable storage.
 		_, view := c.info.Types[e.X].(*types.View)
-		return e.Index != nil && !view && c.mutable(e.X)
+		return !view && c.mutable(e.X)
 	case *syntax.SelectExpr:
 		return c.mutable(e.X)
 	default:

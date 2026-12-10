@@ -358,10 +358,7 @@ func (b *builder) construct(e *syntax.CallExpr, t types.Type) *ir.Value {
 }
 
 func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t types.Type, site source.Span) *ir.Value {
-	switch name {
-	case "convert", "load_be", "checked_add", "checked_slice", "len",
-		"assert", "assert_eq", "raw_read_bytes", "raw_data", "raw_store":
-	default:
+	if !loweredIntrinsics[name] {
 		b.unsupported(site, "intrinsic %s", name)
 		return nil
 	}
@@ -375,8 +372,25 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 	if !b.live() {
 		return nil
 	}
-	if name == "assert_eq" && !scalarComparison(vals[0].Type) {
-		b.unsupported(site, "assert_eq on %s", vals[0].Type)
+	switch name {
+	case "assert_eq":
+		if !scalarComparison(vals[0].Type) {
+			b.unsupported(site, "assert_eq on %s", vals[0].Type)
+			return nil
+		}
+	case "equal_elements":
+		if elem := viewElem(vals[0].Type); elem == nil || !scalarComparison(elem) {
+			b.unsupported(site, "equal_elements on %s", vals[0].Type)
+			return nil
+		}
+	case "copy":
+		// O2: an SSA value is immutable, so the copy is the value itself.
+		return vals[0]
+	case "checked_enum":
+		return b.checkedEnum(vals[0], ts[0], t, site)
+	case "unreachable":
+		// E10-E11: the call traps at its own site and never completes.
+		b.end(&ir.Trap{Kind: "unreachable_executed", Site: site})
 		return nil
 	}
 	return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: name, TypeArgs: ts, Args: vals}, t, site)
@@ -385,7 +399,7 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 func (b *builder) arguments(args []*syntax.Arg, borrowFirst bool, view types.Type) []*ir.Value {
 	var vals []*ir.Value
 	for i, a := range args {
-		if a.Write {
+		if a.Write && !wholeArrayPlace(a.X) {
 			b.unsupported(a.Sp, "write argument")
 			return nil
 		}
