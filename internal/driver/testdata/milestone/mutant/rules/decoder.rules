@@ -1,0 +1,16 @@
+schema 1.0;
+
+select codec   = Module where under(app::codec);
+select api     = Decl where kind == fn and visibility == pub
+                        and under(app::codec);
+select outside = Module where not under(app::os);
+
+rule layers every codec must not exists(imports, under(to, app::os))
+    because "Keep the decoder independent of the C adapter";
+
+rule hot every api must exists(contract,
+        declared and status in {verified, trust_dependent})
+    because "Bound decoder allocations";
+
+rule trust every outside must not exists(sites, true)
+    because "Keep trusted sites in the C adapter";

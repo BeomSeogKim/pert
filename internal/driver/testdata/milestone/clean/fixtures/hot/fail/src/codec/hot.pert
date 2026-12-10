@@ -1,0 +1,2 @@
+pub fn decode() {}
+//~ RULE.0001 rule=hot as=missing_contract "pub fn decode() {}"

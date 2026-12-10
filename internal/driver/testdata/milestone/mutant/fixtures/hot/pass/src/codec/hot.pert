@@ -1,0 +1,2 @@
+@noalloc
+pub fn decode() {}

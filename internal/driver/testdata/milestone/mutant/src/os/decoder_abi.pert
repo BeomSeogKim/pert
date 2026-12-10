@@ -1,0 +1,31 @@
+import app::codec::hot;
+
+@noalloc
+@trusted("Input stays readable and stable; the result aliases that input.")
+@unsafe_call(
+    "src is valid for size bytes, or null for zero; out and out_len are aligned, writable, disjoint and outside the input; keep the input unchanged while using the result."
+)
+@export("record_decode")
+fn decode_c(
+    src: RawPtr<u8>,
+    size: usize,
+    limit: u32,
+    out: RawPtr<RawPtr<u8>>,
+    out_len: RawPtr<usize>
+)
+    -> u8 {
+    let input = raw_read_bytes(src, size);
+    match hot::decode(input, limit) {
+        Ok(v) => {
+            raw_store(out, raw_data(v));
+            raw_store(out_len, len(v));
+            return 0u8;
+        },
+        Err(e) => {
+            return match e {
+                hot::DecodeError::Truncated => 1u8,
+                hot::DecodeError::Oversized => 2u8
+            };
+        }
+    }
+}

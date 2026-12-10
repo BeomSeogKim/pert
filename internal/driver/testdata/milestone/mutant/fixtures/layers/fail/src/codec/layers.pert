@@ -1,0 +1,6 @@
+import app::os::example;
+//~ RULE.0001 rule=layers as=bad_import "import app::os::example;"
+
+fn header_size() -> usize {
+    return example::header_size;
+}

@@ -1,0 +1,3 @@
+@trusted("Fixture obligation")
+//~ RULE.0001 rule=trust as=trusted_site "@trusted"..
+fn trusted() {}
