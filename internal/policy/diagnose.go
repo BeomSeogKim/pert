@@ -102,6 +102,7 @@ func diagnoseTarget(target TargetResults, selectors map[string]*Selector, matche
 		if result.NoCertain {
 			o := diag.At("RULE.0002", diag.Error, result.Rule.Sp, "The rule's nonoptional selector has no certain subjects.")
 			o.Rule = result.ID
+			o.Fact = []string{"uncertain", result.Rule.Every.Name}
 			out.other = append(out.other, o)
 		}
 		for _, subject := range result.Subjects {
@@ -110,7 +111,7 @@ func diagnoseTarget(target TargetResults, selectors map[string]*Selector, matche
 				selector := selectors[result.Rule.Every.Name]
 				span, reason := index.subjectSpan(subject.ID, selector.Relation.Name == "Module")
 				o := ruleOccurrence("RULE.0002", span, reason, "The rule outcome is indeterminate for this subject.")
-				o.Rule, o.Subject = result.ID, subject.ID
+				o.Rule, o.Subject, o.Fact = result.ID, subject.ID, subject.Missing
 				out.other = append(out.other, o)
 			case Violated:
 				for _, witness := range subject.Witnesses {

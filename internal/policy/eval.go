@@ -33,6 +33,11 @@ type Subject struct {
 	Uncertain bool   // an uncertain member (P8, P25)
 	Status    Status
 	Witnesses []Witness // only when Violated; ordered by ID, bytewise
+	// Missing is the first unknown the evaluation met (P22, Q8), only when
+	// Indeterminate: ["uncertain", selector, subject] for an uncertain
+	// member, else ["incomplete", edge, owner] or ["unknown", table, field,
+	// rowID] or ["uncertain", selector, subject] from the rule predicate.
+	Missing []string
 }
 
 // Result is the outcome of one rule on one fact set.
@@ -81,7 +86,7 @@ func Evaluate(pkg string, files []*File, set *facts.Set) []Result {
 		for _, m := range selected {
 			subject := Subject{ID: m.id, Uncertain: m.uncertain}
 			// P25
-			value := e.eval(rule.Must, m, m.row)
+			value, missing := e.verdict(rule.Must, m, m.row)
 			switch {
 			case value == isTrue:
 				subject.Status = Satisfied
@@ -90,6 +95,11 @@ func Evaluate(pkg string, files []*File, set *facts.Set) []Result {
 				subject.Witnesses = e.witnesses(rule.Must, m)
 			default:
 				subject.Status = Indeterminate
+				// Selection precedes the predicate in evaluation order.
+				if m.uncertain {
+					missing = []string{"uncertain", rule.Every.Name, m.id}
+				}
+				subject.Missing = missing
 			}
 			if !m.uncertain {
 				result.NoCertain = false
@@ -121,6 +131,7 @@ func boolTruth(value bool) truth {
 
 type factRow struct {
 	table  string
+	id     string // the subject ID, or the J32 ID of an edge row
 	fields map[string]string
 }
 
@@ -138,16 +149,21 @@ func (r factRow) read(name string) (string, bool) {
 	return value, true
 }
 
-func (r factRow) equal(name, want string) truth {
+// unknownField names the evidence a field that reads as unknown lacks.
+func (r factRow) unknownField(name string) []string {
+	return []string{"unknown", r.table, name, r.id}
+}
+
+func (r factRow) equal(name, want string) (truth, []string) {
 	got, known := r.read(name)
 	// P6: Call.to has an explicit test for its Unknown alternative.
 	if r.table == "Call" && name == "to" && want == "unknown" {
-		return boolTruth(!known)
+		return boolTruth(!known), nil
 	}
 	if !known {
-		return isUnknown
+		return isUnknown, r.unknownField(name)
 	}
-	return boolTruth(got == want)
+	return boolTruth(got == want), nil
 }
 
 type member struct {
@@ -184,80 +200,116 @@ func (e *evaluator) selectMembers(id string) map[string]member {
 }
 
 func (e *evaluator) eval(p Pred, subject member, row factRow) truth {
+	value, _ := e.verdict(p, subject, row)
+	return value
+}
+
+// verdict evaluates p and, when the value is unknown, also returns the
+// evidence that is missing (P22, Q8): the first unknown in evaluation order
+// that the value depends on. An unknown that P23 or P24 absorbs, as in
+// `false and unknown`, is not reported.
+func (e *evaluator) verdict(p Pred, subject member, row factRow) (truth, []string) {
 	switch p := p.(type) {
 	case nil, *TruePred:
-		return isTrue
+		return isTrue, nil
 	case *ParenPred:
-		return e.eval(p.X, subject, row)
+		return e.verdict(p.X, subject, row)
 	case *NotPred:
-		switch e.eval(p.X, subject, row) {
+		value, missing := e.verdict(p.X, subject, row)
+		switch value {
 		case isTrue:
-			return isFalse
+			return isFalse, nil
 		case isFalse:
-			return isTrue
+			return isTrue, nil
 		default:
-			return isUnknown
+			return isUnknown, missing
 		}
 	case *BinaryPred:
-		left := e.eval(p.X, subject, row)
+		left, leftMissing := e.verdict(p.X, subject, row)
 		if p.Op == "and" {
 			if left == isFalse {
-				return isFalse
+				return isFalse, nil
 			}
-			return min(left, e.eval(p.Y, subject, row))
+		} else if left == isTrue {
+			return isTrue, nil
 		}
-		if left == isTrue {
-			return isTrue
+		right, rightMissing := e.verdict(p.Y, subject, row)
+		value := min(left, right)
+		if p.Op != "and" {
+			value = max(left, right)
 		}
-		return max(left, e.eval(p.Y, subject, row))
+		if value != isUnknown {
+			return value, nil
+		}
+		if left == isUnknown {
+			return value, leftMissing
+		}
+		return value, rightMissing
 	case *UnderPred:
 		module := subject.module
 		if p.Field != nil {
 			value, known := row.read(p.Field.Name)
 			if !known {
-				return isUnknown
+				return isUnknown, row.unknownField(p.Field.Name)
 			}
 			module = value
 		}
 		// P5: the prefix ends at a whole segment.
 		path := predicatePath(p.Path)
-		return boolTruth(module == path || strings.HasPrefix(module, path+"::"))
+		return boolTruth(module == path || strings.HasPrefix(module, path+"::")), nil
 	case *EqPred:
 		return row.equal(p.Field.Name, predicatePath(p.Value))
 	case *InPred:
 		value := isFalse
+		var missing []string
 		for _, v := range p.Values {
-			value = max(value, row.equal(p.Field.Name, predicatePath(v)))
+			next, nextMissing := row.equal(p.Field.Name, predicatePath(v))
+			if next == isUnknown && missing == nil {
+				missing = nextMissing
+			}
+			value = max(value, next)
 			if value == isTrue {
-				break
+				return isTrue, nil
 			}
 		}
-		return value
+		if value == isFalse {
+			missing = nil
+		}
+		return value, missing
 	case *FieldPred:
 		return row.equal(p.Field.Name, "true")
 	case *InSelectorPred:
 		m, ok := e.selectMembers(p.ID.Name)[subject.id]
 		if !ok {
-			return isFalse
+			return isFalse, nil
 		}
 		if m.uncertain {
-			return isUnknown
+			return isUnknown, []string{"uncertain", p.ID.Name, subject.id}
 		}
-		return isTrue
+		return isTrue, nil
 	case *ExistsPred:
 		// P24: a true row decides even when the edge set is incomplete.
 		key := facts.EdgeKey{Edge: p.Edge.Name, Owner: subject.id}
 		value := isFalse
+		var missing []string
 		if e.incomplete[key] {
 			value = isUnknown
+			missing = []string{"incomplete", key.Edge, key.Owner}
 		}
 		for _, edge := range e.edges[key] {
-			value = max(value, e.eval(p.P, subject, edge.row))
+			next, nextMissing := e.verdict(p.P, subject, edge.row)
+			if next == isUnknown && missing == nil {
+				missing = nextMissing
+			}
+			value = max(value, next)
 			if value == isTrue {
-				break
+				return isTrue, nil
 			}
 		}
-		return value
+		if value == isFalse {
+			missing = nil
+		}
+		return value, missing
 	default:
 		panic("unrecognized policy predicate")
 	}
@@ -295,7 +347,7 @@ type edgeRow struct {
 func (e *evaluator) index(set *facts.Set) {
 	modules := make(map[string]string, len(set.Decls))
 	for _, m := range set.Modules {
-		row := factRow{"Module", map[string]string{"id": m.ID, "path": m.Path}}
+		row := factRow{"Module", m.ID, map[string]string{"id": m.ID, "path": m.Path}}
 		e.subjects["Module"] = append(e.subjects["Module"], member{m.ID, m.ID, row, m.Uncertain})
 	}
 	for _, d := range set.Decls {
@@ -306,14 +358,14 @@ func (e *evaluator) index(set *facts.Set) {
 		if d.HasSignature {
 			fields["signature"] = d.Signature
 		}
-		row := factRow{"Decl", fields}
+		row := factRow{"Decl", d.ID, fields}
 		e.subjects["Decl"] = append(e.subjects["Decl"], member{d.ID, d.Module, row, d.Uncertain})
 		modules[d.ID] = d.Module
 	}
 
 	for _, r := range set.Imports {
 		id := "import " + r.Owner + " -> " + r.To
-		row := factRow{"Import", map[string]string{"owner": r.Owner, "to": r.To}}
+		row := factRow{"Import", id, map[string]string{"owner": r.Owner, "to": r.To}}
 		e.addEdge("imports", r.Owner, edgeRow{row, edgeIdentity{base: id}, id, r.Site})
 	}
 	for _, r := range set.Calls {
@@ -324,7 +376,7 @@ func (e *evaluator) index(set *facts.Set) {
 			to = r.To
 		}
 		id := "call " + r.Owner + " -> " + to
-		row := factRow{"Call", fields}
+		row := factRow{"Call", id, fields}
 		e.addEdge("calls", r.Owner, edgeRow{row, edgeIdentity{base: id}, id, r.Site})
 	}
 	for _, r := range set.Params {
@@ -336,7 +388,7 @@ func (e *evaluator) index(set *facts.Set) {
 			"authority": authority, "exposes_io": strconv.FormatBool(r.ExposesIO),
 		}
 		key := edgeIdentity{base: id, paramType: r.Type, authority: authority, exposesIO: r.ExposesIO}
-		e.addEdge("params", r.Owner, edgeRow{row: factRow{"Param", fields}, key: key, id: id})
+		e.addEdge("params", r.Owner, edgeRow{row: factRow{"Param", id, fields}, key: key, id: id})
 	}
 	for _, r := range set.Contracts {
 		id := "contract " + r.Owner
@@ -344,7 +396,7 @@ func (e *evaluator) index(set *facts.Set) {
 			"owner": r.Owner, "status": r.Status, "declared": strconv.FormatBool(r.Declared),
 		}
 		key := edgeIdentity{base: id, declared: r.Declared, status: r.Status}
-		e.addEdge("contract", r.Owner, edgeRow{row: factRow{"Contract", fields}, key: key, id: id})
+		e.addEdge("contract", r.Owner, edgeRow{row: factRow{"Contract", id, fields}, key: key, id: id})
 	}
 
 	trustGroups := make(map[string]map[string]map[string]struct{})
@@ -375,7 +427,7 @@ func (e *evaluator) index(set *facts.Set) {
 		fields := map[string]string{
 			"owner": r.Owner, "kind": r.Kind, "authority": key.authority, "assumptions": r.Assumptions,
 		}
-		edge := edgeRow{factRow{"Trust", fields}, key, id, r.Site}
+		edge := edgeRow{factRow{"Trust", id, fields}, key, id, r.Site}
 		e.addEdge("sites", r.Owner, edge)
 		if module, ok := modules[r.Owner]; ok {
 			e.addEdge("sites", module, edge)

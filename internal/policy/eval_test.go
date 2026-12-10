@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,10 @@ func TestEvaluateKleene(t *testing.T) {
 		subject := Evaluate("app", []*File{f}, set)[0].Subjects[0]
 		if subject.Status != want {
 			t.Errorf("%s: got %v, want %v", predicate, subject.Status, want)
+		}
+		// P22: exactly an indeterminate subject names missing evidence.
+		if (subject.Status == Indeterminate) != (len(subject.Missing) > 0) {
+			t.Errorf("%s: missing = %q for status %v", predicate, subject.Missing, subject.Status)
 		}
 	}
 	for i, x := range atoms {
@@ -78,15 +83,15 @@ select selected = Decl where signature == chosen;
 
 	for i, wantSubjects := range [][]Subject{
 		{
-			{ID: "app::maybe", Uncertain: true, Status: Indeterminate},
+			{ID: "app::maybe", Uncertain: true, Status: Indeterminate, Missing: []string{"uncertain", "all", "app::maybe"}},
 			{ID: "app::other", Status: Violated},
 			{ID: "app::picked", Status: Satisfied},
-			{ID: "app::possible", Status: Indeterminate},
+			{ID: "app::possible", Status: Indeterminate, Missing: []string{"uncertain", "selected", "app::possible"}},
 		},
 		{
-			{ID: "app::maybe", Uncertain: true, Status: Indeterminate},
+			{ID: "app::maybe", Uncertain: true, Status: Indeterminate, Missing: []string{"uncertain", "derived", "app::maybe"}},
 			{ID: "app::picked", Status: Violated},
-			{ID: "app::possible", Uncertain: true, Status: Indeterminate},
+			{ID: "app::possible", Uncertain: true, Status: Indeterminate, Missing: []string{"uncertain", "derived", "app::possible"}},
 		},
 	} {
 		result := got[i]
@@ -95,7 +100,8 @@ select selected = Decl where signature == chosen;
 		}
 		for j, subject := range result.Subjects {
 			want := wantSubjects[j]
-			if subject.ID != want.ID || subject.Status != want.Status || subject.Uncertain != want.Uncertain {
+			if subject.ID != want.ID || subject.Status != want.Status || subject.Uncertain != want.Uncertain ||
+				!slices.Equal(subject.Missing, want.Missing) {
 				t.Errorf("%s: got %+v, want %+v", result.ID, subject, want)
 			}
 			if subject.Status != Violated && len(subject.Witnesses) != 0 {
@@ -239,5 +245,63 @@ rule check every all must not kind in {fn, extern_fn} because "reason";
 `
 	if got := eval(t, policy, set); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestEvaluateMissingEvidence(t *testing.T) {
+	set := &facts.Set{
+		Decls: []facts.Decl{{ID: "app::f", Module: "app"}},
+		Calls: []facts.Call{
+			{Owner: "app::f", To: "app::g"},
+			{Owner: "app::f"},
+		},
+		Imports:    []facts.Import{{Owner: "app::f", To: "app::g"}},
+		Incomplete: map[facts.EdgeKey]bool{{Edge: "calls", Owner: "app::f"}: true, {Edge: "imports", Owner: "app::f"}: true},
+	}
+	signature := []string{"unknown", "Decl", "signature", "app::f"}
+	for _, c := range []struct {
+		predicate string
+		want      []string // nil: the outcome is not indeterminate
+	}{
+		{"signature == s", signature},
+		{"signature in {r, s}", signature},
+		{"under(signature, app)", signature},
+		// P23 absorbs an unknown that cannot change the value.
+		{"not true and signature == s", nil},
+		{"true or signature == s", nil},
+		// The first unknown in evaluation order is named.
+		{"signature == s and exists(calls, true)", signature},
+		{"exists(calls, true) and signature == s", signature},
+		{"not exists(calls, to == app::h) and signature == s", []string{"incomplete", "calls", "app::f"}},
+		{"signature == s or not exists(calls, to == app::h)", signature},
+		// P24: a true row decides an incomplete edge set; otherwise the
+		// incompleteness precedes the rows.
+		{"exists(imports, to == app::g)", nil},
+		{"exists(imports, to == app::h)", []string{"incomplete", "imports", "app::f"}},
+		{"not exists(calls, to == app::h)", []string{"incomplete", "calls", "app::f"}},
+	} {
+		text := fmt.Sprintf("schema 1.0; select all = Decl; rule r every all must %s because \"reason\";", c.predicate)
+		f, ds := Parse(&source.File{Bytes: []byte(text)})
+		if len(ds) != 0 {
+			t.Fatalf("parse %q: %v", c.predicate, ds)
+		}
+		subject := Evaluate("app", []*File{f}, set)[0].Subjects[0]
+		if !slices.Equal(subject.Missing, c.want) || (subject.Status == Indeterminate) != (c.want != nil) {
+			t.Errorf("%s: status %v, missing %q, want %q", c.predicate, subject.Status, subject.Missing, c.want)
+		}
+	}
+
+	// An unknown field of an edge row names the row by its J32 ID.
+	complete := &facts.Set{
+		Decls: []facts.Decl{{ID: "app::f", Module: "app"}},
+		Calls: []facts.Call{{Owner: "app::f"}},
+	}
+	f, ds := Parse(&source.File{Bytes: []byte(`schema 1.0; select all = Decl; rule r every all must not exists(calls, to == app::g) because "reason";`)})
+	if len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	subject := Evaluate("app", []*File{f}, complete)[0].Subjects[0]
+	if want := []string{"unknown", "Call", "to", "call app::f -> unknown"}; !slices.Equal(subject.Missing, want) {
+		t.Errorf("missing = %q, want %q", subject.Missing, want)
 	}
 }

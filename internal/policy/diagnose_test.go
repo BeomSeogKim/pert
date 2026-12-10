@@ -158,8 +158,11 @@ rule uncertain every ui must not exists(sites, true) because "x";
 	if codes != "RULE.0002 RULE.0002" {
 		t.Fatalf("codes = %q", codes)
 	}
-	if occ[0].Rule != "app::uncertain" || occ[0].Subject != "" || len(occ[0].Fact) != 0 ||
-		occ[1].Subject != "app::ui::f" || occ[1].Span != diag.FromSource(declSpan) || len(occ[1].Fact) != 0 {
+	// P22, Q8: selection precedes the predicate, so an uncertain member's
+	// membership is the missing evidence even with an incomplete edge set.
+	if occ[0].Rule != "app::uncertain" || occ[0].Subject != "" || !slices.Equal(occ[0].Fact, []string{"uncertain", "ui"}) ||
+		occ[1].Subject != "app::ui::f" || occ[1].Span != diag.FromSource(declSpan) ||
+		!slices.Equal(occ[1].Fact, []string{"uncertain", "ui", "app::ui::f"}) {
 		t.Errorf("occurrences = %+v", occ)
 	}
 }
@@ -185,7 +188,7 @@ rule unsure every mods must not exists(imports, true) because "module";
 		t.Fatalf("codes = %q", codes)
 	}
 	moduleSpan := diag.Unavailable{Reason: "module"}
-	if occ[0].Span != moduleSpan || occ[0].At != "" ||
+	if occ[0].Span != moduleSpan || occ[0].At != "" || !slices.Equal(occ[0].Fact, []string{"incomplete", "imports", id}) ||
 		occ[1].Span != diag.FromSource(declSpan) || !slices.Equal(occ[1].Fact, []string{"decl", id}) ||
 		occ[2].Span != moduleSpan || occ[2].At != "" || !slices.Equal(occ[2].Fact, []string{"module", id}) {
 		t.Errorf("occurrences = %+v", occ)
