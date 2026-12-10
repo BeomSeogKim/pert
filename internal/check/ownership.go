@@ -158,7 +158,8 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		})
 	case *syntax.ForStmt:
 		iter := c.info.Types[s.Iter]
-		if _, view := iter.(*types.View); s.End == nil && (view || iter == bodyNever) {
+		_, view := iter.(*types.View)
+		if s.End == nil && (view || iter == bodyNever) || s.End != nil && c.typed(s.Iter) && c.typed(s.End) {
 			c.forStmt(s)
 		}
 	case *syntax.WhileStmt:
@@ -305,11 +306,15 @@ func (c *ownershipChecker) matchArm(pats []syntax.Pattern, borrowed bool, body f
 	}
 }
 
-// S14, O6: the source is evaluated once. Fall-through and continue feed
-// the next iteration, while break joins the exhausted and empty paths.
-// Issue diagnostics only after the loop head reaches its fixed point.
+// S14, O6: the source, or the two range bounds left to right, is
+// evaluated once. Fall-through and continue feed the next iteration, while
+// break joins the exhausted and empty paths. Issue diagnostics only after
+// the loop head reaches its fixed point.
 func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	c.expr(s.Iter, ownershipRead)
+	if s.End != nil {
+		c.expr(s.End, ownershipRead)
+	}
 	entry := c.state
 	if entry == nil {
 		return

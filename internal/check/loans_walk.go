@@ -292,14 +292,20 @@ func (c *loanWalk) arm(pats []syntax.Pattern, subject loanSlot, at source.Span, 
 }
 
 // S14: keep the iteration view through each next-element access. Break
-// leaves the loop and continue re-enters through the same head.
+// leaves the loop and continue re-enters through the same head. A range
+// evaluates its integer bounds once, left to right, and lends nothing.
 func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	_, view := c.info.Types[s.Iter].(*types.View)
-	if s.End != nil || !view {
+	ranged := s.End != nil && c.typed(s.Iter) && c.typed(s.End)
+	if s.End == nil && !view || s.End != nil && !ranged {
 		return
 	}
 	iter := c.expr(s.Iter, false)
-	head := c.emit(loanEvent{at: bodySpan(s.Iter), uses: []loanSlot{iter}})
+	uses := []loanSlot{iter}
+	if ranged {
+		uses = append(uses, c.expr(s.End, false))
+	}
+	head := c.emit(loanEvent{at: bodySpan(s.Iter), uses: uses})
 	if head < 0 {
 		return
 	}
@@ -309,6 +315,9 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	if obj, ok := c.info.Defs[s.Binding].(*Local); ok && obj.Type != nil && obj.Type != invalid {
 		c.locals = append(c.locals, obj)
 		c.define(c.objectSlot(obj), s.Binding.Sp, []loanSlot{iter}, func(in loanState) loanRefs {
+			if ranged {
+				return make(loanRefs)
+			}
 			refs := loanViewElement(in[iter], "*", obj.Type)
 			if !bodyCopies(obj.Type) {
 				maps.Copy(refs, loanRetag(loanBacking(in[iter]), loanBinder))

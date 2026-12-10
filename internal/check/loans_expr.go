@@ -472,6 +472,11 @@ func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, value
 			}
 			return loanWrap(refs, "Some")
 		}
+	case "validate_utf8":
+		// T14, K7: the text view keeps the storage of the validated bytes.
+		e.value = func(in loanState) loanRefs {
+			return loanWrap(loanRetag(loanArgumentBacking(in[values[0]], args[0].X), loanView), "Some")
+		}
 	case "copy":
 		// O2, O3: a copy holds the views of its source, which keeps the
 		// loans of those views live through the copy's uses.

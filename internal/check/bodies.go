@@ -260,11 +260,11 @@ var compoundOps = map[string]bool{
 	"<<": true, ">>": true, "&": true, "^": true, "|": true,
 }
 
-// S14: the milestone iteration form traverses a view of an array or slice.
+// S14: the milestone iteration forms traverse a view of an array or slice
+// and the half-open range of two bounds of one integer type.
 func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	if s.End != nil {
-		c.unsupported(s.Sp, "range iteration")
-		return false
+		return c.rangeFor(s)
 	}
 	iter := c.expr(s.Iter, nil)
 	var elem types.Type = invalid
@@ -287,6 +287,31 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	c.block(s.Body)
 	c.loops--
 	return iter == bodyNever
+}
+
+// S14, T2: an unsuffixed bound takes the type of the other bound, and the
+// loop variable has the bounds' integer type.
+func (c *bodyChecker) rangeFor(s *syntax.ForStmt) bool {
+	lo, hi := c.operands(s.Iter, s.End, nil)
+	var elem types.Type = invalid
+	switch {
+	case lo == invalid || hi == invalid:
+	case lo != bodyNever && !types.IsInteger(lo):
+		c.report("TYPE.0022", bodySpan(s.Iter), fmt.Sprintf("range bound requires an integer type, found %s", lo))
+	case hi != bodyNever && !types.IsInteger(hi):
+		c.report("TYPE.0022", bodySpan(s.End), fmt.Sprintf("range bound requires an integer type, found %s", hi))
+	case lo != bodyNever && hi != bodyNever && !types.Identical(lo, hi):
+		c.report("TYPE.0022", bodySpan(s.End), fmt.Sprintf("range bounds require one integer type, found %s and %s", lo, hi))
+	case lo != bodyNever:
+		elem = lo
+	case hi != bodyNever:
+		elem = hi
+	}
+	c.setLocal(s.Binding, elem)
+	c.loops++
+	c.block(s.Body)
+	c.loops--
+	return lo == bodyNever || hi == bodyNever
 }
 
 // S11, S33

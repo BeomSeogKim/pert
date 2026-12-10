@@ -20,7 +20,12 @@ func (e *emitter) operation(op *ir.Op) {
 	}
 	switch op.Kind {
 	case ir.Const:
-		if result != "" {
+		if result == "" {
+			break
+		}
+		if _, view := op.Result.Type.(*types.View); view {
+			e.text(result, op.Lit) // T14, B1: a text literal
+		} else {
 			e.constant(result, typ, op.Lit)
 		}
 	case ir.Add, ir.Sub, ir.Mul, ir.Neg:

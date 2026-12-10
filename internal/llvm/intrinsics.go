@@ -1,6 +1,8 @@
 package llvm
 
 import (
+	"fmt"
+
 	"pert/internal/ir"
 	"pert/internal/types"
 )
@@ -31,8 +33,10 @@ func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 		e.checkedDivision(op, result, typ)
 	case "rotate_left", "rotate_right", "swap_bytes", "count_ones", "leading_zeros", "trailing_zeros":
 		e.bits(op, result)
-	case "equal_elements":
+	case "equal_elements", "equal_text": // K8: text compares its UTF-8 bytes
 		e.equalElements(op, result)
+	case "validate_utf8":
+		e.validateUTF8(op, result, typ)
 	case "fill":
 		e.fill(op)
 	case "checked_slice":
@@ -91,7 +95,8 @@ func (e *emitter) checkedAdd(op *ir.Op, result, typ string) {
 }
 
 // T12-T13, B7, K6: slice addressable sequences in units of their elements,
-// keeping the original allocation as the backing storage.
+// keeping the original allocation as the backing storage; text offsets are
+// bytes, and both must also be UTF-8 boundaries (T14).
 func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 	src := op.Args[0]
 	switch src.Type.(type) {
@@ -101,8 +106,8 @@ func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 		return
 	}
 	view := op.Result.Type.(*types.Option).Elem.(*types.View)
-	slice, ok := view.Seq.(*types.Slice)
-	if !ok {
+	elem := viewElement(view.Seq)
+	if elem == nil {
 		e.fail("unsupported checked_slice operand type %v", src.Type)
 		return
 	}
@@ -115,15 +120,23 @@ func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 	from := e.label
 	e.line("br i1 %s, label %%%s, label %%%s", fits, some, done)
 	e.start(some)
+	none := ""
+	if view.Seq == types.Typ[types.Text] {
+		boundaries, build := e.textBoundaries(valueName(src), start, end), e.freshLabel("slice")
+		none = fmt.Sprintf(", [ zeroinitializer, %%%s ]", e.label)
+		e.line("br i1 %s, label %%%s, label %%%s", boundaries, build, done)
+		e.start(build)
+		some = build
+	}
 	data := e.temp("extractvalue %s %s, 0", viewType, valueName(src))
-	ptr := e.temp("getelementptr %s, ptr %s, i64 %s", e.storageType(slice.Elem), data, start)
+	ptr := e.temp("getelementptr %s, ptr %s, i64 %s", e.storageType(elem), data, start)
 	count := e.temp("sub i64 %s, %s", end, start)
 	tag := e.temp("insertvalue %s zeroinitializer, i8 1, 0", typ)
 	withPtr := e.temp("insertvalue %s %s, ptr %s, 1, 0", typ, tag, ptr)
 	sliced := e.temp("insertvalue %s %s, i64 %s, 1, 1", typ, withPtr, count)
 	e.line("br label %%%s", done)
 	e.start(done)
-	e.emitValue(result, "phi %s [ zeroinitializer, %%%s ], [ %s, %%%s ]", typ, from, sliced, some)
+	e.emitValue(result, "phi %s [ zeroinitializer, %%%s ]%s, [ %s, %%%s ]", typ, from, none, sliced, some)
 }
 
 // E25, X6: the milestone compares integer, bool and fieldless enum values.

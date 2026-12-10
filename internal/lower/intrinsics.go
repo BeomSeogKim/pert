@@ -19,6 +19,7 @@ var loweredIntrinsics = map[string]bool{
 	"checked_div": true, "checked_rem": true, "rotate_left": true, "rotate_right": true,
 	"swap_bytes": true, "count_ones": true, "leading_zeros": true, "trailing_zeros": true,
 	"len": true, "checked_slice": true, "equal_elements": true, "fill": true, "copy": true,
+	"validate_utf8": true, "equal_text": true,
 	"assert": true, "assert_eq": true, "unreachable": true,
 	"load_le": true, "load_be": true, "store_le": true, "store_be": true,
 	"raw_read_bytes": true, "raw_data": true, "raw_store": true,

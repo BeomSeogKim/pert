@@ -468,6 +468,13 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		t := sequence(get(0, nil, syntax.Read))
 		domain(t, indexElem(t) != nil || t == types.Typ[types.Text] || t == nominalType("Buffer"), "len requires a sequence or view")
 		result = bodySize
+	case "validate_utf8": // T14, K7
+		get(0, bytes, syntax.Read)
+		result = &types.Option{Elem: &types.View{Seq: types.Typ[types.Text], Origin: c.origin(args[0].X)}}
+	case "equal_text": // E26, K8
+		get(0, types.Typ[types.Text], syntax.Read)
+		get(1, types.Typ[types.Text], syntax.Read)
+		result = bodyBool
 	case "checked_slice": // B7
 		source := get(0, nil, syntax.Read)
 		get(1, bodySize, syntax.NoMode)

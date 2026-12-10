@@ -281,7 +281,7 @@ type loop struct {
 // continue increments the current index and break bypasses the increment.
 func (b *builder) forStmt(s *syntax.ForStmt) {
 	if s.End != nil {
-		b.unsupported(s.Sp, "range iteration")
+		b.rangeFor(s)
 		return
 	}
 	view := b.expr(s.Iter)
@@ -305,28 +305,51 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 	}
 	length := b.emit(ir.Op{Kind: ir.ViewLen, Args: []*ir.Value{view}}, size, s.Sp)
 	zero := b.constant(size, "0", s.Sp)
-	head, body, done := b.block(size), b.block(), b.block()
-	b.end(&ir.Jump{To: head, Args: []*ir.Value{zero}})
+	b.counted(s, zero, length, func(index *ir.Value) *ir.Value {
+		return b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, elem, s.Binding.Sp)
+	})
+}
+
+// I1, S14: evaluate both bounds once, left to right; the loop variable
+// takes each value of the ascending half-open range, none when lo >= hi.
+func (b *builder) rangeFor(s *syntax.ForStmt) {
+	lo := b.expr(s.Iter)
+	if !b.live() {
+		return
+	}
+	hi := b.expr(s.End)
+	if !b.live() {
+		return
+	}
+	b.counted(s, lo, hi, func(index *ir.Value) *ir.Value { return index })
+}
+
+// counted runs the body of s for each index from start while index < limit,
+// binding the value that element gives for the index. The increment cannot
+// overflow because index < limit holds before it.
+func (b *builder) counted(s *syntax.ForStmt, start, limit *ir.Value, element func(index *ir.Value) *ir.Value) {
+	t := start.Type
+	head, body, done := b.block(t), b.block(), b.block()
+	b.end(&ir.Jump{To: head, Args: []*ir.Value{start}})
 
 	b.current = head
 	index := head.Params[0]
-	test := b.emit(ir.Op{Kind: ir.Lt, Args: []*ir.Value{index, length}}, boolean, s.Sp)
+	test := b.emit(ir.Op{Kind: ir.Lt, Args: []*ir.Value{index, limit}}, boolean, s.Sp)
 	b.end(&ir.Branch{Cond: test, Then: body, Else: done})
 
 	parent := b.loop
 	current := &loop{done: done}
 	b.loop = current
 	b.current = body
-	v := b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, elem, s.Binding.Sp)
-	b.bind(s.Binding, v, s.Binding.Sp)
+	b.bind(s.Binding, element(index), s.Binding.Sp)
 	b.stmts(s.Body)
 	if b.live() {
 		b.continueLoop(s.Sp)
 	}
 	if current.step != nil && b.err == nil {
 		b.current = current.step
-		one := b.constant(size, "1", s.Sp)
-		next := b.emit(ir.Op{Kind: ir.Add, Args: []*ir.Value{index, one}}, size, s.Sp)
+		one := b.constant(t, "1", s.Sp)
+		next := b.emit(ir.Op{Kind: ir.Add, Args: []*ir.Value{index, one}}, t, s.Sp)
 		b.end(&ir.Jump{To: head, Args: []*ir.Value{next}})
 	}
 	b.loop = parent

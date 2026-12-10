@@ -33,9 +33,10 @@ func Emit(m *ir.Module, target, minOS string) (string, error) {
 	}
 	intrinsics := map[string]string{}
 	traps := map[string]string{}
+	texts := map[string]string{}
 	// G23: visit the source order and order synthesized declarations by name.
 	for _, fn := range m.Funcs {
-		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps,
+		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps, texts: texts,
 			incoming: map[*ir.Block][]edge{}}
 		out.WriteByte('\n')
 		e.function(&out)
@@ -69,6 +70,7 @@ type emitter struct {
 	funcs      map[string]*ir.Func
 	intrinsics map[string]string
 	traps      map[string]string // trap record text -> global name
+	texts      map[string]string // text literal bytes -> global name
 	incoming   map[*ir.Block][]edge
 	code       *strings.Builder
 	label      string

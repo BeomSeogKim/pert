@@ -1,6 +1,8 @@
 package lower
 
 import (
+	"strconv"
+
 	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/lit"
@@ -113,6 +115,9 @@ func (b *builder) literal(e *syntax.Lit, t types.Type, neg bool, site source.Spa
 			n.Neg(n)
 		}
 		return b.constant(t, n.String(), site)
+	case "text":
+		// T14, B1: a static View<Text> of the literal's UTF-8 bytes.
+		return b.constant(t, strconv.Quote(lit.Text(e.Text)), site)
 	default:
 		b.unsupported(site, "%s literal", e.Kind)
 		return nil

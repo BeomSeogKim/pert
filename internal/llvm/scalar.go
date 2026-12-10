@@ -239,6 +239,9 @@ func viewElement(t types.Type) types.Type {
 	if v, ok := t.(*types.View); ok {
 		t = v.Seq
 	}
+	if t == types.Typ[types.Text] {
+		return types.Typ[types.U8] // T14: text is addressed by byte
+	}
 	switch t := t.(type) {
 	case *types.Slice:
 		return t.Elem
