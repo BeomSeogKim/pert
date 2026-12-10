@@ -21,6 +21,7 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Oc
 		ds = append(ds, check.Attributes(m.File)...)
 	}
 	ds = append(ds, check.DeclTypes(prog)...)
+	ds = append(ds, check.Authority(prog)...)
 	ds = append(ds, checkBodies(prog)...)
 	// D6, D21, P24: carry failed premises into allocation and policy checking.
 	prog.RecordCheckFailures(ds)
