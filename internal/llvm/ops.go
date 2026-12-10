@@ -2,6 +2,7 @@ package llvm
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -29,9 +30,15 @@ func (e *emitter) operation(op *ir.Op) {
 			e.constant(result, typ, op.Lit)
 		}
 	case ir.Add, ir.Sub, ir.Mul, ir.Neg:
-		e.checkedArithmetic(op, result, typ)
+		if isFloat(op.Result.Type) {
+			e.floatArithmetic(op, result, typ)
+		} else {
+			e.checkedArithmetic(op, result, typ)
+		}
 	case ir.Div, ir.Rem:
-		if op.Kind == ir.Rem && types.IsSigned(op.Result.Type) {
+		if isFloat(op.Result.Type) {
+			e.floatArithmetic(op, result, typ)
+		} else if op.Kind == ir.Rem && types.IsSigned(op.Result.Type) {
 			e.signedRemainder(op, result, typ)
 		} else {
 			e.division(op, result, typ)
@@ -100,6 +107,17 @@ func (e *emitter) operation(op *ir.Op) {
 }
 
 func (e *emitter) constant(result, typ, lit string) {
+	if typ == "float" || typ == "double" {
+		// T3, Y5: the lowering rounded the literal to the type, so its
+		// binary64 bits are an exact LLVM constant of either type.
+		v, err := strconv.ParseFloat(lit, 64)
+		if err != nil {
+			e.fail("invalid float literal %q", lit)
+			return
+		}
+		e.emitValue(result, "freeze %s 0x%016X", typ, math.Float64bits(v))
+		return
+	}
 	if typ == "i1" {
 		if lit != "true" && lit != "false" {
 			e.fail("invalid boolean literal %q", lit)
@@ -114,6 +132,27 @@ func (e *emitter) constant(result, typ, lit string) {
 		lit = n.String()
 	}
 	e.emitValue(result, "freeze %s %s", typ, lit)
+}
+
+// isFloat reports f32 or f64 (T3).
+func isFloat(t types.Type) bool {
+	return t == types.Typ[types.F32] || t == types.Typ[types.F64]
+}
+
+// T3, E23, I16: IEEE operations in the default environment, without
+// fast-math flags, so LLVM neither traps, contracts a multiply into a
+// later add, nor reassociates.
+func (e *emitter) floatArithmetic(op *ir.Op, result, typ string) {
+	if op.Kind == ir.Neg {
+		e.emitValue(result, "fneg %s %s", typ, valueName(op.Args[0]))
+		return
+	}
+	inst := map[ir.OpKind]string{ir.Add: "fadd", ir.Sub: "fsub", ir.Mul: "fmul", ir.Div: "fdiv"}[op.Kind]
+	if inst == "" {
+		e.fail("unsupported float operation %d", op.Kind)
+		return
+	}
+	e.emitValue(result, "%s %s %s, %s", inst, typ, valueName(op.Args[0]), valueName(op.Args[1]))
 }
 
 func (e *emitter) checkedArithmetic(op *ir.Op, result, typ string) {
@@ -195,11 +234,18 @@ func (e *emitter) shift(op *ir.Op, result, typ string) {
 
 func (e *emitter) compare(op *ir.Op, result string) {
 	lhs, rhs := op.Args[0], op.Args[1]
-	if lhs.Type == types.Typ[types.F32] || lhs.Type == types.Typ[types.F64] {
-		e.fail("unsupported LLVM comparison type %v", lhs.Type)
+	pred := [...]string{"eq", "ne", "lt", "le", "gt", "ge"}[op.Kind-ir.Eq]
+	if isFloat(lhs.Type) {
+		// E24: ordered predicates are false on NaN and only != is
+		// unordered; +0 and -0 compare equal.
+		if op.Kind == ir.Ne {
+			pred = "une"
+		} else {
+			pred = "o" + pred
+		}
+		e.emitValue(result, "fcmp %s %s %s, %s", pred, e.storageType(lhs.Type), valueName(lhs), valueName(rhs))
 		return
 	}
-	pred := [...]string{"eq", "ne", "lt", "le", "gt", "ge"}[op.Kind-ir.Eq]
 	if op.Kind != ir.Eq && op.Kind != ir.Ne {
 		sign := "u"
 		if types.IsSigned(lhs.Type) {

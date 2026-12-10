@@ -79,7 +79,6 @@ func TestBodiesSubsetDiagnostics(t *testing.T) {
 		{"negated unsigned", "fn f(x: u32) -> u32 { return -x; }", "TYPE.0004"},
 		{"array field borrow", "fn f(p: read Pair) -> usize { return len(p.b[..]); }", "TOOL.0015"},
 		{"nested array field borrow", "struct Grid { rows: [[u8; 2]; 2] }\nfn f(g: read Grid) -> usize { return len(g.rows[0][..]); }", "TOOL.0015"},
-		{"negated float", "fn f(x: f64) -> f64 { return -x; }", "TOOL.0015"},
 		{"complemented bool", "fn f(x: bool) -> bool { return ~x; }", "TYPE.0004"},
 		{"bitwise bool", "fn f(x: bool) -> bool { return x & x; }", "TYPE.0004"},
 		{"break outside a loop", "fn f() { break; }", "FLOW.0002"},

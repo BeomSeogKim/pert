@@ -216,7 +216,8 @@ func (c *bodyChecker) loopTransfer(sp source.Span) {
 }
 
 // S8, S18, I4: this subset assigns to a var binding or to a field path
-// of one; a compound assignment applies its integer operator (E16-E21).
+// of one; a compound assignment applies its integer operator (E16-E21)
+// or its float operator (E23).
 func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 	root := s.Target
 	for {
@@ -249,8 +250,8 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		c.expr(s.Value, nil)
 		return false
 	}
-	if !types.IsInteger(t) {
-		c.expr(s.Value, nil)
+	if !types.IsInteger(t) && !(isFloat(t) && strings.Contains("+-*/", op)) {
+		c.expr(s.Value, t)
 		c.report("TYPE.0004", s.Sp, fmt.Sprintf("operator %s is undefined on %s", s.Op, t))
 		return false
 	}

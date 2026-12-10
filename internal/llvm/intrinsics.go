@@ -21,6 +21,10 @@ func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 		e.checkedAdd(op, result, typ)
 	case "checked_int":
 		e.checkedInt(op, result, typ)
+	case "to_float":
+		e.toFloat(op, result, typ)
+	case "trunc_int":
+		e.truncInt(op, result, typ)
 	case "low_bits":
 		// T6: the checker has proved the destination is narrower.
 		arg := op.Args[0]
@@ -139,15 +143,25 @@ func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 	e.emitValue(result, "phi %s [ zeroinitializer, %%%s ]%s, [ %s, %%%s ]", typ, from, none, sliced, some)
 }
 
-// E25, X6: the milestone compares integer, bool and fieldless enum values.
+// E25, X6: the milestone compares integer, float, bool and fieldless
+// enum values.
 func (e *emitter) assertEqual(op *ir.Op) {
 	lhs, rhs := op.Args[0], op.Args[1]
 	named, isNamed := lhs.Type.(*types.Named)
-	if !types.IsInteger(lhs.Type) && lhs.Type != types.Typ[types.Bool] &&
+	if !types.IsInteger(lhs.Type) && !isFloat(lhs.Type) && lhs.Type != types.Typ[types.Bool] &&
 		!(isNamed && named.Obj.Kind == types.EnumType) {
 		e.fail("unsupported assert_eq operand type %v", lhs.Type)
 		return
 	}
-	failed := e.temp("icmp ne %s %s, %s", e.storageType(lhs.Type), valueName(lhs), valueName(rhs))
+	failed := e.temp("%s", unequal(lhs.Type, e.storageType(lhs.Type), valueName(lhs), valueName(rhs)))
 	e.check(failed, "assert_failed", op.Site)
+}
+
+// unequal is the != of E24 and E25 on two scalars of type t: true on NaN
+// for a float, and false for +0 against -0.
+func unequal(t types.Type, typ, lhs, rhs string) string {
+	if isFloat(t) {
+		return fmt.Sprintf("fcmp une %s %s, %s", typ, lhs, rhs)
+	}
+	return fmt.Sprintf("icmp ne %s %s, %s", typ, lhs, rhs)
 }

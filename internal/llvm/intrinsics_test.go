@@ -286,12 +286,13 @@ int main(int argc, char **argv) {
 }
 
 func TestIntrinsicAssertEqUnsupported(t *testing.T) {
-	f32 := types.Typ[types.F32]
-	b, entry := intrinsicExport("pert_assert_float", nil, f32, f32)
+	option := &types.Option{Elem: types.Typ[types.U8]}
+	b, entry := intrinsicExport("pert_assert_option", nil, option, option)
+	b.f.Exported, b.f.CABI = "", false
 	intrinsicCall(b, entry, "assert_eq", nil, entry.Params...)
 	entry.Term = &ir.Return{}
 	_, err := Emit(&ir.Module{Funcs: []*ir.Func{b.f}}, "aarch64-apple-darwin", "13.0")
-	if err == nil || !strings.Contains(err.Error(), "unsupported assert_eq operand type f32") {
-		t.Fatalf("expected an assert_eq error naming f32, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unsupported assert_eq operand type Option<u8>") {
+		t.Fatalf("expected an assert_eq error naming Option<u8>, got %v", err)
 	}
 }

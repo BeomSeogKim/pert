@@ -119,8 +119,13 @@ func TestIntrinsicRowsDiagnostics(t *testing.T) {
 		{"fill view value", "fn f() { var a: [u8; 2] = [0; 2]; var v = a[..]; fill(write v, 0); }", "TYPE.0027"},
 		{"copy result", "fn f(r: Result<u8, bool>) { match copy(r) { Ok(_) => {}, Err(_) => {} } }", "TYPE.0027"},
 		{"unreachable arguments", "fn f() { unreachable(1); }", "TYPE.0007"},
-		{"float intrinsic", "fn f(x: u8) { _ = to_float<f32>(x); }", "TOOL.0015"},
-		{"float truncation", "fn f(x: f64) { _ = trunc_int<u8>(x); }", "TOOL.0015"},
+		{"to_float destination", "fn f(x: u8) { _ = to_float<u16>(x); }", "TYPE.0005"},
+		{"to_float source", "fn f(x: bool) { _ = to_float<f32>(x); }", "TYPE.0005"},
+		{"trunc_int destination", "fn f(x: f64) { _ = trunc_int<f32>(x); }", "TYPE.0005"},
+		{"trunc_int source", "fn f(x: u32) { _ = trunc_int<u8>(x); }", "TYPE.0005"},
+		{"trunc_int result", "fn f(x: f64) -> u8 { return trunc_int<u8>(x); }", "TYPE.0001"},
+		{"to_float literal", "fn f() { _ = to_float<f64>(3); }", "TYPE.0002"},
+		{"to_float arity", "fn f(x: u8) { _ = to_float<f64>(x, x); }", "TYPE.0007"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -9,11 +9,10 @@ import (
 )
 
 // intrinsicArity gives the explicit type-argument count (B4) and the
-// argument count of each chapter 09 row supported in stage 0. Rows that
-// need floats (to_float, trunc_int) are outside the stage-0 subset.
+// argument count of each chapter 09 row supported in stage 0.
 func intrinsicArity(name string) (typeArgs, count int, ok bool) {
 	switch name {
-	case "convert", "checked_int", "low_bits", "checked_enum":
+	case "convert", "checked_int", "low_bits", "checked_enum", "to_float", "trunc_int":
 		return 1, 1, true
 	case "load_be", "load_le":
 		return 1, 2, true

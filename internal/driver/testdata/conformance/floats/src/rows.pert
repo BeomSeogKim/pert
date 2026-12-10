@@ -1,0 +1,125 @@
+// Y5, T2, T3: a literal is rounded once, to nearest even, to the type its
+// context or suffix gives it.
+@export("p_lit_f32_tenth") fn lit_f32_tenth() -> f32 { return 0.1; }
+@export("p_lit_f64_tenth") fn lit_f64_tenth() -> f64 { return 0.1; }
+@export("p_lit_f32_tie_down") fn lit_f32_tie_down() -> f32 { return 16777217.0; }
+@export("p_lit_f32_tie_up") fn lit_f32_tie_up() -> f32 { return 16_777_219.0; }
+@export("p_lit_f64_tie") fn lit_f64_tie() -> f64 { return 9007199254740993.0; }
+// Just above the midpoint between 1 and the next f32: rounding through f64
+// first would land on the midpoint and then on 1.
+@export("p_lit_f32_once") fn lit_f32_once() -> f32 { return 1.0000000596046447753906251; }
+@export("p_lit_f32_max") fn lit_f32_max() -> f32 { return 3.4028234663852886e38f32; }
+@export("p_lit_f64_subnormal") fn lit_f64_subnormal() -> f64 { return 5e-324; }
+@export("p_lit_f64_neg_zero") fn lit_f64_neg_zero() -> f64 { return -0.0; }
+@export("p_lit_f32_neg") fn lit_f32_neg() -> f32 { return -1.5e3f32; }
+
+const HALF: f64 = 0.5;
+const NEG_QUARTER: f32 = -0.25;
+@export("p_lit_const") fn lit_const() -> f64 { return HALF + to_float<f64>(NEG_QUARTER); }
+
+// E23: IEEE arithmetic in both widths; never traps.
+@export("p_add") fn add(a: f64, b: f64) -> f64 { return a + b; }
+@export("p_sub") fn sub(a: f64, b: f64) -> f64 { return a - b; }
+@export("p_mul") fn mul(a: f64, b: f64) -> f64 { return a * b; }
+@export("p_div") fn div(a: f64, b: f64) -> f64 { return a / b; }
+@export("p_neg") fn neg(a: f64) -> f64 { return -a; }
+@export("p_add32") fn add32(a: f32, b: f32) -> f32 { return a + b; }
+@export("p_sub32") fn sub32(a: f32, b: f32) -> f32 { return a - b; }
+@export("p_mul32") fn mul32(a: f32, b: f32) -> f32 { return a * b; }
+@export("p_div32") fn div32(a: f32, b: f32) -> f32 { return a / b; }
+@export("p_neg32") fn neg32(a: f32) -> f32 { return -a; }
+
+// T3, I16: a multiply followed by an add is two rounded operations.
+@export("p_mul_add") fn mul_add(a: f64, b: f64, c: f64) -> f64 { return a * b + c; }
+@export("p_mul_add32") fn mul_add32(a: f32, b: f32, c: f32) -> f32 { return a * b + c; }
+@export("p_scaled") fn scaled(a: f64) -> f64 {
+	var x = a;
+	x *= 3.0;
+	x -= 1.0;
+	x /= 2.0;
+	x += 0.25;
+	return x;
+}
+
+// E24, E25: one bit per comparison: == != < <= > >=.
+@export("p_compare") fn compare(a: f64, b: f64) -> u8 {
+	var bits: u8 = 0;
+	if a == b { bits |= 1; }
+	if a != b { bits |= 2; }
+	if a < b { bits |= 4; }
+	if a <= b { bits |= 8; }
+	if a > b { bits |= 16; }
+	if a >= b { bits |= 32; }
+	return bits;
+}
+@export("p_compare32") fn compare32(a: f32, b: f32) -> u8 {
+	var bits: u8 = 0;
+	if a == b { bits |= 1; }
+	if a != b { bits |= 2; }
+	if a < b { bits |= 4; }
+	if a <= b { bits |= 8; }
+	if a > b { bits |= 16; }
+	if a >= b { bits |= 32; }
+	return bits;
+}
+
+// T7: to_float rounds an integer or float to nearest even.
+@export("p_i64_to_f64") fn i64_to_f64(x: i64) -> f64 { return to_float<f64>(x); }
+@export("p_u64_to_f64") fn u64_to_f64(x: u64) -> f64 { return to_float<f64>(x); }
+@export("p_i32_to_f32") fn i32_to_f32(x: i32) -> f32 { return to_float<f32>(x); }
+@export("p_u64_to_f32") fn u64_to_f32(x: u64) -> f32 { return to_float<f32>(x); }
+@export("p_u8_to_f64") fn u8_to_f64(x: u8) -> f64 { return to_float<f64>(x); }
+@export("p_i8_to_f32") fn i8_to_f32(x: i8) -> f32 { return to_float<f32>(x); }
+@export("p_usize_to_f64") fn usize_to_f64(x: usize) -> f64 { return to_float<f64>(x); }
+@export("p_f64_to_f32") fn f64_to_f32(x: f64) -> f32 { return to_float<f32>(x); }
+@export("p_f32_to_f64") fn f32_to_f64(x: f32) -> f64 { return to_float<f64>(x); }
+@export("p_f64_to_f64") fn f64_to_f64(x: f64) -> f64 { return to_float<f64>(x); }
+
+// T7: trunc_int is None for a non-finite input or an out-of-range
+// truncated result. Each row returns 1 for Some and writes nothing else;
+// its value row returns the payload, or 0 for None.
+@export("p_trunc_i8_ok") fn trunc_i8_ok(x: f64) -> u8 { return match trunc_int<i8>(x) { Some(_) => 1, None => 0 }; }
+@export("p_trunc_i8") fn trunc_i8(x: f64) -> i8 { return match trunc_int<i8>(x) { Some(v) => v, None => 0 }; }
+@export("p_trunc_u8_ok") fn trunc_u8_ok(x: f32) -> u8 { return match trunc_int<u8>(x) { Some(_) => 1, None => 0 }; }
+@export("p_trunc_u8") fn trunc_u8(x: f32) -> u8 { return match trunc_int<u8>(x) { Some(v) => v, None => 0 }; }
+@export("p_trunc_i32_ok") fn trunc_i32_ok(x: f32) -> u8 { return match trunc_int<i32>(x) { Some(_) => 1, None => 0 }; }
+@export("p_trunc_i32") fn trunc_i32(x: f32) -> i32 { return match trunc_int<i32>(x) { Some(v) => v, None => 0 }; }
+@export("p_trunc_i64_ok") fn trunc_i64_ok(x: f64) -> u8 { return match trunc_int<i64>(x) { Some(_) => 1, None => 0 }; }
+@export("p_trunc_i64") fn trunc_i64(x: f64) -> i64 { return match trunc_int<i64>(x) { Some(v) => v, None => 0 }; }
+@export("p_trunc_u64_ok") fn trunc_u64_ok(x: f64) -> u8 { return match trunc_int<u64>(x) { Some(_) => 1, None => 0 }; }
+@export("p_trunc_u64") fn trunc_u64(x: f64) -> u64 { return match trunc_int<u64>(x) { Some(v) => v, None => 0 }; }
+
+// T9, T15: float array elements and struct fields.
+struct Sample { weight: f64, scale: f32, count: u8 }
+@export("p_sum_squares") fn sum_squares(a: f64, b: f64) -> f64 {
+	let v: [f64; 3] = [a, b, HALF];
+	var total: f64 = 0.0;
+	for x in v[..] { total += x * x; }
+	return total;
+}
+@export("p_repeat_sum") fn repeat_sum(x: f32) -> f32 {
+	let v = [x; 4];
+	return v[0] + v[1] + v[2] + v[3];
+}
+@export("p_sample") fn sample(w: f64, s: f32) -> f64 {
+	var p = Sample(weight: w, scale: s, count: 2);
+	p.weight = p.weight * 2.0;
+	p.scale -= 0.5;
+	return p.weight + to_float<f64>(p.scale) + to_float<f64>(p.count);
+}
+
+// E24, E26, K8, X6: element equality is IEEE equality.
+@export("p_equal_elements") fn equal_elements_row(a: f64, b: f64) -> u8 {
+	let x: [f64; 2] = [1.0, a];
+	let y: [f64; 2] = [1.0, b];
+	if equal_elements(x[..], y[..]) { return 1; }
+	return 0;
+}
+@export("p_assert_eq") fn assert_eq_row(a: f32, b: f32) { assert_eq(a, b); }
+
+// A13, A19: f32 and f64 cross the C ABI in both directions.
+@authority(none)
+@unsafe_call("none")
+extern(C, "c_scale") fn c_scale(x: f64, y: f32) -> f64;
+@trusted("c_scale has no preconditions.")
+@export("p_call_c") fn call_c(x: f64, y: f32) -> f64 { return c_scale(x, y) + 1.0; }

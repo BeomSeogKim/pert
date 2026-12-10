@@ -71,7 +71,7 @@ func (b *builder) scan(node any) {
 	case *syntax.ParenExpr:
 		b.scan(n.X)
 	case *syntax.Lit:
-		if n.Kind != "int" && n.Kind != "bool" && n.Kind != "text" {
+		if n.Kind != "int" && n.Kind != "float" && n.Kind != "bool" && n.Kind != "text" {
 			b.unsupported(n.Sp, "%s literal", n.Kind)
 		}
 	case *syntax.PathExpr:

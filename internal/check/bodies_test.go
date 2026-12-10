@@ -118,7 +118,7 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"repeat overflow", "fn f() { _ = [0u8; 0 - 1]; }", "CONST.0003"},
 		{"out-of-subset statement", "fn f(a: [u8; 3]) { for x in a { _ = x; } }", "TOOL.0015"},
 		{"uncertain unsupported completion", "fn f(a: [u8; 3]) -> u8 { for x in a { return x; } }", "TOOL.0015"},
-		{"out-of-subset intrinsic", "fn f() { _ = to_float<f32>(3u8); }", "TOOL.0015"},
+		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
 		{"out-of-subset layout", "enum E { A(u8) } fn f() -> usize { return sizeof(E); }", "TOOL.0015"},
 		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0015"},
 		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0015"},

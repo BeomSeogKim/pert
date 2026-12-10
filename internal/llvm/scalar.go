@@ -2,6 +2,7 @@ package llvm
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,50 @@ func (e *emitter) checkedDivision(op *ir.Op, result, typ string) {
 	tag := e.temp("select i1 %s, i8 0, i8 1", none)
 	withTag := e.temp("insertvalue %s undef, i8 %s, 0", typ, tag)
 	e.emitValue(result, "insertvalue %s %s, %s %s, 1", typ, withTag, elem, value)
+}
+
+// T3, T7: round an integer or float to F, to nearest even. sitofp, uitofp
+// and fptrunc round under the default environment; fpext is exact.
+func (e *emitter) toFloat(op *ir.Op, result, typ string) {
+	arg := op.Args[0]
+	from, x := e.storageType(arg.Type), valueName(arg)
+	switch {
+	case from == typ:
+		e.emitValue(result, "freeze %s %s", typ, x)
+	case types.IsSigned(arg.Type):
+		e.emitValue(result, "sitofp %s %s to %s", from, x, typ)
+	case types.IsInteger(arg.Type):
+		e.emitValue(result, "uitofp %s %s to %s", from, x, typ)
+	case from == "float":
+		e.emitValue(result, "fpext float %s to %s", x, typ)
+	default:
+		e.emitValue(result, "fptrunc double %s to %s", x, typ)
+	}
+}
+
+// T7: Some exactly when x is finite and its truncation toward zero is a
+// value of J. The bounds -2^(n-1), 2^(n-1) and 2^n are exact in both float
+// types, and the ordered comparisons reject NaN and both infinities.
+func (e *emitter) truncInt(op *ir.Op, result, typ string) {
+	arg, dst := op.Args[0], op.TypeArgs[0]
+	from, width := e.storageType(arg.Type), integerWidth(dst)
+	name := "llvm.trunc." + map[string]string{"float": "f32", "double": "f64"}[from]
+	e.intrinsics[name] = fmt.Sprintf("declare %s @%s(%s)\n", from, name, from)
+	t := e.temp("call %s @%s(%s %s)", from, name, from, valueName(arg))
+	low, high, conv := 0.0, math.Ldexp(1, width), "fptoui"
+	if types.IsSigned(dst) {
+		low, high, conv = -math.Ldexp(1, width-1), math.Ldexp(1, width-1), "fptosi"
+	}
+	above := e.temp("fcmp oge %s %s, 0x%016X", from, t, math.Float64bits(low))
+	below := e.temp("fcmp olt %s %s, 0x%016X", from, t, math.Float64bits(high))
+	fits := e.temp("and i1 %s, %s", above, below)
+	// fptosi and fptoui give poison out of range; freeze keeps the unused
+	// payload of None an ordinary value.
+	value := e.temp("%s %s %s to i%d", conv, from, t, width)
+	value = e.temp("freeze i%d %s", width, value)
+	tag := e.temp("select i1 %s, i8 1, i8 0", fits)
+	withTag := e.temp("insertvalue %s undef, i8 %s, 0", typ, tag)
+	e.emitValue(result, "insertvalue %s %s, i%d %s, 1", typ, withTag, width, value)
 }
 
 // T6: Some exactly when the mathematical value of x is a value of J.
@@ -268,7 +313,7 @@ func (e *emitter) equalElements(op *ir.Op, result string) {
 		_, y := e.element(b, index)
 		lhs := e.temp("load %s, ptr %s", typ, x)
 		rhs := e.temp("load %s, ptr %s", typ, y)
-		return e.temp("icmp ne %s %s, %s", typ, lhs, rhs)
+		return e.temp("%s", unequal(viewElement(a.Type), typ, lhs, rhs))
 	})
 	exhausted := e.label
 	e.line("br label %%%s", exit)

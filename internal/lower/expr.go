@@ -46,7 +46,7 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 		switch e.Op {
 		case "!", "~":
 		case "-":
-			kind = ir.Neg // E16: checked signed negation
+			kind = ir.Neg // E16: checked signed negation; E23: float negation
 		default:
 			b.unsupported(e.Sp, "unary %s", e.Op)
 			return nil
@@ -105,6 +105,8 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 
 // T2, I16: signed literals, including the minimum value, are decoded as a
 // single constant. Unary minus here is part of the literal's spelling.
+// Y5, T3: a float literal is rounded once to its type, and its Lit is the
+// shortest decimal that reads back as exactly that value ("-0" included).
 func (b *builder) literal(e *syntax.Lit, t types.Type, neg bool, site source.Span) *ir.Value {
 	switch e.Kind {
 	case "bool":
@@ -115,6 +117,13 @@ func (b *builder) literal(e *syntax.Lit, t types.Type, neg bool, site source.Spa
 			n.Neg(n)
 		}
 		return b.constant(t, n.String(), site)
+	case "float":
+		v, _, ok := lit.Float(e.Text, neg, t.String())
+		if !ok {
+			b.unsupported(site, "float literal outside %s", t)
+			return nil
+		}
+		return b.constant(t, strconv.FormatFloat(v, 'g', -1, 64), site)
 	case "text":
 		// T14, B1: a static View<Text> of the literal's UTF-8 bytes.
 		return b.constant(t, strconv.Quote(lit.Text(e.Text)), site)
@@ -228,8 +237,10 @@ func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
 	return b.emit(ir.Op{Kind: op, Args: []*ir.Value{x, y}}, t, e.Sp)
 }
 
+// E24, E25: floats compare by IEEE value, which the LLVM layer emits as
+// ordered comparisons and unordered inequality.
 func scalarComparison(t types.Type) bool {
-	if types.IsInteger(t) || t == boolean {
+	if types.IsInteger(t) || t == boolean || t == types.Typ[types.F32] || t == types.Typ[types.F64] {
 		return true
 	}
 	if n, ok := t.(*types.Named); ok && n.Obj.Kind == types.EnumType {

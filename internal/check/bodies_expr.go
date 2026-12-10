@@ -101,7 +101,7 @@ func (c *bodyChecker) literal(e *syntax.Lit, want types.Type, neg bool, sp sourc
 				t = types.Typ[kind]
 			}
 		}
-		if t == types.Typ[types.F32] || t == types.Typ[types.F64] {
+		if isFloat(t) {
 			_, _, fits = lit.Float(e.Text, neg, t.String())
 		} else {
 			t = nil
@@ -187,8 +187,8 @@ func (c *bodyChecker) movePlace(e syntax.Expr) bool {
 }
 
 // T2: only a minus immediately before a numeric literal belongs to it.
-// E16, E21: otherwise unary - negates a signed integer with a check, and
-// ~ complements an integer at its own width.
+// E16, E21, E23: otherwise unary - negates a signed integer with a check
+// or a float, and ~ complements an integer at its own width.
 func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
 	switch e.Op {
 	case "!":
@@ -204,24 +204,27 @@ func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
 	default:
 		return c.unsupported(e.Sp, "unary "+e.Op)
 	}
-	if !types.IsInteger(want) {
+	if !types.IsInteger(want) && !(e.Op == "-" && isFloat(want)) {
 		want = nil
 	}
 	x := c.expr(e.X, want)
 	if x == invalid || x == bodyNever {
 		return x
 	}
-	if e.Op == "-" && types.IsSigned(x) || e.Op == "~" && types.IsInteger(x) {
+	// E23: unary - on a float flips the sign, NaN and zeros included.
+	if e.Op == "-" && (types.IsSigned(x) || isFloat(x)) || e.Op == "~" && types.IsInteger(x) {
 		return x
-	}
-	if e.Op == "-" && (x == types.Typ[types.F32] || x == types.Typ[types.F64]) {
-		return c.unsupported(e.Sp, "float negation") // E23
 	}
 	c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on %s", e.Op, x))
 	return invalid
 }
 
-// T4, T31, E16, E25–E27, S30
+// isFloat reports f32 or f64 (T3).
+func isFloat(t types.Type) bool {
+	return t == types.Typ[types.F32] || t == types.Typ[types.F64]
+}
+
+// T4, T31, E16, E23, E25–E27, S30
 func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	switch e.Op {
 	case "&&", "||":
@@ -235,7 +238,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		}
 		return bodyBool
 	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
-		if !types.IsInteger(want) && want != invalid {
+		if !types.IsInteger(want) && !isFloat(want) && want != invalid {
 			want = nil
 		}
 	case "==", "!=", "<", "<=", ">", ">=":
@@ -265,12 +268,15 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		if types.IsInteger(x) {
 			return x
 		}
+		if isFloat(x) && strings.Contains("+-*/", e.Op) {
+			return x // E23
+		}
 	case "==", "!=":
 		if bodyEquality(x, make(map[*types.TypeName]bool)) {
 			return bodyBool
 		}
 	default:
-		if types.IsInteger(x) || x == types.Typ[types.Char] || x == types.Typ[types.F32] || x == types.Typ[types.F64] {
+		if types.IsInteger(x) || isFloat(x) || x == types.Typ[types.Char] {
 			return bodyBool
 		}
 	}
@@ -408,7 +414,7 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 			return f.Result
 		}
 	case *syntax.TypedCallExpr:
-		if e.Head.Name == "convert" && len(e.TArgs) == 1 {
+		if (e.Head.Name == "convert" || e.Head.Name == "to_float") && len(e.TArgs) == 1 {
 			if t, ok := e.TArgs[0].(*syntax.NamedType); ok && len(t.Path.Segs) == 1 {
 				if basic := types.ByName[t.Path.Segs[0].Name]; basic != nil {
 					return basic

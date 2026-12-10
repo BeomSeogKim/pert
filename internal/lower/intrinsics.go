@@ -8,10 +8,11 @@ import (
 	"pert/internal/types"
 )
 
-// The chapter 09 rows that stage 0 lowers. The float rows (to_float,
-// trunc_int) and the allocating rows stay outside the subset.
+// The chapter 09 rows that stage 0 lowers. The allocating rows stay
+// outside the subset.
 var loweredIntrinsics = map[string]bool{
 	"convert": true, "checked_int": true, "low_bits": true, "checked_enum": true,
+	"to_float": true, "trunc_int": true,
 	"wrapping_add": true, "wrapping_sub": true, "wrapping_mul": true,
 	"saturating_add": true, "saturating_sub": true, "saturating_mul": true,
 	"checked_add": true, "checked_sub": true, "checked_mul": true,

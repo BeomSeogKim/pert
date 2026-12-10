@@ -374,6 +374,26 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		if name != "low_bits" {
 			result = &types.Option{Elem: explicit}
 		}
+	case "to_float": // T7: from an integer or either float type to F
+		src := get(0, nil, syntax.NoMode)
+		srcOK := src == invalid || src == bodyNever || types.IsInteger(src) || isFloat(src)
+		if explicit == invalid {
+			bad = true
+		} else if !isFloat(explicit) || !srcOK {
+			c.report("TYPE.0005", sp, fmt.Sprintf("to_float from %s to %s requires an integer or float source and a float destination", src, explicit))
+			bad = true
+		}
+		result = explicit
+	case "trunc_int": // T7: from F to Option<J>
+		src := get(0, nil, syntax.NoMode)
+		srcOK := src == invalid || src == bodyNever || isFloat(src)
+		if explicit == invalid {
+			bad = true
+		} else if !types.IsInteger(explicit) || !srcOK {
+			c.report("TYPE.0005", sp, fmt.Sprintf("trunc_int from %s to %s requires a float source and an integer destination", src, explicit))
+			bad = true
+		}
+		result = &types.Option{Elem: explicit}
 	case "load_be", "load_le", "store_be", "store_le": // E29, B11
 		store := name == "store_be" || name == "store_le"
 		if store {
