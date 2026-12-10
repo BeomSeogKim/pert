@@ -3,9 +3,11 @@ package driver
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,12 +62,15 @@ func TestCheckStagesAndBindings(t *testing.T) {
 	writeFile(t, bindingPath, "binding")
 	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
 	r := Check(dir)
-	if r.Outcome != "satisfied" || r.End.Complete || len(r.ElapsedMS) != 8 || r.Format != "canonical" {
+	if r.Outcome != "satisfied" || !r.End.Complete || len(r.ElapsedMS) != 8 || r.Format != "canonical" {
 		t.Fatalf("outcome %s, end %+v, stages %v, diagnostics %v", r.Outcome, r.End, r.ElapsedMS, r.Diagnostics)
 	}
 	stages := r.Targets[0].(result.Target).Stages
-	for _, s := range []result.Stage{stages.Check, stages.Emit, stages.Link, stages.Exec} {
-		if s.Outcome != "unavailable" || s.Reason != "stage_not_reached" {
+	if stages.Check.Outcome != "ok" {
+		t.Fatalf("check stage: %+v", stages.Check)
+	}
+	for _, s := range []result.Stage{stages.Emit, stages.Link, stages.Exec} {
+		if s.Outcome != "not_requested" {
 			t.Fatalf("unexpected completed stage: %+v", s)
 		}
 	}
@@ -127,15 +132,9 @@ func TestCheckOrdersAndGroupsTargetIndependentErrors(t *testing.T) {
 }
 
 func TestCheckAllocationContract(t *testing.T) {
-	tc := fixtureToolchain(t)
-	dir := packageCopy(t, "policy", func(_ string, contents string) string { return contents })
-	rules, err := os.ReadFile(filepath.Join("testdata", "policy", "rules.rules"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	fixtureToolchain(t)
+	dir := copyPolicyPackage(t)
 	policyPath := filepath.Join(dir, "rules.rules")
-	writeFile(t, policyPath, string(rules))
-	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
 
 	src := filepath.Join(dir, "src", "a.pert")
 	writeFile(t, src, "@noalloc\nfn a() {}\n")
@@ -172,6 +171,7 @@ func TestCheckAllocationContract(t *testing.T) {
 		t.Fatalf("missing policy and report: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
 	}
 	writeFile(t, policyPath, "schema 1.0;\n")
+	setFixtureMappings(t, dir, "{}")
 	r = Check(dir)
 	if r.Outcome != "satisfied" || r.End.Errors != 0 || r.End.Reports != 1 {
 		t.Fatalf("report-only check: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
@@ -197,12 +197,30 @@ rule b every all must not true because "stop b";
 rule a every all must not true because "stop a";
 exempt z at call app::a::a -> app::a::b because "allowed";
 `)
+	var mappings []string
+	for _, rule := range []string{"z", "missing", "b", "a"} {
+		pass, fail := "fixtures/"+rule+"-pass", "fixtures/"+rule+"-fail"
+		makeRuleFixture(t, dir, pass, "fn a() {}\n")
+		makeRuleFixture(t, dir, fail, "fn a() {}\n//~ RULE.0001 rule="+rule+" as=witness \"fn a() {}\"\n")
+		mappings = append(mappings, fmt.Sprintf(`%q:{"pass":%q,"fail":%q,"witness":"witness"}`, rule, pass, fail))
+	}
+	setFixtureMappings(t, dir, "{"+strings.Join(mappings, ",")+"}")
 	lock := fixtureLock(t, tc, dir)
 	lockPath := filepath.Join(dir, "build.lock.json")
 	writeFile(t, lockPath, string(lock))
 	r := Check(dir)
+	items := r.Evidence.(result.CheckEvidence).Items.([]result.CheckFixture)
+	if len(items) != 8 || slices.ContainsFunc(items, func(item result.CheckFixture) bool { return item.Target != arm }) {
+		t.Fatalf("fixtures should only run on their declared target: %+v", items)
+	}
+	var parentPolicyDiagnostics []diag.Occurrence
+	for _, d := range r.Diagnostics {
+		if d.Code != "RULE.0006" {
+			parentPolicyDiagnostics = append(parentPolicyDiagnostics, d)
+		}
+	}
 	p, ok := r.Policy.(result.Policy)
-	if r.Outcome != "violated" || !ok || p.Exemptions != 1 || len(p.Exempted) != 2 || len(p.Rules) != 8 || len(r.Diagnostics) != 10 {
+	if r.Outcome != "violated" || !ok || p.Exemptions != 1 || len(p.Exempted) != 2 || len(p.Rules) != 8 || len(parentPolicyDiagnostics) != 10 {
 		t.Fatalf("multi-target policy: outcome %s, policy %+v, diagnostics %v", r.Outcome, r.Policy, r.Diagnostics)
 	}
 	for i, target := range []string{arm, linux} {
@@ -211,12 +229,12 @@ exempt z at call app::a::a -> app::a::b because "allowed";
 			len(e.Spans) != 1 || e.Spans[0].Path != "app/src/a.pert" || e.Because != "allowed" {
 			t.Errorf("exemption %d: %+v", i, e)
 		}
-		d := r.Diagnostics[i]
+		d := parentPolicyDiagnostics[i]
 		if d.Code != "RULE.0007" || d.Target != target {
 			t.Errorf("non-witness %d: %+v", i, d)
 		}
 	}
-	for i, d := range r.Diagnostics[2:] {
+	for i, d := range parentPolicyDiagnostics[2:] {
 		rule := []string{"app::a", "app::b"}[i/4]
 		target := []string{arm, linux}[(i/2)%2]
 		subject := []string{"app::a::a", "app::a::b"}[i%2]
@@ -344,4 +362,23 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func setFixtureMappings(t *testing.T, dir, mappings string) {
+	t.Helper()
+	path := filepath.Join(dir, "build.plan.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["fixtures"] = json.RawMessage(mappings)
+	data, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, string(data))
 }

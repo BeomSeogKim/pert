@@ -51,7 +51,11 @@ func rankOccurrences(r *result.Result, item string, findings []diag.Occurrence) 
 		// The first member is always id. Dropping its common opening brace
 		// as well leaves the compact JSON comparison unchanged.
 		_, canonical, _ := bytes.Cut(compact, []byte(","))
-		identity := strings.Join([]string{planID, d.Target, configuration, d.Code, string(spanJSON), d.Rule, d.Witness, item}, "\n") + "\n"
+		itemID := item
+		if d.Code == "RULE.0006" && len(d.Fact) > 1 && d.Fact[0] == "item" {
+			itemID = d.Fact[1]
+		}
+		identity := strings.Join([]string{planID, d.Target, configuration, d.Code, string(spanJSON), d.Rule, d.Witness, itemID}, "\n") + "\n"
 		occurrences = append(occurrences, rankedOccurrence{d, span, registry.DomainIndex(d.Code), identity, canonical})
 	}
 	slices.SortStableFunc(occurrences, func(a, b rankedOccurrence) int {

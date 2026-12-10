@@ -10,4 +10,4 @@ time	stage="lock"	ms=0
 time	stage="parse"	ms=0
 time	stage="plan"	ms=0
 time	stage="verify"	ms=0
-end	complete=false	errors=1	reports=0	omitted=0
+end	complete=true	errors=1	reports=0	omitted=0

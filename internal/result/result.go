@@ -64,7 +64,7 @@ type CheckFixture struct {
 	SelectedBy  string            `json:"selected_by"`
 	Target      string            `json:"target"`
 	Outcome     string            `json:"outcome"`
-	Reason      string            `json:"reason"`
+	Reason      string            `json:"reason,omitempty"`
 	Entered     bool              `json:"entered"`
 	DeadlineMS  int               `json:"deadline_ms"`
 	Stdout      diag.Unavailable  `json:"stdout"`

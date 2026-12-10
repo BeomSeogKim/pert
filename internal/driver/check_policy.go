@@ -13,7 +13,7 @@ import (
 	"pert/internal/source"
 )
 
-func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Occurrence {
+func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies []*policy.File) []diag.Occurrence {
 	done := c.measure("check")
 	ds := check.Collect(prog)
 	ds = append(ds, check.Resolve(prog)...)
@@ -29,23 +29,19 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Oc
 	ds = append(ds, costs...)
 	done()
 
-	ds = append(ds, c.checkPolicy(prog, targets)...)
-	ds = scopeDiagnostics(ds, targets)
-	for _, d := range ds {
-		if d.Sev == diag.Error {
-			c.failed[d.Target] = true
-		}
+	if len(policies) != 0 {
+		ds = append(ds, c.checkPolicy(prog, targets, policies)...)
 	}
-	return ds
+	return scopeDiagnostics(ds, targets)
 }
 
 // checkBodies type-checks function bodies and const initializers. The
 // v0 targets (G1) all have 64-bit isize and usize.
 func checkBodies(prog *check.Program) []diag.Occurrence { return check.Bodies(prog, 64) }
 
-func (c *checkRun) checkPolicy(prog *check.Program, targets []string) []diag.Occurrence {
+func (c *checkRun) readPolicies() ([]*policy.File, []diag.Occurrence) {
 	if len(c.plan.Policy) == 0 {
-		return nil
+		return nil, nil
 	}
 	defer c.measure("policy")()
 	var files []*policy.File
@@ -63,12 +59,17 @@ func (c *checkRun) checkPolicy(prog *check.Program, targets []string) []diag.Occ
 		ds = append(ds, findings...)
 	}
 	if hasError(ds) {
-		return ds
+		return nil, ds
 	}
 	ds = append(ds, policy.Check(c.plan.Package, files)...)
 	if hasError(ds) {
-		return ds
+		return nil, ds
 	}
+	return files, ds
+}
+
+func (c *checkRun) checkPolicy(prog *check.Program, targets []string, files []*policy.File) []diag.Occurrence {
+	defer c.measure("policy")()
 
 	// P9, P17: evaluate on facts from each verified target before resolving
 	// exemptions and issuing the target-specific diagnostics together.
@@ -81,7 +82,7 @@ func (c *checkRun) checkPolicy(prog *check.Program, targets []string) []diag.Occ
 	}
 	findings, exempted := policy.Diagnose(c.plan.Package, files, evaluated)
 	c.policy = policyResult(evaluated, findings, exempted, len(targets) == len(c.plan.Targets))
-	return append(ds, findings...)
+	return findings
 }
 
 type ruleTarget struct{ rule, target string }

@@ -14,6 +14,7 @@ import (
 	"pert/internal/lex"
 	"pert/internal/load"
 	"pert/internal/plan"
+	"pert/internal/policy"
 	"pert/internal/result"
 	"pert/internal/source"
 	"pert/internal/syntax"
@@ -33,7 +34,7 @@ func Check(dir string, args ...string) *result.Result {
 	}
 	c := checkRun{
 		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
-		format: "unavailable", missingPins: make(map[string]bool), failed: make(map[string]bool),
+		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()
 
@@ -48,7 +49,7 @@ func Check(dir string, args ...string) *result.Result {
 	r.Outcome = outcome
 	r.ElapsedMS = c.elapsed
 	r.Format = c.format
-	r.End.Complete = false // D8: rule-fixture verification (P16) is incomplete.
+	r.End.Complete = c.complete
 	r.Configuration = configuration
 	if c.inputHash != "" {
 		r.InputHash = c.inputHash
@@ -81,6 +82,7 @@ func Check(dir string, args ...string) *result.Result {
 		r.Policy = unavailable("stage_not_reached") // V11
 	}
 	items := c.fixtureItems()
+	// V15: nested occurrences use the final envelope's plan and configuration.
 	for i := range items {
 		item := &items[i]
 		for j, d := range rankOccurrences(r, item.ID, item.Diagnostics) {
@@ -106,9 +108,20 @@ func Check(dir string, args ...string) *result.Result {
 		} else if c.toolchainID != "" && !c.missingSource {
 			stageReason = "stage_not_reached"
 		}
-		r.Targets = append(r.Targets, targetResult(target, c.failed[target], stageReason))
+		r.Targets = append(r.Targets, targetResult(target, c.failed[target], c.checked[target], stageReason))
 	}
 	recordDiagnostics(r, targets, findings)
+	for _, d := range r.Diagnostics {
+		if d.Code != "RULE.0006" || len(d.Fact) < 2 || d.Fact[0] != "item" {
+			continue
+		}
+		for i := range items {
+			if items[i].ID == d.Fact[1] && items[i].Target == d.Target {
+				items[i].Occurrences = append(items[i].Occurrences, d.ID)
+				break
+			}
+		}
+	}
 	return r
 }
 
@@ -116,6 +129,10 @@ type checkRun struct {
 	dir           string
 	fs            fs.FS
 	plan          *plan.Plan
+	planFile      *source.File
+	fixtures      []ruleFixture
+	items         []result.CheckFixture
+	complete      bool
 	elapsed       map[string]float64
 	format        string
 	toolchainID   string
@@ -127,6 +144,7 @@ type checkRun struct {
 	missingPins   map[string]bool
 	missingSource bool
 	failed        map[string]bool
+	checked       map[string]bool
 	policy        *result.Policy
 }
 
@@ -159,6 +177,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if ds := c.readPlan(); len(ds) != 0 {
 		return "invalid_invocation", ds
 	}
+	c.readFixtureMappings()
 	if len(c.plan.Dependencies) != 0 {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
 	}
@@ -177,22 +196,30 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(verified) == 0 && len(pins) != 0 {
 		return "missing_prerequisite", pins // V13: no later target stage was reached.
 	}
-	prog, frontEnd := c.parse()
-	ds = append(frontEnd, pins...)
-	c.missingSource = slices.ContainsFunc(frontEnd, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" })
-	if !c.missingSource {
-		if hasError(frontEnd) {
-			for _, target := range verified {
-				c.failed[target] = true
-			}
-		} else if len(verified) != 0 {
-			findings := c.checkProgram(prog, verified)
-			ds = append(ds, findings...)
+	if findings := c.validateFixtures(); len(findings) != 0 {
+		return "invalid_invocation", append(pins, findings...)
+	}
+	policies, policyErrors := c.readPolicies()
+	if !hasError(policyErrors) {
+		if mismatch := c.checkFixtureRules(policies); len(mismatch) != 0 {
+			return "invalid_invocation", append(pins, mismatch...)
 		}
 	}
-	if !hasError(frontEnd) {
-		c.checkFormat(prog.Packages[0].Modules)
+	prog, frontEnd := c.checkSources(verified, policies)
+	ds = append(append(frontEnd, pins...), scopeDiagnostics(policyErrors, verified)...)
+	fixturesComplete := len(c.fixtures) == 0
+	if !hasError(policyErrors) {
+		var fixtureErrors []diag.Occurrence
+		fixturesComplete, fixtureErrors = c.runFixtures(verified, policies)
+		ds = append(ds, fixtureErrors...)
 	}
+	for _, d := range ds {
+		if d.Sev == diag.Error && d.Target != "" && !c.missingPins[d.Target] {
+			c.failed[d.Target] = true
+		}
+	}
+	c.complete = prog != nil && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
+		(len(policies) == 0 || c.policy != nil) && fixturesComplete
 	if len(pins) != 0 || c.missingSource {
 		return "missing_prerequisite", ds
 	}
@@ -200,6 +227,33 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 		return "violated", ds
 	}
 	return "satisfied", ds
+}
+
+// J22, G7, S19: both the owner and each isolated fixture use the same
+// source pipeline, with the targets whose owner pins have been verified.
+func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*check.Program, []diag.Occurrence) {
+	prog, frontEnd := c.parse()
+	ds := frontEnd
+	c.failed = make(map[string]bool)
+	c.checked = make(map[string]bool)
+	c.missingSource = slices.ContainsFunc(frontEnd, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" })
+	if !c.missingSource {
+		if hasError(frontEnd) {
+			for _, target := range verified {
+				c.failed[target] = true
+			}
+		} else if len(verified) != 0 {
+			findings := c.checkProgram(prog, verified, policies)
+			ds = append(ds, findings...)
+			for _, target := range verified {
+				c.checked[target] = true
+			}
+		}
+	}
+	if !hasError(frontEnd) {
+		c.checkFormat(prog.Packages[0].Modules)
+	}
+	return prog, ds
 }
 
 func (c *checkRun) parse() (*check.Program, []diag.Occurrence) {
@@ -260,6 +314,7 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 	if p != nil && p.Package != "" {
 		f.Path = p.Package + "/" + name
 	}
+	c.planFile = f
 	for i := range ds {
 		// G25, D3, D13: the plan reader discovers its own path prefix.
 		if p == nil || p.Package == "" {
@@ -296,15 +351,19 @@ func inputError(code, reason, msg string) []diag.Occurrence {
 	return []diag.Occurrence{{Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}}
 }
 
-// G14, V13: a front-end error can fail check. A clean parse leaves the
-// check stage unavailable, and every stage depending on it was unreached.
-func targetResult(target string, failed bool, reason string) result.Target {
+// G14, V13: check produces no file. The later stages are not requested.
+func targetResult(target string, failed, checked bool, reason string) result.Target {
 	check := result.Stage{Outcome: "unavailable", Reason: reason, Artifact: unavailable(reason)}
 	if failed {
 		check = result.Stage{Outcome: "failed", Artifact: unavailable("not_observable")}
+	} else if checked {
+		check = result.Stage{Outcome: "ok", Artifact: unavailable("not_observable")}
 	}
 	later := result.Stage{Outcome: "unavailable", Reason: "stage_not_reached", Artifact: unavailable("stage_not_reached")}
 	notRequested := unavailable("not_requested")
+	if check.Outcome == "ok" {
+		later = result.Stage{Outcome: "not_requested", Artifact: notRequested}
+	}
 	return result.Target{
 		Target: target, Product: notRequested, Build: notRequested, Runner: notRequested,
 		Stages: result.Stages{Check: check, Emit: later, Link: later, Exec: later},
