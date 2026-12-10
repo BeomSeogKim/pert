@@ -43,8 +43,9 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Oc
 	return ds
 }
 
-// TODO: Run the body checker here when check.Bodies is available.
-func checkBodies(_ *check.Program) []diag.Occurrence { return nil }
+// checkBodies type-checks function bodies and const initializers. The
+// v0 targets (G1) all have 64-bit isize and usize.
+func checkBodies(prog *check.Program) []diag.Occurrence { return check.Bodies(prog, 64) }
 
 func (c *checkRun) checkPolicy(prog *check.Program, targets []string, evaluate bool) []diag.Occurrence {
 	if len(c.plan.Policy) == 0 {

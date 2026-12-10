@@ -18,7 +18,7 @@ import (
 )
 
 func TestCheckGoldens(t *testing.T) {
-	for _, name := range []string{"ok", "syntax", "lexical", "noplan", "badplan", "nolock", "badlock", "badname", "deps", "undefined", "policy", "noncanonical", "digest"} {
+	for _, name := range []string{"ok", "syntax", "lexical", "noplan", "badplan", "nolock", "badlock", "badname", "deps", "undefined", "badtype", "policy", "noncanonical", "digest"} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := run(t, name)
 			// Keep V3's measured stage set in both snapshots, with deterministic
@@ -251,7 +251,7 @@ exempt z at call app::a::a -> app::a::b because "allowed";
 // the test toolchain. The pin mismatch fixture changes only the compiler pin.
 func TestCheckFixtureLocks(t *testing.T) {
 	tc := fixtureToolchain(t)
-	for _, name := range []string{"ok", "syntax", "lexical", "badname", "undefined", "policy", "noncanonical", "digest"} {
+	for _, name := range []string{"ok", "syntax", "lexical", "badname", "undefined", "badtype", "policy", "noncanonical", "digest"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join("testdata", name)
 			lock := fixtureLock(t, tc, dir)

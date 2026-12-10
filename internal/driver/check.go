@@ -38,7 +38,7 @@ func Check(dir string) *result.Result {
 	r.Outcome = outcome
 	r.ElapsedMS = c.elapsed
 	r.Format = c.format
-	r.End.Complete = false // D8: body checking and rule-fixture verification are incomplete.
+	r.End.Complete = false // D8: rule-fixture verification (P16) is incomplete.
 	r.Configuration = unavailable("not_observable")
 	if c.toolchainID != "" {
 		r.Toolchain = c.toolchainID
