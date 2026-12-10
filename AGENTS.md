@@ -7,16 +7,13 @@ to this file; edit `AGENTS.md` only.
 
 Pre-implementation: no compiler. `README.md` says what Pert is. `spec/`
 holds the specification, with the status Draft; `spec/README.md` says how to
-read it and what is still open. The agreed language rules are kept in a
-design record outside this repository, and the specification is written from
-it. `LOCAL.md`, which is never committed, says where the design record is on
-this machine; read it before any work on the specification.
+read it and what is still open.
 
-Until the owner declares this repository the source of truth, the chapters
-`spec/01-*.md` to `spec/18-*.md` are generated from the design record and
-`spec/00-terms.md` is assembled from it: change the design record and
-regenerate, and do not edit those files here. `spec/README.md` is written
-here.
+`spec/` is the source of the rules: a rule is changed by editing its chapter
+here, and nowhere else. The rules were first agreed in a design record
+outside this repository, which keeps the history of how they were agreed and
+is no longer changed. `LOCAL.md`, which is never committed, says where that
+record is on this machine; read it only when the history of a rule matters.
 
 ## Commits
 
@@ -43,6 +40,9 @@ English throughout. Official documents are formal:
 
 - a rule is one sentence that a compiler or a conformance test can check;
 - a term is defined before a rule uses it;
+- a provision keeps its identifier for good: a new one takes the next free
+  number of its letter, and a withdrawn one keeps its line and says which
+  provision states it now;
 - a statement about speed or size appears only with its measurement and the
   way to reproduce it.
 
