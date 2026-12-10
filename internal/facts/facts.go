@@ -32,9 +32,9 @@ var (
 	DeclKinds      = []string{"fn", "extern_fn", "struct", "enum", "const"}
 	Visibilities   = []string{"private", "package", "pub"}
 	TrustKinds     = []string{"trusted_fn", "unchecked_op", "foreign_call"}
-	NoallocStatus  = []string{"verified", "trust_dependent", "may_allocate", "unknown"} // P13
-	Authorities    = []string{"Stdin", "Stdout", "Stderr", "FilesRead", "FilesWrite", "Network"}
-	IOAuthorities  = []string{"Stdin", "Stdout", "Stderr", "FilesRead", "FilesWrite", "Network"} // P14
+	NoallocStatus  = []string{"verified", "trust_dependent", "may_allocate", "unknown"}                                                                        // P13
+	Authorities    = []string{"Allocator", "Stdin", "Stdout", "Stderr", "FilesRead", "FilesWrite", "Network", "Clock", "Random", "Args", "EnvRead", "Threads"} // A1, in its order
+	IOAuthorities  = []string{"Stdin", "Stdout", "Stderr", "FilesRead", "FilesWrite", "Network"}                                                               // P14
 	SchemaVersions = []string{"1.0"}
 )
 
