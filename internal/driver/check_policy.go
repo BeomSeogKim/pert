@@ -22,18 +22,13 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Oc
 	}
 	ds = append(ds, check.DeclTypes(prog)...)
 	ds = append(ds, checkBodies(prog)...)
-	// D6, C10: allocation checking needs resolved calls and declarations.
-	// Do not turn a failed binding into an unknown-allocation error.
-	canEvaluate := !hasError(ds)
-	if canEvaluate {
-		_, costs := check.Noalloc(prog)
-		ds = append(ds, costs...)
-	}
+	// D6, D21, P24: carry failed premises into allocation and policy checking.
+	prog.RecordCheckFailures(ds)
+	_, costs := check.Noalloc(prog)
+	ds = append(ds, costs...)
 	done()
 
-	// D6, P13, P24: failed declaration premises can invalidate the fact
-	// set. Allocation outcomes, including failed contracts, are facts.
-	ds = append(ds, c.checkPolicy(prog, targets, canEvaluate)...)
+	ds = append(ds, c.checkPolicy(prog, targets)...)
 	ds = scopeDiagnostics(ds, targets)
 	for _, d := range ds {
 		if d.Sev == diag.Error {
@@ -47,7 +42,7 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string) []diag.Oc
 // v0 targets (G1) all have 64-bit isize and usize.
 func checkBodies(prog *check.Program) []diag.Occurrence { return check.Bodies(prog, 64) }
 
-func (c *checkRun) checkPolicy(prog *check.Program, targets []string, evaluate bool) []diag.Occurrence {
+func (c *checkRun) checkPolicy(prog *check.Program, targets []string) []diag.Occurrence {
 	if len(c.plan.Policy) == 0 {
 		return nil
 	}
@@ -70,7 +65,7 @@ func (c *checkRun) checkPolicy(prog *check.Program, targets []string, evaluate b
 		return ds
 	}
 	ds = append(ds, policy.Check(c.plan.Package, files)...)
-	if hasError(ds) || !evaluate {
+	if hasError(ds) {
 		return ds
 	}
 

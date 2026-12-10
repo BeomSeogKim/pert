@@ -13,6 +13,8 @@ import (
 type Program struct {
 	Packages []*Package
 	Info     *Info
+
+	failedDecls map[syntax.Decl]bool
 }
 
 // Package is one package: its unique local name (S20) and its modules in

@@ -80,9 +80,12 @@ func (b *factBuilder) module() {
 				b.set.Imports = append(b.set.Imports, facts.Import{
 					Owner: b.mod.Path, To: imp.Target.Path, Site: b.importSite(d),
 				})
+			} else {
+				// P24: a failed import binding leaves the module's imports incomplete.
+				b.set.Incomplete[facts.EdgeKey{Edge: "imports", Owner: b.mod.Path}] = true
 			}
 		case *syntax.FnDecl:
-			id := b.decl(d.Name, "fn", d.Vis, d.Attrs, d.Sp)
+			id := b.decl(d, d.Name, "fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)
 			if hasAttr(d.Attrs, "trusted") {
 				b.set.Trusts = append(b.set.Trusts, facts.Trust{
@@ -92,20 +95,29 @@ func (b *factBuilder) module() {
 			b.owner = id
 			b.block(d.Body)
 		case *syntax.ExternDecl:
-			id := b.decl(d.Name, "extern_fn", d.Vis, d.Attrs, d.Sp)
+			id := b.decl(d, d.Name, "extern_fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)
 		case *syntax.StructDecl:
-			b.decl(d.Name, "struct", d.Vis, d.Attrs, d.Sp)
+			b.decl(d, d.Name, "struct", d.Vis, d.Attrs, d.Sp)
 		case *syntax.EnumDecl:
-			b.decl(d.Name, "enum", d.Vis, d.Attrs, d.Sp)
+			b.decl(d, d.Name, "enum", d.Vis, d.Attrs, d.Sp)
 		case *syntax.ConstDecl:
-			b.decl(d.Name, "const", d.Vis, d.Attrs, d.Sp)
+			b.decl(d, d.Name, "const", d.Vis, d.Attrs, d.Sp)
 		}
 	}
 }
 
-func (b *factBuilder) decl(name *syntax.Ident, kind string, vis syntax.Vis, attrs []*syntax.Attr, span source.Span) string {
+func (b *factBuilder) decl(decl syntax.Decl, name *syntax.Ident, kind string, vis syntax.Vis, attrs []*syntax.Attr, span source.Span) string {
 	id := b.mod.Path + "::" + name.Name
+	// P12, P24, D21: keep known rows and mark the affected edge sets.
+	if b.prog.failedDecls[decl] {
+		for _, edge := range []string{"calls", "params", "contract", "sites"} {
+			b.set.Incomplete[facts.EdgeKey{Edge: edge, Owner: id}] = true
+		}
+		for _, edge := range []string{"imports", "sites"} {
+			b.set.Incomplete[facts.EdgeKey{Edge: edge, Owner: b.mod.Path}] = true
+		}
+	}
 	visibility := "private"
 	switch vis {
 	case syntax.Pub:

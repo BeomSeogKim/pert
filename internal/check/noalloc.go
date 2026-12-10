@@ -30,11 +30,14 @@ type noallocStatus int
 const (
 	noallocVerified noallocStatus = iota
 	noallocTrustDependent
+	// D6: keep unknown from failed checking distinct from independently
+	// unavailable evidence so it cannot by itself produce a COST diagnostic.
+	noallocFailedPremise
 	noallocUnknown
 	noallocMayAllocate
 )
 
-var noallocNames = [...]string{"verified", "trust_dependent", "unknown", "may_allocate"}
+var noallocNames = [...]string{"verified", "trust_dependent", "unknown", "unknown", "may_allocate"}
 
 type noallocNode struct {
 	fn       *Func
@@ -90,6 +93,10 @@ func Noalloc(prog *Program) ([]NoallocResult, []diag.Occurrence) {
 		}
 	}
 	for _, node := range nodes {
+		if prog.failedDecls[node.fn.Decl] {
+			node.sites = []noallocSite{{span: node.span, status: noallocFailedPremise}}
+			continue
+		}
 		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc}
 		walk.body()
 	}
@@ -124,7 +131,16 @@ func noallocID(fn *Func) string { return fn.Module.Path + "::" + fn.Name() }
 // C7 and C8: an ordinary module boundary can expose only a passing declared
 // contract. An extern uses its own foreign-call summary in every module.
 func (n *noallocNode) availableTo(from *noallocNode) bool {
-	return n.fn.Fn == nil || n.fn.Module == from.fn.Module || n.declared && n.status < noallocUnknown
+	return n.fn.Fn == nil || n.fn.Module == from.fn.Module || n.declared && n.status < noallocFailedPremise
+}
+
+func (n *noallocNode) statusFor(from *noallocNode) noallocStatus {
+	// C7, D6: a missing annotation is independently unknown, but a
+	// declaration with an unchecked promise carries the failed premise.
+	if n.availableTo(from) || (n.declared && n.status == noallocFailedPremise) {
+		return n.status
+	}
+	return noallocUnknown
 }
 
 // C4 and C27: start from the local summaries and propagate only increases.
@@ -140,10 +156,7 @@ func propagateNoalloc(nodes []*noallocNode) {
 	for i := 0; i < len(queue); i++ {
 		callee := queue[i]
 		for _, call := range callee.callers {
-			status := callee.status
-			if !callee.availableTo(call.from) {
-				status = noallocUnknown
-			}
+			status := callee.statusFor(call.from)
 			if status > call.from.status {
 				call.from.status = status
 				queue = append(queue, call.from)
@@ -166,7 +179,7 @@ func chooseNoallocWitnesses(nodes []*noallocNode) {
 			}
 		}
 		for _, call := range node.callers {
-			if call.from.status == noallocUnknown && !node.availableTo(call.from) {
+			if !node.availableTo(call.from) && call.from.status == node.statusFor(call.from) {
 				call.from.offerWitness(1, WitnessStep{
 					Span: call.span, Kind: "unavailable", Owner: call.from.id, Callee: node.id,
 				}, nil)

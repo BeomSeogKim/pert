@@ -153,11 +153,13 @@ func TestCheckAllocationContract(t *testing.T) {
 	}
 	writeFile(t, src, "@noalloc\nfn a() -> u8 { return missing(); }\n")
 	r = Check(dir)
-	if len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "NAME.0001" {
-		t.Fatalf("failed binding: diagnostics %v", r.Diagnostics)
+	if len(r.Diagnostics) != 2 || r.Diagnostics[0].Code != "NAME.0001" ||
+		r.Diagnostics[1].Code != "RULE.0002" || r.Diagnostics[1].Rule != "app::hot" || r.Diagnostics[1].Subject != "app::a::a" {
+		t.Fatalf("failed binding with incomplete contract: diagnostics %v", r.Diagnostics)
 	}
-	if r.Policy != unavailable("stage_not_reached") {
-		t.Fatalf("policy ran after a failed declaration premise: %+v", r.Policy)
+	p, ok = r.Policy.(result.Policy)
+	if !ok || p.RuleResult != "indeterminate" || len(p.Rules) != 1 || p.Rules[0].Outcome != "indeterminate" {
+		t.Fatalf("policy with incomplete contract: %+v", r.Policy)
 	}
 
 	writeFile(t, src, "fn a(unused: u8) {}\n")
