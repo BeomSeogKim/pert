@@ -34,11 +34,14 @@ type Func struct {
 }
 
 // Slot is the storage of a mutable local or of a place that needs an
-// address (an array that is indexed or viewed).
+// address (an array that is indexed or viewed). A slot with Ref is the
+// caller's storage lent through a write parameter (O8, O10): Ref is that
+// parameter, a pointer to Type, and the function allocates nothing for it.
 type Slot struct {
 	ID   int
 	Name string // the source name, for provenance
 	Type types.Type
+	Ref  *Value
 }
 
 // Value is an SSA value: a block parameter or the result of an Op.
@@ -87,13 +90,16 @@ const (
 	MakeArray      // Args are the elements
 	Load           // Slot -> value
 	Store          // Args[0] -> Slot
-	SlotView       // a View of the whole array in Slot (a[..], O18)
+	SlotView       // a View of the whole array in Slot, or at the RawPtr Args[0] when Slot is nil (a[..], O18)
 	ViewLen        // the length of a view, usize
 	ViewIndex      // checked element read: traps index_out_of_bounds at Site
 	MakeStruct     // Args are the fields in declaration order (T15)
 	Field          // the field of Args[0] reached by the field indices Fields
 	StoreField     // Args[0] -> the field of Slot reached by Fields
 	CallIndirect   // call through the C callback pointer Args[0] with Args[1:] (A23, Y11)
+	SlotAddr       // the address of Slot, a RawPtr to its type (a write place, O10)
+	FieldAddr      // the address of the field of the RawPtr Args[0] reached by Fields
+	ElemAddr       // the address of element Args[1] of the view or array pointer Args[0]: traps index_out_of_bounds at Site
 )
 
 // Op is one operation. Result is nil when the operation has no value.
@@ -105,8 +111,8 @@ type Op struct {
 	Callee   string       // Call: the declaration ID; Intrinsic: its name
 	TypeArgs []types.Type // Intrinsic: the B4 type arguments
 	Variant  int          // MakeVariant, VariantPayload
-	Slot     *Slot        // Load, Store, SlotView, StoreField
-	Fields   []int        // Field, StoreField: field indices, outermost first
+	Slot     *Slot        // Load, Store, SlotView, StoreField, SlotAddr
+	Fields   []int        // Field, StoreField, FieldAddr: field indices, outermost first
 	Site     source.Span  // source provenance; for a trapping op its trap site
 }
 

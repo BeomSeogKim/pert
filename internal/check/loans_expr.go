@@ -44,6 +44,8 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 		c.temporary(out, at)
 	case *syntax.IndexExpr:
 		c.index(e, out, placeOnly)
+	case *syntax.SelectExpr:
+		c.field(e, out, placeOnly)
 	case *syntax.MoveExpr:
 		c.move(e, out)
 	case *syntax.UnaryExpr:
@@ -236,6 +238,38 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 			}
 			return refs
 		}
+	}
+	c.emit(event)
+}
+
+// O13, O14: a field place is the part of its root's storage that the
+// field selects; its value carries the views held in that field.
+func (c *loanWalk) field(e *syntax.SelectExpr, out loanSlot, placeOnly bool) {
+	base := c.expr(e.X, true)
+	name := e.Name.Name
+	places := func(in loanState) loanRefs {
+		refs := make(loanRefs)
+		for ref := range loanPlace(in[base]) {
+			if ref.field == "" {
+				ref.field = name
+			} else {
+				ref.field += "." + name
+			}
+			refs[ref] = struct{}{}
+		}
+		return refs
+	}
+	event := loanEvent{at: e.Sp, uses: []loanSlot{base}, def: out, access: loanShared}
+	if !placeOnly {
+		event.places = places
+	}
+	event.value = func(in loanState) loanRefs {
+		refs := loanProject(in[base], name)
+		maps.Copy(refs, places(in))
+		if _, temp := in[base][loanRef{kind: loanTemporary}]; temp {
+			refs[loanRef{kind: loanTemporary}] = struct{}{}
+		}
+		return refs
 	}
 	c.emit(event)
 }

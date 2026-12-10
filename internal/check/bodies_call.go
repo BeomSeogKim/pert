@@ -69,9 +69,13 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 	for i, a := range e.Args {
 		p := f.Params[i]
 		var actual types.Type
-		if p.Mode == syntax.Read {
+		switch p.Mode {
+		case syntax.Read:
 			actual = c.readArg(a, p.Type)
-		} else {
+		case syntax.Write:
+			// O10, O18: write a[..] lends the whole array as a slice.
+			actual = c.writeArg(a, p.Type)
+		default:
 			actual = c.expect(a.X, p.Type, "TYPE.0001")
 		}
 		bad = bad || actual == invalid

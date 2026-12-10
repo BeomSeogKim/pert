@@ -80,11 +80,21 @@ const (
 
 // A root is a resolved storage binding, temporary expression, or the
 // distinguished static/invocation origin. A path selects a component within
-// a value, separately from the storage region covered by its loan.
+// a value, separately from the storage region covered by its loan. A field
+// is that region: the struct field path of the place within its root, ""
+// for the whole root (O14).
 type loanRef struct {
-	root any
-	kind loanKind
-	path string
+	root  any
+	kind  loanKind
+	path  string
+	field string
+}
+
+// O13, O14: two regions of one root overlap unless they select distinct
+// fields; a field overlaps every place that contains it.
+func loanFieldsOverlap(a, b string) bool {
+	return a == "" || b == "" || a == b ||
+		strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
 }
 
 type loanOrigin uint8
@@ -256,7 +266,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				continue
 			}
 			for place := range places {
-				if place.root != ref.root {
+				if place.root != ref.root || !loanFieldsOverlap(place.field, ref.field) {
 					continue
 				}
 				switch {

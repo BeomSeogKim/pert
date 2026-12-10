@@ -101,6 +101,12 @@ func (e *emitter) operation(op *ir.Op) {
 		}
 	case ir.StoreField:
 		e.storeField(op)
+	case ir.SlotAddr:
+		e.emitValue(result, "getelementptr inbounds %s, ptr %s, i32 0", e.storageType(op.Slot.Type), slotName(op.Slot))
+	case ir.FieldAddr:
+		e.fieldAddr(op, result)
+	case ir.ElemAddr:
+		e.elemAddr(op, result)
 	default:
 		e.fail("unsupported LLVM operation %d", op.Kind)
 	}
@@ -385,14 +391,65 @@ func (e *emitter) makeArray(op *ir.Op, result, typ string) {
 }
 
 func (e *emitter) slotView(op *ir.Op, result string) {
-	array, ok := op.Slot.Type.(*types.Array)
-	if !ok {
-		e.fail("SlotView requires an array slot")
+	var array *types.Array
+	var base string
+	if op.Slot != nil {
+		array, _ = op.Slot.Type.(*types.Array)
+		base = slotName(op.Slot)
+	} else if len(op.Args) == 1 {
+		// O18: the whole-array place a[..] reached through a write place.
+		if p, ok := op.Args[0].Type.(*types.RawPtr); ok {
+			array, _ = p.Elem.(*types.Array)
+		}
+		base = valueName(op.Args[0])
+	}
+	if array == nil {
+		e.fail("SlotView requires an array slot or array pointer")
 		return
 	}
-	ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 0, i64 0", e.storageType(array), slotName(op.Slot))
+	ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 0, i64 0", e.storageType(array), base)
 	withPtr := e.temp("insertvalue %s undef, ptr %s, 0", viewType, ptr)
 	e.emitValue(result, "insertvalue %s %s, i64 %d, 1", viewType, withPtr, array.Len)
+}
+
+// O10, O14: the address of a field of a write place.
+func (e *emitter) fieldAddr(op *ir.Op, result string) {
+	p, ok := op.Args[0].Type.(*types.RawPtr)
+	if !ok {
+		e.fail("FieldAddr requires a pointer operand")
+		return
+	}
+	indices := make([]string, len(op.Fields))
+	for i, f := range op.Fields {
+		indices[i] = ", i32 " + strconv.Itoa(f)
+	}
+	e.emitValue(result, "getelementptr inbounds %s, ptr %s, i32 0%s", e.storageType(p.Elem), valueName(op.Args[0]), strings.Join(indices, ""))
+}
+
+// O10, E9: the address of an element of a write place, after the same
+// bounds check as ViewIndex.
+func (e *emitter) elemAddr(op *ir.Op, result string) {
+	seq, index := op.Args[0], valueName(op.Args[1])
+	var length, data, elem string
+	switch t := seq.Type.(type) {
+	case *types.RawPtr:
+		array, ok := t.Elem.(*types.Array)
+		if !ok {
+			e.fail("ElemAddr requires an array pointer")
+			return
+		}
+		length, data, elem = strconv.FormatUint(array.Len, 10), valueName(seq), e.storageType(array.Elem)
+	case *types.View, *types.Slice:
+		length = e.temp("extractvalue %s %s, 1", viewType, valueName(seq))
+		data = e.temp("extractvalue %s %s, 0", viewType, valueName(seq))
+		elem = e.storageType(op.Result.Type.(*types.RawPtr).Elem)
+	default:
+		e.fail("ElemAddr requires a view or array pointer, found %v", seq.Type)
+		return
+	}
+	outOfBounds := e.temp("icmp uge i64 %s, %s", index, length)
+	e.check(outOfBounds, "index_out_of_bounds", op.Site)
+	e.emitValue(result, "getelementptr inbounds %s, ptr %s, i64 %s", elem, data, index)
 }
 
 func (e *emitter) length(op *ir.Op, result string) {

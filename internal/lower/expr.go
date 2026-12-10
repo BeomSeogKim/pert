@@ -366,12 +366,6 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 			b.unsupported(e.Sp, "call to @test function %s", declID(fn))
 			return nil
 		}
-		for _, p := range fn.Type.Params {
-			if p.Mode == syntax.Write {
-				b.unsupported(e.Sp, "call with a write parameter")
-				return nil
-			}
-		}
 		op = ir.Op{Kind: ir.Call, Callee: declID(fn)}
 	case *check.VariantObj:
 		op = ir.Op{Kind: ir.MakeVariant, Variant: fn.Variant.Index}
@@ -461,14 +455,13 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 func (b *builder) arguments(args []*syntax.Arg, borrowFirst bool, view types.Type) []*ir.Value {
 	var vals []*ir.Value
 	for i, a := range args {
-		if a.Write && !wholeArrayPlace(a.X) {
-			b.unsupported(a.Sp, "write argument")
-			return nil
-		}
 		var v *ir.Value
-		if i == 0 && borrowFirst {
+		switch {
+		case i == 0 && borrowFirst:
 			v = b.sequence(a.X, a.Sp, true, view)
-		} else {
+		case a.Write:
+			v = b.writeArg(a)
+		default:
 			v = b.expr(a.X)
 		}
 		if !b.live() {
@@ -477,4 +470,84 @@ func (b *builder) arguments(args []*syntax.Arg, borrowFirst bool, view types.Typ
 		vals = append(vals, v)
 	}
 	return vals
+}
+
+// O10, O18: a write argument lends its place. A slice is lent as the
+// {ptr, len} view of its storage (a[..] of an array, or a slice that is
+// itself lent); any other place is lent as its address.
+func (b *builder) writeArg(a *syntax.Arg) *ir.Value {
+	t := b.info.Types[a.X]
+	if wholeArrayPlace(a.X) {
+		x := ungroup(a.X).(*syntax.IndexExpr).X
+		if _, array := b.info.Types[x].(*types.Array); !array || b.bindings[b.object(x)].slot != nil {
+			return b.expr(a.X)
+		}
+		ptr := b.placeAddr(x, a.Sp)
+		if !b.live() {
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.SlotView, Args: []*ir.Value{ptr}}, t, a.Sp)
+	}
+	if _, slice := t.(*types.Slice); slice {
+		return b.expr(a.X)
+	}
+	return b.placeAddr(a.X, a.Sp)
+}
+
+// O10, O14, O35, I3: the address of a mutable place, its subexpressions
+// evaluated left to right. An element index is checked as a read is.
+func (b *builder) placeAddr(e syntax.Expr, site source.Span) *ir.Value {
+	t := &types.RawPtr{Elem: b.info.Types[e]}
+	switch x := e.(type) {
+	case *syntax.ParenExpr:
+		return b.placeAddr(x.X, site)
+	case *syntax.PathExpr:
+		slot := b.bindings[b.use(x.Path)].slot
+		if slot == nil {
+			b.unsupported(x.Sp, "write place without storage")
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, t, x.Sp)
+	case *syntax.SelectExpr:
+		field := fieldIndex(b.info.Types[x.X], x.Name.Name)
+		if field < 0 {
+			b.unsupported(x.Sp, "write place .%s", x.Name.Name)
+			return nil
+		}
+		base := b.placeAddr(x.X, site)
+		if !b.live() {
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.FieldAddr, Args: []*ir.Value{base}, Fields: []int{field}}, t, x.Sp)
+	case *syntax.IndexExpr:
+		if x.Index == nil {
+			break
+		}
+		var base *ir.Value
+		if _, array := b.info.Types[x.X].(*types.Array); array {
+			base = b.placeAddr(x.X, site)
+		} else {
+			base = b.expr(x.X)
+		}
+		if !b.live() {
+			return nil
+		}
+		index := b.expr(x.Index)
+		if !b.live() {
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.ElemAddr, Args: []*ir.Value{base, index}}, t, x.Sp)
+	}
+	b.unsupported(site, "write place")
+	return nil
+}
+
+func ungroup(e syntax.Expr) syntax.Expr {
+	for {
+		p, ok := e.(*syntax.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
 }

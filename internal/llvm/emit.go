@@ -119,7 +119,15 @@ func (e *emitter) emitValue(name, format string, args ...any) {
 
 func valueName(v *ir.Value) string { return "%v" + strconv.Itoa(v.ID) }
 func blockName(b *ir.Block) string { return "b" + strconv.Itoa(b.ID) }
-func slotName(s *ir.Slot) string   { return "%slot" + strconv.Itoa(s.ID) }
+
+// O8, O10: a slot lent through a write parameter is reached through that
+// parameter's pointer.
+func slotName(s *ir.Slot) string {
+	if s.Ref != nil {
+		return valueName(s.Ref)
+	}
+	return "%slot" + strconv.Itoa(s.ID)
+}
 
 func unit(t types.Type) bool {
 	b, ok := t.(*types.Basic)
@@ -358,7 +366,9 @@ func (e *emitter) function(out *strings.Builder) {
 		e.label = blockName(b)
 		if i == 0 {
 			for _, slot := range fn.Slots {
-				e.emitValue(slotName(slot), "alloca %s", e.storageType(slot.Type))
+				if slot.Ref == nil {
+					e.emitValue(slotName(slot), "alloca %s", e.storageType(slot.Type))
+				}
 			}
 		}
 		for _, op := range b.Ops {

@@ -72,6 +72,11 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 			return
 		}
 		c.setParams(d.Params, f.Type)
+		for i, p := range d.Params {
+			if p.Mode == syntax.Write && writeHoldsView(f.Type.Params[i].Type) {
+				c.unsupported(p.Sp, "write parameter whose type holds a view")
+			}
+		}
 		c.result = f.Type.Result
 		c.trusted = hasAttr(d.Attrs, "trusted")
 		if d.Body == nil {
@@ -120,6 +125,17 @@ func (c *bodyChecker) setParams(params []*syntax.Param, f *types.Func) {
 			obj.Type = f.Params[i].Type
 		}
 	}
+}
+
+// O12, O19, O31: a view stored into caller storage through a write
+// parameter would need an origin that outlives the call, and chapter 04
+// gives a parameter's views no such origin; stage 0 does not accept a write
+// parameter that can hold a view.
+func writeHoldsView(t types.Type) bool {
+	if s, ok := t.(*types.Slice); ok {
+		t = s.Elem
+	}
+	return loanContainsView(t)
 }
 
 // UnsupportedCode reports a construct that the specification defines and
@@ -215,9 +231,9 @@ func (c *bodyChecker) loopTransfer(sp source.Span) {
 	}
 }
 
-// S8, S18, I4: this subset assigns to a var binding or to a field path
-// of one; a compound assignment applies its integer operator (E16-E21)
-// or its float operator (E23).
+// S8, S18, I4: this subset assigns to a var binding or a write
+// parameter, or to a field path of one; a compound assignment applies its
+// integer operator (E16-E21) or its float operator (E23).
 func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 	root := s.Target
 	for {
@@ -237,9 +253,17 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		c.unsupported(s.Sp, "assignment form")
 		return false
 	}
-	local, ok := c.use(path).(*Local)
-	if !ok || !local.Var {
-		c.unsupported(s.Sp, "assignment to a destination other than a var local")
+	// O35: a var local and the storage lent through a write parameter are
+	// mutable.
+	mutable := false
+	switch obj := c.use(path).(type) {
+	case *Local:
+		mutable = obj.Var
+	case *Param:
+		mutable = obj.Mode == syntax.Write
+	}
+	if !mutable {
+		c.unsupported(s.Sp, "assignment to a destination other than a var local or write parameter")
 		return false
 	}
 	t := c.expr(s.Target, nil)

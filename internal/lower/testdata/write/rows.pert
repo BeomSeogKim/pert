@@ -1,0 +1,83 @@
+// O8, O10, O18: a write Bytes parameter lent from a caller's local array,
+// written by intrinsics and lent on to another write parameter.
+fn put(dst: write Bytes, at: usize, v: u32) -> bool {
+	return match store_le<u32>(write dst, at, v) { Ok(_) => true, Err(_) => false };
+}
+fn fill_from(dst: write Bytes, seed: u8) -> bool {
+	fill(write dst, seed);
+	return put(write dst, 0, 67305985);
+}
+@export("p_fill_local") fn fill_local(seed: u8) -> u32 {
+	var buf: [u8; 6] = [0; 6];
+	if !fill_from(write buf[..], seed) { return 0; }
+	var total: u32 = 0;
+	for b in buf[..] { total += convert<u32>(b); }
+	return total;
+}
+@export("p_fill_short") fn fill_short() -> u32 {
+	var buf: [u8; 3] = [0; 3];
+	if fill_from(write buf[..], 7) { return 1; }
+	return convert<u32>(buf[0]) + convert<u32>(buf[2]);
+}
+
+// O8, O10, O35: a write scalar parameter, stored through and lent on.
+fn bump(n: write u32, by: u32) { n += by; }
+fn twice(n: write u32) {
+	bump(write n, 1);
+	bump(write n, 2);
+}
+@export("p_bump") fn bump_local(x: u32) -> u32 {
+	var n = x;
+	bump(write n, 10);
+	twice(write n);
+	return n;
+}
+
+// O10, O14: struct fields through a write place, nested and lent whole.
+struct Counter { hits: u32, total: u64 }
+struct Pair { left: Counter, right: Counter }
+fn record(c: write Counter, v: u32) {
+	c.hits += 1;
+	c.total += convert<u64>(v);
+}
+@export("p_field") fn field(v: u32) -> u64 {
+	var p = Pair(left: Counter(hits: 0, total: 0), right: Counter(hits: 0, total: 0));
+	record(write p.right, v);
+	bump(write p.right.hits, 5);
+	bump(write p.left.hits, 1);
+	return p.right.total * 100 + convert<u64>(p.right.hits) * 10 + convert<u64>(p.left.hits);
+}
+
+// O10, E9: an element place is bounds-checked before it is lent.
+@export("p_elem") fn elem(i: usize) -> u32 {
+	var a: [u32; 3] = [1, 2, 3];
+	bump(write a[i], 100);
+	return a[0] + a[1] * 10 + a[2] * 1000;
+}
+fn bump_byte(b: write u8) { b += 1; }
+fn bump_at(dst: write Bytes, i: usize) { bump_byte(write dst[i]); }
+@export("p_elem_bytes") fn elem_bytes(i: usize) -> u32 {
+	var a: [u8; 2] = [10, 20];
+	bump_at(write a[..], i);
+	return convert<u32>(a[0]) * 1000 + convert<u32>(a[1]);
+}
+
+// O8, O18: a whole array through a write parameter, replaced and viewed;
+// an array field lent whole, and a nested array element lent as a slice.
+fn reset(a: write [u8; 4], v: u8) {
+	a = [v; 4];
+	fill(write a[..], v + 1);
+}
+struct Frame { tag: u8, data: [u8; 4] }
+@export("p_array") fn array(v: u8) -> u32 {
+	var f = Frame(tag: 1, data: [0; 4]);
+	reset(write f.data, v);
+	var total: u32 = convert<u32>(f.tag);
+	for i in 0..4usize { total += convert<u32>(f.data[i]); }
+	return total;
+}
+@export("p_nested") fn nested(i: usize) -> u32 {
+	var m: [[u8; 2]; 2] = [[1, 2], [3, 4]];
+	fill(write m[i][..], 9);
+	return convert<u32>(m[0][0]) * 1000 + convert<u32>(m[0][1]) * 100 + convert<u32>(m[1][0]) * 10 + convert<u32>(m[1][1]);
+}

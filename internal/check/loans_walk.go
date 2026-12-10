@@ -198,8 +198,34 @@ func (c *loanWalk) store(def loanSlot, at source.Span, value loanSlot, kill Obje
 // I3, I6: reserve the whole variable while evaluating the RHS. The old
 // value remains in place until the replacement is installed.
 func (c *loanWalk) assign(s *syntax.AssignStmt) {
-	obj, ok := c.object(s.Target).(*Local)
-	if s.Op != "=" || !ok || !obj.Var || !c.typed(s.Target) || !c.typed(s.Value) {
+	if _, field := ungroupOwnership(s.Target).(*syntax.SelectExpr); field {
+		// O13, O14, O21: storing into a field is an exclusive access to
+		// that field, after the RHS (I3, I6).
+		if !c.typed(s.Target) || !c.typed(s.Value) {
+			return
+		}
+		place := c.expr(s.Target, true)
+		value := c.take(s.Value)
+		c.emit(loanEvent{
+			at: bodySpan(s.Target), uses: []loanSlot{place, value}, access: loanExclusive,
+			places: func(in loanState) loanRefs { return loanPlace(in[place]) },
+		})
+		return
+	}
+	var obj Object
+	switch o := c.object(s.Target).(type) {
+	case *Local:
+		if o.Var {
+			obj = o
+		}
+	case *Param:
+		// O21, O35: replacing the storage lent through a write parameter
+		// invalidates views of it as replacing a var does.
+		if o.Mode == syntax.Write {
+			obj = o
+		}
+	}
+	if s.Op != "=" || obj == nil || !c.typed(s.Target) || !c.typed(s.Value) {
 		return
 	}
 	at := bodySpan(s.Target)
@@ -427,7 +453,7 @@ func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanR
 func loanRetag(refs loanRefs, kind loanKind) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		out[loanRef{root: ref.root, kind: kind}] = struct{}{}
+		out[loanRef{root: ref.root, kind: kind, field: ref.field}] = struct{}{}
 	}
 	return out
 }

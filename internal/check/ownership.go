@@ -195,6 +195,12 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 	}
 	target := ungroupOwnership(s.Target)
 	if _, whole := target.(*syntax.PathExpr); whole && s.Op == "=" {
+		if param, ok := c.placeObject(target).(*Param); ok && param.Mode == syntax.Write {
+			// O8, O35: the caller's storage stays initialized; the
+			// replacement is installed in it.
+			c.expr(s.Value, ownershipTake)
+			return
+		}
 		obj, ok := c.placeObject(target).(*Local)
 		if !ok || !obj.Var {
 			return

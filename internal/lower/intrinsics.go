@@ -26,8 +26,8 @@ var loweredIntrinsics = map[string]bool{
 	"raw_read_bytes": true, "raw_data": true, "raw_store": true,
 }
 
-// O10, O18: the whole-array place a[..] is the write argument form that
-// stage 0 lowers; it lends the array's slot as a view.
+// O10, O18: the whole-array place a[..] lends the array's storage as a
+// view.
 func wholeArrayPlace(e syntax.Expr) bool {
 	switch e := e.(type) {
 	case *syntax.ParenExpr:

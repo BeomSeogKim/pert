@@ -81,11 +81,26 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			addressed: make(map[check.Object]bool),
 			bindings:  make(map[check.Object]binding),
 		}
+		var lent []*ir.Slot
 		for i, p := range params {
-			if p.Mode == syntax.Write {
-				return nil, fmt.Errorf("%s: %s: unsupported write parameter", fn.Name, p.Sp.At())
-			}
 			t := obj.Type.Params[i].Type
+			if p.Mode == syntax.Write {
+				// O8, O10: the callee receives the caller's place: a
+				// {ptr, len} view for a slice, otherwise a pointer that
+				// backs the parameter's slot.
+				if _, slice := t.(*types.Slice); slice {
+					fn.Params = append(fn.Params, b.value(t))
+					lent = append(lent, nil)
+					continue
+				}
+				ptr := b.value(&types.RawPtr{Elem: t})
+				fn.Params = append(fn.Params, ptr)
+				slot := &ir.Slot{ID: len(fn.Slots), Name: p.Name.Name, Type: t, Ref: ptr}
+				fn.Slots = append(fn.Slots, slot)
+				lent = append(lent, slot)
+				continue
+			}
+			lent = append(lent, nil)
 			if _, array := t.(*types.Array); array && originatesAt(fn.Result, p.Name.Name) {
 				// I7, T12: a by-value array parameter cannot provide the
 				// caller storage required by a returned borrow.
@@ -101,6 +116,12 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			b.current = b.block()
 			b.current.Params = fn.Params
 			for i, p := range params {
+				if lent[i] != nil {
+					if p.Name.Name != "_" {
+						b.bindings[b.info.Defs[p.Name]] = binding{slot: lent[i]}
+					}
+					continue
+				}
 				b.bind(p.Name, fn.Params[i], p.Sp)
 			}
 			b.stmts(body)
