@@ -11,9 +11,10 @@ read it and what is still open.
 
 `spec/` is the source of the rules: a rule is changed by editing its chapter
 here, and nowhere else. The rules were first agreed in a design record
-outside this repository, which keeps the history of how they were agreed and
-is no longer changed. `LOCAL.md`, which is never committed, says where that
-record is on this machine; read it only when the history of a rule matters.
+outside this repository. The original rule texts in that record are frozen,
+and the record continues to hold review history. `LOCAL.md`, which is never
+committed, says where that record is on this machine; read it only when the
+history of a rule matters.
 
 ## Commits
 
@@ -41,8 +42,8 @@ English throughout. Official documents are formal:
 - a rule is one sentence that a compiler or a conformance test can check;
 - a term is defined before a rule uses it;
 - a provision keeps its identifier for good: a new one takes the next free
-  number of its letter, and a withdrawn one keeps its line and says which
-  provision states it now;
+  number of its letter, and a withdrawn provision keeps its identifier and
+  names its successor or states that it was withdrawn without replacement;
 - a statement about speed or size appears only with its measurement and the
   way to reproduce it.
 
