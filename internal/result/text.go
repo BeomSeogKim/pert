@@ -270,7 +270,9 @@ func (r *Result) WriteText(w io.Writer) error {
 		}
 	}
 
-	if evidence, ok := r.Evidence.(CheckEvidence); ok {
+	var failure *Failure
+	switch evidence := r.Evidence.(type) {
+	case CheckEvidence:
 		if items, ok := evidence.Items.([]CheckFixture); ok {
 			for _, item := range items {
 				if err := rec("item", Field{"id", item.ID}, Field{"kind", item.Kind},
@@ -283,12 +285,15 @@ func (r *Result) WriteText(w io.Writer) error {
 				}
 			}
 		}
-		if f := evidence.Failure; f != nil {
-			if err := rec("failure",
-				Field{"stage", f.Stage}, Field{"fingerprint", f.Fingerprint},
-				Field{"target", f.Target}, Field{"flags", f.Flags}, Field{"replay", f.Replay}); err != nil {
-				return err
-			}
+		failure = evidence.Failure
+	case BuildEvidence:
+		failure = &evidence.Failure
+	}
+	if f := failure; f != nil {
+		if err := rec("failure",
+			Field{"stage", f.Stage}, Field{"fingerprint", f.Fingerprint},
+			Field{"target", f.Target}, Field{"flags", f.Flags}, Field{"replay", f.Replay}); err != nil {
+			return err
 		}
 	}
 

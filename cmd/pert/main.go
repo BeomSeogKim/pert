@@ -38,6 +38,8 @@ func run(args []string) int {
 		r = driver.Check(".", rest[1:]...)
 	case rest[0] == "fmt":
 		r = driver.Fmt(".", rest[1:])
+	case rest[0] == "build":
+		r = driver.Build(".", rest[1:])
 	default:
 		// The other commands are not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
@@ -50,8 +52,8 @@ func run(args []string) int {
 		if err := driver.WriteFmtText(os.Stdout, r); err != nil {
 			return 3
 		}
-	} else if r.Command == "check" {
-		// X17: both check encodings use the same result.
+	} else if r.Command == "check" || r.Command == "build" {
+		// X17: both encodings use the same result.
 		if err := r.WriteText(os.Stdout); err != nil {
 			return 3
 		}

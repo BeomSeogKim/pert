@@ -47,40 +47,8 @@ func Check(dir string, args ...string) *result.Result {
 	}
 	r := result.New("check", nil, reason)
 	r.Outcome = outcome
-	r.ElapsedMS = c.elapsed
-	r.Format = c.format
-	r.End.Complete = c.complete
 	r.Configuration = configuration
-	if c.inputHash != "" {
-		r.InputHash = c.inputHash
-	} else if c.lockDigest != "" {
-		r.InputHash = unavailable("missing_prerequisite")
-	}
-	if c.planID != "" {
-		r.PlanID = c.planID
-	} else if c.lockDigest != "" {
-		r.PlanID = unavailable("missing_prerequisite")
-	}
-	if c.toolchainID != "" {
-		r.Toolchain = c.toolchainID
-	}
-	if c.ruleSetID != "" {
-		r.RuleSet = c.ruleSetID
-	} else if c.lockDigest != "" {
-		r.RuleSet = unavailable("missing_prerequisite")
-	}
-	if c.plan != nil && len(c.plan.Policy) == 0 && outcome != "invalid_invocation" {
-		r.Policy = unavailable("not_requested") // V11
-	} else if c.policy != nil {
-		if c.ruleSetID != "" {
-			c.policy.Identity = c.ruleSetID
-			r.Policy = *c.policy
-		} else {
-			r.Policy = unavailable("missing_prerequisite")
-		}
-	} else if c.plan != nil && len(c.plan.Policy) != 0 && outcome != "invalid_invocation" {
-		r.Policy = unavailable("stage_not_reached") // V11
-	}
+	c.populateResult(r)
 	items := c.fixtureItems()
 	// V15: nested occurrences use the final envelope's plan and configuration.
 	for i := range items {
@@ -130,6 +98,7 @@ type checkRun struct {
 	fs            fs.FS
 	plan          *plan.Plan
 	planFile      *source.File
+	program       *check.Program
 	fixtures      []ruleFixture
 	items         []result.CheckFixture
 	complete      bool
@@ -146,6 +115,43 @@ type checkRun struct {
 	failed        map[string]bool
 	checked       map[string]bool
 	policy        *result.Policy
+}
+
+// V6–V12: check and commands that depend on it report the same input evidence.
+func (c *checkRun) populateResult(r *result.Result) {
+	r.ElapsedMS = c.elapsed
+	r.Format = c.format
+	r.End.Complete = c.complete
+	if c.inputHash != "" {
+		r.InputHash = c.inputHash
+	} else if c.lockDigest != "" {
+		r.InputHash = unavailable("missing_prerequisite")
+	}
+	if c.planID != "" {
+		r.PlanID = c.planID
+	} else if c.lockDigest != "" {
+		r.PlanID = unavailable("missing_prerequisite")
+	}
+	if c.toolchainID != "" {
+		r.Toolchain = c.toolchainID
+	}
+	if c.ruleSetID != "" {
+		r.RuleSet = c.ruleSetID
+	} else if c.lockDigest != "" {
+		r.RuleSet = unavailable("missing_prerequisite")
+	}
+	if c.plan != nil && len(c.plan.Policy) == 0 && r.Outcome != "invalid_invocation" {
+		r.Policy = unavailable("not_requested") // V11
+	} else if c.policy != nil {
+		if c.ruleSetID != "" {
+			c.policy.Identity = c.ruleSetID
+			r.Policy = *c.policy
+		} else {
+			r.Policy = unavailable("missing_prerequisite")
+		}
+	} else if c.plan != nil && len(c.plan.Policy) != 0 && r.Outcome != "invalid_invocation" {
+		r.Policy = unavailable("stage_not_reached") // V11
+	}
 }
 
 func unavailable(reason string) diag.Unavailable {
@@ -206,6 +212,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 		}
 	}
 	prog, frontEnd := c.checkSources(verified, policies)
+	c.program = prog
 	ds = append(append(frontEnd, pins...), scopeDiagnostics(policyErrors, verified)...)
 	fixturesComplete := len(c.fixtures) == 0
 	if !hasError(policyErrors) {

@@ -57,6 +57,11 @@ type CheckEvidence struct {
 	Failure *Failure `json:"failure,omitempty"`
 }
 
+// BuildEvidence holds the V19 evidence of an internal build failure.
+type BuildEvidence struct {
+	Failure Failure `json:"failure"`
+}
+
 // CheckFixture records the evidence available for a rule fixture (V19, V20).
 type CheckFixture struct {
 	ID          string            `json:"id"`
