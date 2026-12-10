@@ -19,8 +19,10 @@ import (
 
 const darwinARM64 = "aarch64-apple-darwin"
 
-func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product plan.Product, config string, stages *result.Stages) *diag.Occurrence {
-	fail := func(stage *result.Stage, code, msg string) *diag.Occurrence {
+// buildProduct runs the later stages of one product and returns its A25
+// record when its link is ok (V31), or the occurrence that stopped it.
+func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product plan.Product, config string, stages *result.Stages) (*result.Product, *diag.Occurrence) {
+	fail := func(stage *result.Stage, code, msg string) (*result.Product, *diag.Occurrence) {
 		reason := "not_observable"
 		stage.Outcome = "failed"
 		if code == "TARGET.0004" {
@@ -28,7 +30,7 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 			stage.Outcome, stage.Reason = "unavailable", reason
 		}
 		stage.Artifact = unavailable(reason)
-		return &diag.Occurrence{Target: target.ID, Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}
+		return nil, &diag.Occurrence{Target: target.ID, Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}
 	}
 	if target.ID != darwinARM64 || product.Kind != "static_library" {
 		return fail(&stages.Emit, "TARGET.0006", fmt.Sprintf("Cannot build %s product %q for %s.", product.Kind, product.Name, target.ID))
@@ -64,7 +66,7 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 	defer os.RemoveAll(work)
 
 	emitDone := c.measure("emit")
-	code, digest, err := emitObject(prog, product, target, config, xcrun, sdk, work)
+	code, digest, record, err := emitObject(prog, product, target, config, xcrun, sdk, work)
 	emitDone()
 	if err != nil {
 		return fail(&stages.Emit, code, err.Error())
@@ -89,10 +91,16 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 	}
 	stages.Link = result.Stage{Outcome: "ok", Artifact: plan.FileDigest(data)}
 	stages.Exec = result.Stage{Outcome: "not_requested", Artifact: unavailable("not_requested")}
-	return nil
+	// A25, V31: the path is relative to the root plan directory.
+	record.Target, record.Product = target.ID, product.Name
+	record.Path = "build/" + target.ID + "/" + config + "/" + archive
+	record.Digest = plan.FileDigest(data)
+	return record, nil
 }
 
-func emitObject(prog *check.Program, product plan.Product, target plan.Target, config, xcrun, sdk, work string) (code, digest string, err error) {
+// emitObject writes the product's object and returns its digest and the A25
+// record of what it exports and imports.
+func emitObject(prog *check.Program, product plan.Product, target plan.Target, config, xcrun, sdk, work string) (code, digest string, record *result.Product, err error) {
 	// A18: lower the import closure separately, then emit a single LLVM
 	// unit so Pert calls can resolve while their definitions stay internal.
 	native := &ir.Module{Path: product.Entry, Target: target.ID}
@@ -100,14 +108,14 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 	for _, module := range productModules(moduleByPath(prog, product.Entry)) {
 		lowered, err := lower.Module(prog, module, target.ID)
 		if err != nil {
-			return "TARGET.0007", "", err
+			return "TARGET.0007", "", nil, err
 		}
 		for _, fn := range lowered.Funcs {
 			if fn.Exported == "" {
 				continue
 			}
 			if exports[fn.Exported] {
-				return "ABI.0005", "", fmt.Errorf("duplicate external definition %q", fn.Exported)
+				return "ABI.0005", "", nil, fmt.Errorf("duplicate external definition %q", fn.Exported)
 			}
 			exports[fn.Exported] = true
 		}
@@ -115,11 +123,11 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 	}
 	ll, err := llvm.Emit(native, target.ID, target.MinOS)
 	if err != nil {
-		return "TARGET.0007", "", err
+		return "TARGET.0007", "", nil, err
 	}
 	llvmFile, object := product.Name+".ll", product.Name+".o"
 	if err := os.WriteFile(filepath.Join(work, llvmFile), []byte(ll), 0o644); err != nil {
-		return "TARGET.0007", "", err
+		return "TARGET.0007", "", nil, err
 	}
 	// G20, G23, G24: use stable relative inputs and the target's default
 	// CPU baseline. No debug information is requested in either configuration.
@@ -129,19 +137,68 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 	}
 	absWork, err := filepath.Abs(work)
 	if err != nil {
-		return "TARGET.0007", "", err
+		return "TARGET.0007", "", nil, err
 	}
 	cmd := exec.Command(xcrun, "clang", "-target", "arm64-apple-macosx"+target.MinOS,
 		"-c", opt, "-isysroot", sdk, "-ffile-prefix-map="+absWork+"=.", llvmFile, "-o", object)
 	cmd.Dir = work
 	if output, err := cmd.CombinedOutput(); err != nil {
-		return "TARGET.0007", "", fmt.Errorf("clang: %w\n%s", err, strings.TrimSpace(string(output)))
+		return "TARGET.0007", "", nil, fmt.Errorf("clang: %w\n%s", err, strings.TrimSpace(string(output)))
 	}
 	data, err := os.ReadFile(filepath.Join(work, object))
 	if err != nil {
-		return "TARGET.0007", "", err
+		return "TARGET.0007", "", nil, err
 	}
-	return "", plan.FileDigest(data), nil
+	record, err = objectRecord(xcrun, filepath.Join(work, object), exports, ll)
+	if err != nil {
+		return "TARGET.0007", "", nil, err
+	}
+	return "", plan.FileDigest(data), record, nil
+}
+
+// darwinABI is the G27 target::abi value of aarch64-apple-darwin, Darwin,
+// written in lower case; it is the only target that stage 0 builds.
+const darwinABI = "darwin"
+
+// A25: the external symbols are the @export names (A18). Every function
+// the LLVM module declares, the trap helper's write and abort (E12) and
+// extern declarations, is resolved against the system library, the only
+// native library stage 0 uses; an undefined symbol of the object that the
+// module does not declare was introduced by code generation and is a
+// compiler helper.
+func objectRecord(xcrun, object string, exports map[string]bool, ll string) (*result.Product, error) {
+	output, err := exec.Command(xcrun, "nm", "-u", "-j", object).Output()
+	if err != nil {
+		return nil, fmt.Errorf("nm: %w", err)
+	}
+	declared := make(map[string]bool)
+	for _, line := range strings.Split(ll, "\n") {
+		if rest, ok := strings.CutPrefix(line, "declare "); ok {
+			if _, name, ok := strings.Cut(rest, " @"); ok {
+				name, _, _ = strings.Cut(name, "(")
+				if !strings.HasPrefix(name, "llvm.") {
+					declared[strings.Trim(name, `"`)] = true
+				}
+			}
+		}
+	}
+	record := &result.Product{ABI: darwinABI, ExternalSymbols: []string{}, NativeLibraries: []string{}, CompilerHelpers: []string{}}
+	for name := range exports {
+		record.ExternalSymbols = append(record.ExternalSymbols, name)
+	}
+	slices.Sort(record.ExternalSymbols)
+	if len(declared) != 0 {
+		record.NativeLibraries = append(record.NativeLibraries, "System")
+	}
+	for _, symbol := range strings.Fields(string(output)) {
+		// Mach-O prefixes C names with an underscore.
+		if name := strings.TrimPrefix(symbol, "_"); !declared[name] {
+			record.CompilerHelpers = append(record.CompilerHelpers, name)
+		}
+	}
+	slices.Sort(record.CompilerHelpers)
+	record.CompilerHelpers = slices.Compact(record.CompilerHelpers)
+	return record, nil
 }
 
 func productModules(entry *check.Module) []*check.Module {

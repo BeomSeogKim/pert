@@ -1,4 +1,4 @@
-result 1.0 check internal_failure
+result 1.1 check internal_failure
 plan	id={"unavailable":"internal_failure"}	inputs={"unavailable":"internal_failure"}	config="debug"	toolchain={"unavailable":"internal_failure"}	rules={"unavailable":"internal_failure"}	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","internal_failure"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="TOOL.0011"	targets=["aarch64-apple-darwin"]	span={"unavailable":"internal_failure"}	msg="Package dependencies are not supported yet."	id=["occ:sha256:cad4d7f7fc59d8b70663fe891beceedf865e6c63f5c144b852eab078ae8da38e"]

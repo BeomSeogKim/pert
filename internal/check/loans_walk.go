@@ -19,7 +19,7 @@ type loanWalk struct {
 	events   []loanEvent
 	tails    []int
 	locals   []Object
-	temps    []syntax.Expr
+	returned source.Span // the call whose value a return statement takes
 	loop     *loanLoop
 	ds       []diag.Occurrence
 	reported map[struct {
@@ -137,19 +137,10 @@ func (c *loanWalk) dropLocals(depth int, at source.Span) {
 	}
 }
 
-func (c *loanWalk) dropTemps(depth int, at source.Span) {
-	for i := len(c.temps) - 1; i >= depth; i-- {
-		c.emit(loanEvent{at: at, kill: c.temps[i]})
-	}
-	c.temps = c.temps[:depth]
-}
-
 func (c *loanWalk) stmt(s syntax.Stmt) {
 	if len(c.tails) == 0 {
 		return
 	}
-	depth := len(c.temps)
-	var at source.Span
 	switch s := s.(type) {
 	case *syntax.Block:
 		c.block(s)
@@ -160,18 +151,14 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 			c.locals = append(c.locals, obj)
 			c.store(c.objectSlot(obj), bodySpan(s.Value), v, nil, 0)
 		}
-		at = s.Sp
 	case *syntax.AssignStmt:
 		c.assign(s)
-		at = s.Sp
 	case *syntax.ReturnStmt:
 		c.returnValue(s.Value)
 	case *syntax.DiscardStmt:
 		c.expr(s.Value, false)
-		at = s.Sp
 	case *syntax.ExprStmt:
 		c.expr(s.X, false)
-		at = s.Sp
 	case *syntax.IfStmt:
 		c.branch(s.Cond, func() {
 			if !c.armExcluded(s.Then) {
@@ -182,7 +169,6 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 				c.stmt(s.Else)
 			}
 		})
-		at = s.Sp
 	case *syntax.MatchStmt:
 		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, subject loanSlot) {
 			arm := s.Arms[i]
@@ -191,15 +177,8 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 			}
 			c.arm(arm.Pats, subject, arm.Sp, func() { c.block(arm.Body) })
 		})
-		at = s.Sp
 	case *syntax.ForStmt:
 		c.forStmt(s)
-		at = s.Sp
-	}
-	if at.File != nil {
-		c.dropTemps(depth, loanEnd(at))
-	} else {
-		c.temps = c.temps[:depth]
 	}
 }
 
@@ -230,7 +209,9 @@ func (c *loanWalk) assign(s *syntax.AssignStmt) {
 
 func (c *loanWalk) returnValue(e syntax.Expr) {
 	if c.typed(e) {
+		c.returned = bodySpan(ungroupOwnership(e))
 		v := c.take(e)
+		c.returned = source.Span{}
 		if bodyCompatible(c.result, c.info.Types[e]) {
 			c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, result: v})
 		}

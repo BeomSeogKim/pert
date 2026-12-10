@@ -51,12 +51,13 @@ func Build(dir string, args []string) *result.Result {
 	r.Configuration = config
 	r.Outcome = outcome
 	c.populateResult(r)
+	var evidence result.BuildEvidence
 	if outcome == "internal_failure" {
-		r.Evidence = result.BuildEvidence{Failure: result.Failure{
+		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
 			Replay: "pert build --config " + config,
-		}}
+		}
 	}
 	if len(missingEntries) != 0 {
 		r.Outcome = "invalid_invocation"
@@ -73,7 +74,11 @@ func Build(dir string, args []string) *result.Result {
 			for _, product := range products {
 				t := c.buildTarget(target.ID, product.Name, reason)
 				if outcome == "satisfied" && len(missingEntries) == 0 {
-					if d := c.buildProduct(c.program, target, product, config, &t.Stages); d != nil {
+					record, d := c.buildProduct(c.program, target, product, config, &t.Stages)
+					if record != nil {
+						evidence.Products = append(evidence.Products, *record)
+					}
+					if d != nil {
 						findings = append(findings, *d)
 						if d.Code == "TARGET.0004" {
 							r.Outcome = "missing_prerequisite"
@@ -86,6 +91,7 @@ func Build(dir string, args []string) *result.Result {
 			}
 		}
 	}
+	r.Evidence = evidence
 	recordDiagnostics(r, c.targets(), findings)
 	return r
 }

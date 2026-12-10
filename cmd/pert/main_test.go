@@ -13,9 +13,9 @@ func TestNoCommand(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "result 1.0 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n"},
-		{[]string{"nonsense"}, "result 1.0 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n"},
-		{[]string{"--json"}, `{"schema":"1.0","command":{"unavailable":"invalid_invocation"},`},
+		{nil, "result 1.1 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n"},
+		{[]string{"nonsense"}, "result 1.1 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n"},
+		{[]string{"--json"}, `{"schema":"1.1","command":{"unavailable":"invalid_invocation"},`},
 	} {
 		var out bytes.Buffer
 		if status := run(tc.args, &out); status != 2 {

@@ -105,14 +105,14 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"repeat nonconstant", "fn f(x: usize) { _ = [0u8; x]; }", "CONST.0002"},
 		{"repeat cycle", "const n: usize = n; fn f() { _ = [0u8; n]; }", "CONST.0001"},
 		{"repeat overflow", "fn f() { _ = [0u8; 0 - 1]; }", "CONST.0003"},
-		{"out-of-subset statement", "fn f() { for i in 0u8..3 { _ = i; } }", "TOOL.0011"},
-		{"uncertain unsupported completion", "fn f() -> u8 { for i in 0u8..3 { return i; } }", "TOOL.0011"},
-		{"out-of-subset intrinsic", "fn f() { _ = checked_mul(3, 7); }", "TOOL.0011"},
-		{"out-of-subset operand", "fn f() -> usize { return sizeof(u8) / 3; }", "TOOL.0011"},
-		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0011"},
-		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0011"},
-		{"multi-payload declaration", "enum E { A(u8, u16) }", "TOOL.0011"},
-		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", "TOOL.0011 TOOL.0011"},
+		{"out-of-subset statement", "fn f() { for i in 0u8..3 { _ = i; } }", "TOOL.0015"},
+		{"uncertain unsupported completion", "fn f() -> u8 { for i in 0u8..3 { return i; } }", "TOOL.0015"},
+		{"out-of-subset intrinsic", "fn f() { _ = checked_mul(3, 7); }", "TOOL.0015"},
+		{"out-of-subset operand", "fn f() -> usize { return sizeof(u8) / 3; }", "TOOL.0015"},
+		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0015"},
+		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0015"},
+		{"multi-payload declaration", "enum E { A(u8, u16) }", "TOOL.0015"},
+		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", "TOOL.0015 TOOL.0015"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestBodiesRecordsRejectedExpressions(t *testing.T) {
 		t.Fatal(codes)
 	}
 	ds := Bodies(prog, 64)
-	if len(ds) != 1 || ds[0].Code != "TOOL.0011" {
+	if len(ds) != 1 || ds[0].Code != "TOOL.0015" {
 		t.Fatal(ds)
 	}
 	fn := prog.Packages[0].Modules[0].File.Decls[0].(*syntax.FnDecl)

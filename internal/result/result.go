@@ -64,9 +64,23 @@ type PlanEvidence struct {
 	Failure *Failure `json:"failure,omitempty"`
 }
 
-// BuildEvidence holds the V19 evidence of an internal build failure.
+// BuildEvidence holds the evidence of a build result: the products whose
+// link succeeded (V31), or an internal failure (V19).
 type BuildEvidence struct {
-	Failure Failure `json:"failure"`
+	Products []Product `json:"products,omitempty"`
+	Failure  *Failure  `json:"failure,omitempty"`
+}
+
+// Product is the record of one static library (A25, V31).
+type Product struct {
+	Target          string   `json:"target"`
+	Product         string   `json:"product"`
+	Path            string   `json:"path"`
+	Digest          string   `json:"digest"`
+	ABI             string   `json:"abi"`
+	ExternalSymbols []string `json:"external_symbols"`
+	NativeLibraries []string `json:"native_libraries"`
+	CompilerHelpers []string `json:"compiler_helpers"`
 }
 
 // CheckFixture records the evidence available for a rule fixture (V19, V20).
@@ -145,7 +159,7 @@ func New(command string, selectors []string, reason string) *Result {
 		selectors = []string{}
 	}
 	return &Result{
-		Schema: "1.0", Command: command, Selectors: selectors,
+		Schema: "1.1", Command: command, Selectors: selectors,
 		Outcome: "internal_failure", // until a command sets it: never success
 		PlanID:  u, InputHash: u, Configuration: u, Toolchain: u, RuleSet: u,
 		Policy: u, Format: "unavailable", Targets: []any{},
@@ -176,8 +190,8 @@ func ExitStatus(outcome string) int {
 		"timeout", "failed", "checksum_mismatch", "syntax_error",
 		"not_canonical", "absent":
 		return 1
-	case "invalid_invocation", "missing_prerequisite", "launch_failed",
-		"incomplete", "unavailable":
+	case "invalid_invocation", "missing_prerequisite", "unsupported",
+		"launch_failed", "incomplete", "unavailable":
 		return 2
 	}
 	return 3

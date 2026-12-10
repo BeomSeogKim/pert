@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -127,6 +128,18 @@ func TestBuildMilestoneNative(t *testing.T) {
 			stages.Exec.Outcome != "not_requested" {
 			t.Fatalf("build configuration and target: %v %+v", r.Configuration, row)
 		}
+		// A25, V31: one product record, with the link digest.
+		products := r.Evidence.(result.BuildEvidence).Products
+		if len(products) != 1 || !reflect.DeepEqual(products[0], result.Product{
+			Target: darwinARM64, Product: "record", Path: archive, Digest: plan.FileDigest(data), ABI: "darwin",
+			ExternalSymbols: []string{"record_decode"}, NativeLibraries: []string{}, CompilerHelpers: []string{},
+		}) {
+			t.Fatalf("product records: %+v", products)
+		}
+		var text bytes.Buffer
+		if err := r.WriteText(&text); err != nil || !strings.Contains(text.String(), "\nproduct\ttarget=") {
+			t.Fatalf("text product record: %v\n%s", err, text.String())
+		}
 		return data
 	}
 	dir := copyBuildMilestone(t, "clean")
@@ -180,6 +193,10 @@ func TestBuildMilestoneNative(t *testing.T) {
 		if r.Outcome != "build_failed" || stages.Emit.Outcome != "ok" || stages.Link.Outcome != "failed" ||
 			stages.Exec.Reason != "stage_not_reached" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "TARGET.0007" {
 			t.Fatalf("build outcome, stages and diagnostics: %s %+v %v", r.Outcome, stages, r.Diagnostics)
+		}
+		var b bytes.Buffer
+		if err := r.WriteJSON(&b); err != nil || strings.Contains(b.String(), `"products"`) {
+			t.Fatalf("a failed link has no product record (V31): %v\n%s", err, b.String())
 		}
 	})
 }

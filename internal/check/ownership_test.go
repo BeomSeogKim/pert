@@ -170,8 +170,8 @@ func TestBodiesMovePlaceForms(t *testing.T) {
 		Collect(prog)
 		Resolve(prog)
 		DeclTypes(prog)
-		if ds := Bodies(prog, 64); len(ds) == 0 || ds[0].Code != "TOOL.0011" {
-			t.Errorf("%s: expected TOOL.0011, got %+v", src, ds)
+		if ds := Bodies(prog, 64); len(ds) == 0 || ds[0].Code != "TOOL.0015" {
+			t.Errorf("%s: expected TOOL.0015, got %+v", src, ds)
 		}
 		assertOwnershipCodes(t, prog, nil)
 	}

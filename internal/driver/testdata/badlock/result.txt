@@ -1,4 +1,4 @@
-result 1.0 check invalid_invocation
+result 1.1 check invalid_invocation
 plan	id={"unavailable":"plan_error"}	inputs={"unavailable":"plan_error"}	config="debug"	toolchain={"unavailable":"plan_error"}	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","plan_error"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="PLAN.0018"	targets=["aarch64-apple-darwin"]	at="app/build.lock.json:11:14"	span=["app/build.lock.json",223,225]	msg="the lock has no target entry \"aarch64-apple-darwin\" (J16)"	id=["occ:sha256:d7f2e8cb3cd87eb8bbcd3868ddb911114cb631ccf29bd70de6d131b93eb8e978"]

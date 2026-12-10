@@ -1,4 +1,4 @@
-result 1.0 check violated
+result 1.1 check violated
 plan	id="sha256:e766217cbed580ff75c3652b73ff468dff7539dbf25d627ece43c9315a23389b"	inputs="sha256:949ad89d6a4508dc85dc256e8b5d87fd3c68df75d37f5c11e301d8fe1e68b11c"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="LOAN.0006"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:2:12"	span=["app/src/a.pert",97,132]	msg="returned view does not derive from the declared origin"	id=["occ:sha256:c4b835aa7be064011792c95252b6972bc4a24b64572a4b6bcc6ed06926afa14a"]

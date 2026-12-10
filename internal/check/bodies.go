@@ -103,7 +103,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 
 func (c *bodyChecker) bodyUnsupportedSince(start int) bool {
 	for _, d := range c.diagnostics[c.mod][start:] {
-		if d.Code == "TOOL.0011" {
+		if d.Code == UnsupportedCode {
 			return true
 		}
 	}
@@ -119,8 +119,12 @@ func (c *bodyChecker) setParams(params []*syntax.Param, f *types.Func) {
 	}
 }
 
+// UnsupportedCode reports a construct that the specification defines and
+// stage 0 does not support (V4, X14).
+const UnsupportedCode = "TOOL.0015"
+
 func (c *bodyChecker) unsupported(sp source.Span, what string) types.Type {
-	c.report("TOOL.0011", sp, what+" not supported in stage 0")
+	c.report(UnsupportedCode, sp, what+" not supported in stage 0")
 	return invalid
 }
 

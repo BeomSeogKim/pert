@@ -1,4 +1,4 @@
-result 1.0 query answered
+result 1.1 query answered
 plan	id="sha256:f690d295e2a69d9a2d126b849bfef738ed72fa1aca120eedb7d0fcb689eca906"	inputs="sha256:9d1384191180add205bc68a3320dc1e53e9eff975378c4d90142a6ef5849ad3a"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	format="canonical"	selectors=["definition","--path","app/src/os/decoder_abi.pert","--digest","sha256:ec5e5ba835f2117bb76a08e33d00a69fd3e3a81ca00b575dcf3ac7117466be02","--offset","520"]
 policy	identity="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="violated"	report="no_baseline"	exemptions=0
 rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0

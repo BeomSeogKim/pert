@@ -56,7 +56,7 @@ func TestGivenDeclTypeErrors(t *testing.T) {
 		{"fn f(x: Widget) {}", ""},
 		{"fn f(x: read [u8; 4], y: read View<[u8; 4]>) {}", ""},
 		{"const N: usize = 4;\nfn f(x: read [u8; N]) {}", ""},
-		{"fn f(x: read [u8; 2 + 2]) {}", "TOOL.0011"},
+		{"fn f(x: read [u8; 2 + 2]) {}", "TOOL.0015"},
 		{"enum E { A = 1 }", "TYPE.0016"},
 		{"@repr(u8)\nenum E { A = 1, B }", "TYPE.0017"},
 		{"@repr(u8)\nenum E { A = 1, B = 1 }", "TYPE.0018"},

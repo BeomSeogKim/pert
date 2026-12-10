@@ -1,4 +1,4 @@
-result 1.0 check violated
+result 1.1 check violated
 plan	id="sha256:035c887379d3c339b8e584ef77ebad2d32f1800f6941664dcd2a25948e83951c"	inputs="sha256:1f74c964dc19b0f5aed3c8d757430fa32e8664d8d54f60731110e522b7285856"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="LOAN.0001"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:8:12"	span=["app/src/a.pert",143,162]	msg="exclusive access overlaps a live view of bytes"	related=[["surviving_use",["app/src/a.pert",177,181]]]	id=["occ:sha256:a45609bdfa87d8b3760a5e6c651d7581a5e9ae9fd5e97c8b5337b3a3b75f274e"]

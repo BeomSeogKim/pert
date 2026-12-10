@@ -59,7 +59,7 @@ func TestWriteTextDefaultsAndCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := `{"unavailable":"plan_error"}`
-	want := "result 1.0 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n" +
+	want := "result 1.1 {\"unavailable\":\"invalid_invocation\"} invalid_invocation\n" +
 		"plan\tid=" + u + "\tinputs=" + u + "\tconfig=" + u + "\ttoolchain=" + u +
 		"\trules=" + u + "\tformat=\"unavailable\"\n" +
 		"end\tcomplete=false\terrors=0\treports=0\tomitted=3\tmore=\"pert check --all\"\n"

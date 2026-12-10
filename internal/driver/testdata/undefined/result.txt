@@ -1,4 +1,4 @@
-result 1.0 check violated
+result 1.1 check violated
 plan	id="sha256:838e9185e52e209ea90bf7c9a4fc368b7ce7887052318448ea96d951d8d73b56"	inputs="sha256:dc17edec9c9bcccff72cf263f99fb173b22c7ac6757b2c809d95de7d39abc3be"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="NAME.0001"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:2:12"	span=["app/src/a.pert",26,33]	msg="\"missing\" has no binding"	id=["occ:sha256:981a053099fbc4076eda4fa023dc9b3b2feaac89122ed559e24f6dfc8c4ffc26"]

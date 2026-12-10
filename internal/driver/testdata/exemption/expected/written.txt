@@ -1,4 +1,4 @@
-result 1.0 check satisfied
+result 1.1 check satisfied
 plan	id="sha256:8ba27b024260c019a8a9279312769c01a75abbd4199ffcf2a39f7780f9c1827a"	inputs="sha256:15cd27490a73650937d1cb2f9ef7d9c7aac8ff25d29cd5efc51df04130e78237"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:927af147ece97442e1b768cfcad333a852f65fbbe2b2d9705e8b207ad183f83f"	format="canonical"
 policy	identity="sha256:927af147ece97442e1b768cfcad333a852f65fbbe2b2d9705e8b207ad183f83f"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=1
 rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=1

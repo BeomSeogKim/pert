@@ -244,17 +244,17 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		obj := c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]]
 		if obj == nil {
 			if c.builtinModule(path.Path) {
-				c.report("TOOL.0011", t.Sp, unsupported)
+				c.report(UnsupportedCode, t.Sp, unsupported)
 			}
 			return 0, false // otherwise Resolve reported the name
 		}
 		k, ok := obj.(*Const)
 		if !ok {
-			c.report("TOOL.0011", t.Sp, unsupported)
+			c.report(UnsupportedCode, t.Sp, unsupported)
 			return 0, false
 		}
 		if c.visiting[k] {
-			c.report("TOOL.0011", t.Sp, unsupported) // the length names a const whose type names it
+			c.report(UnsupportedCode, t.Sp, unsupported) // the length names a const whose type names it
 			return 0, false
 		}
 		typ := c.constType(k)
@@ -262,19 +262,19 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 			return 0, false
 		}
 		if typ != types.Typ[types.Usize] {
-			c.report("TOOL.0011", t.Sp, unsupported)
+			c.report(UnsupportedCode, t.Sp, unsupported)
 			return 0, false
 		}
 		expr = k.Decl.Value
 	}
 	l, ok := expr.(*syntax.Lit)
 	if !ok || l.Kind != "int" {
-		c.report("TOOL.0011", t.Sp, unsupported)
+		c.report(UnsupportedCode, t.Sp, unsupported)
 		return 0, false
 	}
 	value, suffix := lit.Int(l.Text)
 	if suffix != "" && suffix != "usize" {
-		c.report("TOOL.0011", t.Sp, unsupported)
+		c.report(UnsupportedCode, t.Sp, unsupported)
 		return 0, false
 	}
 	if !value.IsUint64() {
@@ -405,7 +405,7 @@ func unsignedRepr(a *syntax.Attr) string {
 func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen map[string]bool) {
 	l, ok := variant.Discr.(*syntax.Lit)
 	if !ok || l.Kind != "int" {
-		c.report("TOOL.0011", variant.Sp, "enum discriminant expression not supported in stage 0")
+		c.report(UnsupportedCode, variant.Sp, "enum discriminant expression not supported in stage 0")
 		return
 	}
 	value, _ := lit.Int(l.Text)

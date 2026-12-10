@@ -270,6 +270,10 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(pins) != 0 || c.missingSource {
 		return "missing_prerequisite", ds
 	}
+	// V4: an unsupported construct precedes the other errors.
+	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Code == check.UnsupportedCode }) {
+		return "unsupported", ds
+	}
 	if hasError(ds) {
 		return "violated", ds
 	}

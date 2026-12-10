@@ -306,12 +306,16 @@ func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
 
 // I5, O8, O17: acquire each argument's loan before evaluating the next
 // argument. The call itself uses every argument and every acquired loan.
+// O37: a read loan of a temporary argument ends at the end of the call,
+// except in the call whose value is returned: the function ends there, and
+// a returned view of a temporary is reported once, as LOAN.0006 (D6).
 func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, target Object, fun loanSlot, result types.Type, out loanSlot) {
 	if f == nil || len(f.Params) != len(args) {
 		return
 	}
 	values := make([]loanSlot, len(args))
 	uses := []loanSlot{fun}
+	var shared []syntax.Expr
 	for i, arg := range args {
 		mode := f.Params[i].Mode
 		switch {
@@ -320,6 +324,7 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 		case mode == syntax.Read && !arg.Write:
 			values[i] = c.expr(arg.X, true)
 			uses = append(uses, c.borrow(arg, values[i], loanShared))
+			shared = append(shared, arg.X)
 		case mode == syntax.Write && arg.Write:
 			owner := ownershipChecker{info: c.info}
 			values[i] = c.expr(arg.X, true)
@@ -366,6 +371,12 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 		}
 	}
 	c.emit(event)
+	if at == c.returned {
+		return
+	}
+	for i := len(shared) - 1; i >= 0; i-- {
+		c.emit(loanEvent{at: loanEnd(at), kill: shared[i]})
+	}
 }
 
 func loanArgumentBacking(refs loanRefs, expr syntax.Expr) loanRefs {
@@ -428,9 +439,6 @@ func loanViewElement(refs loanRefs, part string, t types.Type) loanRefs {
 }
 
 func (c *loanWalk) borrow(arg *syntax.Arg, v loanSlot, mode loanKind) loanSlot {
-	if mode == loanShared {
-		c.temps = append(c.temps, arg.X)
-	}
 	out := c.slot()
 	places := func(in loanState) loanRefs { return loanArgumentBacking(in[v], arg.X) }
 	c.emit(loanEvent{

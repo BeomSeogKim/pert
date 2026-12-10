@@ -1,4 +1,4 @@
-result 1.0 fmt canonical
+result 1.1 fmt canonical
 plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="not_canonical"	selectors=["fixture/b.pert","a.pert","marked.pert"]
 file	file="fixture/b.pert"	status="rewritten"
 file	file="a.pert"	status="canonical"

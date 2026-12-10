@@ -1,4 +1,4 @@
-result 1.0 check violated
+result 1.1 check violated
 plan	id="sha256:efa9960684e9aaed48953ca2bab8076ef3e487ec755742e25920dd2677f34ee9"	inputs="sha256:dfbc99524dfd52acfdd7382825ea2b37f6f2e3e1f395af3d5d837fa16ab580a0"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="SYN.0001"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:2:1"	span=["app/src/a.pert",17,17]	msg="expected \";\", found end of file"	id=["occ:sha256:c76db1b6809342fddf4d46eee6c0b1b3046f5406612c7a3a21a86a2990780d3e"]

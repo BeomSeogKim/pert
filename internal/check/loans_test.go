@@ -82,10 +82,17 @@ func TestLoans(t *testing.T) {
 			"fn f() { var a = [0u8]; let b = [1u8]; var v = a[..]; v = b[..]; a = [2u8]; _ = len(v); }", nil},
 		{"temporary read loan ends at the call",
 			"fn f() { _ = len([0u8]); }", nil},
-		{"derived temporary view used in the expression",
-			tempView + "fn f() { _ = len(from_array([0u8])); }", nil},
+		{"derived temporary view used after the call",
+			tempView + "fn f() { _ = len(from_array([0u8])); }", []string{"LOAN.0007"}},
 		{"derived temporary view outlives its expression",
 			tempView + "fn f() { let v = from_array([0u8]); _ = len(v); }", []string{"LOAN.0007"}},
+		{"returned temporary view is reported once",
+			tempView + "fn f(y: read [u8; 1]) -> View<Bytes> from y { return from_array([0u8]); }", []string{"LOAN.0006"}},
+		{"arm-returned temporary view is reported once",
+			tempView + "fn f(y: read [u8; 1], b: bool) -> View<Bytes> from y { match b { true => { return from_array([0u8]); }, false => { return from_array(y); } } }",
+			[]string{"LOAN.0006"}},
+		{"derived temporary view used after the call in a return",
+			tempView + "fn f() -> usize { return len(from_array([0u8])); }", []string{"LOAN.0007"}},
 		{"only one arm borrows a temporary",
 			tempView + "fn f(b: bool) { let a = [1u8]; let v = from_array(if b { a } else { [0u8] }); _ = len(v); }",
 			[]string{"LOAN.0007"}},
@@ -151,7 +158,7 @@ func TestLoansSkipUnsupportedBodies(t *testing.T) {
 			t.Fatalf("checking premises: %+v", ds)
 		}
 	}
-	if ds := Bodies(prog, 64); len(ds) != 1 || ds[0].Code != "TOOL.0011" {
+	if ds := Bodies(prog, 64); len(ds) != 1 || ds[0].Code != "TOOL.0015" {
 		t.Fatalf("subset diagnostics: %+v", ds)
 	}
 	if ds := Loans(prog); len(ds) != 0 {

@@ -291,7 +291,15 @@ func (r *Result) WriteText(w io.Writer) error {
 		}
 		failure = evidence.Failure
 	case BuildEvidence:
-		failure = &evidence.Failure
+		for _, p := range evidence.Products {
+			if err := rec("product", Field{"target", p.Target}, Field{"product", p.Product},
+				Field{"path", p.Path}, Field{"digest", p.Digest}, Field{"abi", p.ABI},
+				Field{"external_symbols", p.ExternalSymbols}, Field{"native_libraries", p.NativeLibraries},
+				Field{"compiler_helpers", p.CompilerHelpers}); err != nil {
+				return err
+			}
+		}
+		failure = evidence.Failure
 	case PlanEvidence:
 		failure = evidence.Failure
 	}

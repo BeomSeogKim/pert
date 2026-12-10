@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"pert/internal/result"
@@ -42,6 +43,11 @@ func TestBuildSubsetNative(t *testing.T) {
 			}
 			if stages := r.Targets[0].(result.Target).Stages; stages.Check.Outcome != "ok" || stages.Link.Outcome != "ok" {
 				t.Fatalf("stages: %+v", stages)
+			}
+			// A25, E12: the trap helper imports write and abort from the system.
+			if p := r.Evidence.(result.BuildEvidence).Products; len(p) != 1 || len(p[0].ExternalSymbols) != 10 ||
+				!slices.Equal(p[0].NativeLibraries, []string{"System"}) || len(p[0].CompilerHelpers) != 0 {
+				t.Fatalf("product records: %+v", p)
 			}
 			lib := filepath.Join(dir, "build", darwinARM64, config, "libsubset.a")
 			harnessDir := t.TempDir()

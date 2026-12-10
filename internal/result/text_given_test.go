@@ -38,7 +38,7 @@ func TestWriteText(t *testing.T) {
 	if err := r.WriteText(&b); err != nil {
 		t.Fatal(err)
 	}
-	want := "result 1.0 check violated\n" +
+	want := "result 1.1 check violated\n" +
 		"plan\tid=\"sha256:aa\"\tinputs=\"sha256:bb\"\tconfig=\"debug\"\ttoolchain={\"unavailable\":\"missing_prerequisite\"}\trules=\"sha256:cc\"\tformat=\"canonical\"\n" +
 		"diag\tcode=\"TYPE.0001\"\ttargets=[\"aarch64-apple-darwin\"]\tat=\"app/src/bad.pert:1:18\"\tspan=[\"app/src/bad.pert\",17,22]\tmsg=\"Expected usize; found bool\"\tid=[\"occ:sha256:01\"]\n" +
 		"diag\tcode=\"RULE.0001\"\ttargets=[\"aarch64-apple-darwin\"]\tat=\"app/src/codec/hot.pert:1:1\"\tspan=[\"app/src/codec/hot.pert\",0,24]\tmsg=\"Forbidden direct import\"\trule=\"app::layers\"\tfact=[\"imports\",\"app::codec::hot\",\"app::os::example\"]\texempt=\"no\"\tid=[\"occ:sha256:02\"]\n" +

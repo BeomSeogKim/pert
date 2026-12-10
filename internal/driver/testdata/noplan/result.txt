@@ -1,4 +1,4 @@
-result 1.0 check invalid_invocation
+result 1.1 check invalid_invocation
 plan	id={"unavailable":"plan_error"}	inputs={"unavailable":"plan_error"}	config="debug"	toolchain={"unavailable":"plan_error"}	rules={"unavailable":"plan_error"}	format="unavailable"
 diag	code="PLAN.0022"	targets=[""]	span={"unavailable":"invalid_invocation"}	msg="Cannot read build.plan.json."	id=["occ:sha256:eaf1d9139c30bef49762a76eb2f8c6dcb97f6a684a05e75135ef0b46156bcead"]
 time	stage="plan"	ms=0

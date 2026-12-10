@@ -1,4 +1,4 @@
-result 1.0 check violated
+result 1.1 check violated
 plan	id="sha256:b6cc663eb9119c16d0a784081ad7aadd3ae04da995802b2efbc5a622fbd3c9c9"	inputs="sha256:b583c86cfdedcae4a717aa140e86319e6535dbfca792f00cb73074ae911d1f03"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="LEX.0007"	targets=["aarch64-apple-darwin"]	at="app/src/a.pert:1:1"	span=["app/src/a.pert",0,13]	msg="This quoted literal is unterminated."	id=["occ:sha256:ed64535827685586b095979c1a2e95692dde085d6d52d4fe8db77ad2b691d12e"]
