@@ -160,7 +160,10 @@ lock := {
   a UTF-8 JSON object mapping each component name of the lock schema, including
   `compiler`, to its root directory relative to that toolchain root in the
   chapter 11 `path` form, with unique keys and exactly the component names in
-  the lock, and J17 verifies each named tree against its locked J20 digest.
+  the lock, and J17 verifies each named tree against its locked J20 digest; J36
+  obtains the component names and tree digests for a new lock from the
+  installed manifest, and J17 compares the installed inventory and trees with
+  the lock on commands that consume it.
 - **J19.** `descriptor` is the tree digest of `targets/<id>/` in the pinned
   toolchain (G12); a dependency's `digest` is the tree digest over its
   `build.plan.json`, every `.pert` file under its source root and its binding

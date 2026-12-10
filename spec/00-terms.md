@@ -479,6 +479,9 @@ chapter, and assumed vocabulary.
   a safe signature whose wrapper establishes the preconditions of its unchecked
   operations, with the execution guarantees depending on trusted dependencies
   meeting their declared obligations. (A3, A11, A12, I9, I10, H13)
+- **Trusted external ABI assumption** — The explicit basis on a project-defined
+  foreign declaration for relying on its C ABI on a target where no binding
+  supplies its signature (A15, G11).
 
 ## Threads
 
@@ -653,6 +656,8 @@ chapter, and assumed vocabulary.
   one certain member, and its fail fixture must complete on each target with
   exactly its expected errors and the violation designated by its witness
   label. (P16, J24, J25, J30)
+- **Assumptions of a Trust row** — The directly relied-on foreign declaration
+  and allocation or ABI bases recorded per target under P26.
 
 ## Costs and benchmarks
 
@@ -690,6 +695,8 @@ chapter, and assumed vocabulary.
   identified by its file digest when that evidence is available. (G14, V13)
 - **Discovered suite** — The runtime tests and listed compile fixtures of the
   plan's own package selectable under X9.
+- **Test plan** — The resolved plan with all root-package test declarations and
+  test-only imports included for running or discovering tests (X29).
 
 ## Diagnostics
 
@@ -731,19 +738,11 @@ decide what the rules leave undecided.
   (A17, J32, J33)
 - **Deterministic milestone subset** — The operations included in the subset
   that the reference interpreter must execute are not enumerated. (I20)
-- **Foreign-operation test double** — A differential fixture needs a declared
-  double for an unsupported foreign operation or an unavailable result, but the
-  declaration form and behaviour of such a double are unspecified. (I20)
-- **assumptions of a `Trust` row** — J32 gives their written form as one JSON
-  string; what they contain and how they are formed from a declaration or a
-  site is not specified. (P11, J32, J33)
+- **Foreign-operation test double** — I20 requires a declared replacement or an
+  unavailable result, but the differential fixture that binds a replacement and
+  the means of replaying it are unspecified. (I20)
 - **binding file** — The plan names such files and the lock pins them; their
   contents are not specified. (G11, J9, J16, J19)
-- **test plan** — X1, X26 and P9 say what holds in a test plan; how one is
-  formed and which commands use it is not specified. (X1, X26, P9)
-- **trusted external ABI assumption** — G11 requires a project C symbol to be
-  marked as one where no binding is pinned; no spelling for the mark is given.
-  (G11)
 
 ## Defined in their chapter
 

@@ -207,6 +207,7 @@ Table version 1.0. The rules cited in a row are the contract of its operation.
 | `@trusted("obligation")` | Function definition | One nonempty text literal; A11 |
 | `@unsafe_call("precondition")` | Function definition or `extern(C, ...) fn` declaration | One nonempty text literal; required on `extern` (A12–A13) |
 | `@assume_noalloc("basis")` | `extern(C, ...) fn` declaration | One nonempty text literal; explicitly trusted summary (A15, C8) |
+| `@assume_abi("basis")` | `extern(C, ...) fn` declaration of a project-defined C symbol | One nonempty text literal giving the basis for relying on the declared ABI when no binding supplies the target signature (A15, G11) |
 | `@authority(K, ...)` or `@authority(none)` | `extern(C, ...) fn` declaration | Required exactly once, with distinct A1 kinds or the single contextual word `none` (A14) |
 | `@bench` | Module-level function definition | No arguments; one `read Bytes` parameter and `u64` result (C18) |
 

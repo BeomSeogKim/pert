@@ -75,6 +75,16 @@ the facts they are evaluated over, and their verification.
   `enum` or `const`; `Decl.visibility` is `private`, `package` or `pub`;
   `Trust.kind` is `trusted_fn`, `unchecked_op` or `foreign_call` (A17);
   `Param.index` counts from 0; `exported` is independent of `visibility`.
+- **P26.** For each P11 `Trust` row, `assumptions` is the compact JSON text of
+  the ordered triple [foreign declaration ID, decoded `@assume_noalloc` basis,
+  decoded `@assume_abi` basis], taken only from the declaration directly called
+  at a `foreign_call` site, with the ABI basis present only when G11 relies on
+  it on this target, the ID present exactly when at least one basis is present,
+  and JSON null for each absent item, with no whitespace outside strings, only
+  double quote and backslash escaped by a preceding backslash, U+0000–U+001F
+  and U+007F written as lowercase four-digit Unicode escapes, and all other
+  characters written directly in UTF-8, and J32 encodes that entire text as one
+  JSON string using the same escaping.
 - **P12.** `imports` takes a `Module` subject; `params`, `calls` and `contract`
   take a `Decl` subject; `sites` takes either, giving the `Trust` rows that a
   `Decl` owns or those that the declarations of a `Module` own; any other

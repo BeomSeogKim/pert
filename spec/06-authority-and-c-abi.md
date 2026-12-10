@@ -66,9 +66,11 @@ operations and the boundary with C.
   calls it receives grants covering the operation and its resource scope, or is
   a host-only entry with an explicit host-supplied grant obligation that safe
   language callers cannot bypass.
-- **A15.** `@assume_noalloc("basis")` on a foreign declaration is an explicit
-  trust assumption, visible transitively; without it the callee's allocation is
-  unknown.
+- **A15.** On a foreign declaration `@assume_noalloc("basis")` gives a
+  transitively visible allocation assumption whose absence leaves the callee's
+  allocation unknown, and on a project-defined foreign declaration
+  `@assume_abi("basis")` independently supplies the basis for relying on the
+  declared ABI under G11.
 - **A16.** `RawPtr<T>` is nullable and confined to the signatures and bodies of
   `@trusted`, `@unsafe_call` and `extern` declarations; inside a trusted body
   the raw-memory primitives are the three operations of B9; receiving, copying,

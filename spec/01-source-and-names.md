@@ -175,8 +175,8 @@ names, modules, operators and the attributes of a declaration.
 - **S31.** An attribute is written `@name` or `@name(arguments)` before its
   declaration, or before a function type (C5); the set is built in (`@noalloc`,
   `@test`, `@export`, `@repr`, `@trusted`, `@unsafe_call`, `@assume_noalloc`,
-  `@authority`, `@bench`); an unknown, duplicate or misplaced attribute is an
-  error.
+  `@assume_abi`, `@authority`, `@bench`); an unknown, duplicate or misplaced
+  attribute is an error.
 - **S32.** An executable build plan designates one module that contains `fn
   main`; its parameters and return type are fixed in [chapter
   06](06-authority-and-c-abi.md); a library needs no `main`.

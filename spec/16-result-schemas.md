@@ -69,7 +69,7 @@ result := {
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
 | every | `invalid_invocation` | 2 | arguments, a malformed selector, plan or lock malformed; an invalid bench protocol (C25) |
-| every | `missing_prerequisite` | 2 | a pinned input, signature set or SDK that a requested stage of some target needs is absent (J17, G13); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| every | `missing_prerequisite` | 2 | a pinned input, signature set or SDK that a requested stage of some target needs is absent (J17, G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |
 | check | `satisfied` | 0 | no error (D5), which under P22 includes `clean_match` when `--expect-policy` is given |
@@ -119,10 +119,12 @@ result := {
 - **V9.** A build identity (C17) is `sha256:` and the SHA-256 of the lines
   `pert-build 1`, `plan DIGEST`, `target ID`, `configuration NAME`,
   `instrumentation NAME` (`none` without one), `profile DIGEST` (`none` without
-  one), then one `flag TEXT` line per effective flag in the order the tool
-  receives it, and one `tool NAME IDENTITY` line per SDK, linker and driver
-  that a completed stage used; `TEXT`, `NAME` and `IDENTITY` are written as
-  JSON strings, so that no value can split a line.
+  one), then one `flag PHASE TEXT` line per effective flag (C29), the phases in
+  the UTF-8 byte order of their names in the pinned toolchain and the flags of
+  a phase in their order with duplicates kept, and one `tool NAME IDENTITY`
+  line per SDK, linker and driver that a completed stage used; `PHASE`, `TEXT`,
+  `NAME` and `IDENTITY` are written as JSON strings, so that no value can split
+  a line.
 - **V10.** `plan_id`, `input_hash`, `toolchain` and `rule_set` do not depend on
   the command, the selectors, the configuration, the host or the checkout path
   (G23).
@@ -250,6 +252,7 @@ evidence := { "items": [item], "run": run, "bench": [bench], "rows": [row],
               "explain": explain, "plan": plan-view,
               "guide": { "bytes": N, "text": TEXT },
               "failure": { "stage": name, "fingerprint": TEXT,
+                           "target": U<target-id>, "flags": U<[TEXT]>,
                            "replay": U<TEXT> } }
 item := { "id": TEXT, "kind": "test" | "rule_fixture" | "compile_fixture",
           "selected_by": TEXT, "target": target-id,
@@ -292,7 +295,8 @@ explain := { "code": code, "status": "active" | "retired",
   `items` for `check` (the rule fixtures, P16) and `test`; `run` for `run`;
   `bench` for `bench`; `files` for `fmt`; `rows` for `query`; `explain` for
   `explain`; `guide` for `guide`; none for `build`; and `failure`, with the
-  stage, the fingerprint and the replay invocation of D22, in any result whose
+  stage, the fingerprint, the failing target, the effective flags of the
+  failing phase in order and the replay invocation of D22, in any result whose
   outcome is `internal_failure`.
 - **V30.** An occurrence that states the result of an item, of a launched
   program or of a benchmark — the `TEST`, `TOOL` and `BENCH` rows of [chapter
@@ -355,7 +359,7 @@ row     kind id span scope data
 file    file status
 explain code status successors meaning trigger fails passes rules occurrence
 guide   bytes text
-failure stage fingerprint replay
+failure stage fingerprint target flags replay
 time    stage ms
 end     complete errors reports omitted more
 ```

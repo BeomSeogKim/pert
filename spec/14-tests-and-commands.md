@@ -18,6 +18,16 @@ their results.
   a use of it (S37): then no error is raised and the result reports incomplete
   coverage; adding `@test` to that import is offered as its mechanical fix
   under the conditions that S27 sets for removing an import.
+- **X29.** The test view used by `test` regardless of selection and by `query
+  test-ids` includes every X1 declaration and every module-level X26 import of
+  the plan's own package, with `query test-ids` enumerating the X9 selectable
+  IDs without compiling or running tests; dependencies, other commands and
+  isolated fixture checks use the ordinary view of their respective packages,
+  in which semantic checking, when performed, checks test declarations and
+  test-only imports as source under G9, G10, G26, S27 and X26 but produces no
+  facts for those declarations or imports and compiles no test code; caches
+  distinguish the views for view-dependent facts and results without changing
+  the command-independent V7 plan ID.
 - **X2.** A test ID is the resolved package identity, the module path and the
   function name, written as the declaration path, as in
   `app::codec::hot::valid`; it excludes source hash and line number; renaming

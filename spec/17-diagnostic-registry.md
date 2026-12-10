@@ -64,6 +64,7 @@ contracts of the other chapters.
 | PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained. | G5, J3, P1 |
 | PLAN.0023 | error | J | A fixture plan uses a prohibited key, incompatible package, target, grant of inputs or toolchain. | G5, J22, J23 |
 | PLAN.0024 | error | J | Fixture location, identity, isolation or uniqueness requirements fail. | J21 |
+| PLAN.0025 | error | N | The installed toolchain's `components.json` cannot be decoded as the UTF-8 object with unique component names and directory-path values that J37 requires. | J17, J37 |
 | LEX.0001 | error | J | Source contains an invalid UTF-8 byte sequence. | S1, Y1 |
 | LEX.0002 | error | J | Source begins with a UTF-8 BOM. | S1, Y1 |
 | LEX.0003 | error | J | Source contains a raw NUL byte. | S1, Y1 |
@@ -171,7 +172,7 @@ contracts of the other chapters.
 | ABI.0001 | error | M | A C parameter/result has no allowed ABI representation or uses a Pert borrow mode. | A19, A20, Y11 |
 | ABI.0002 | error | M | A callback declaration or call confuses C callback, data pointer or Pert function conventions. | A23, Y11 |
 | ABI.0003 | error | M | An extern signature or calling convention disagrees with the pinned binding for a reachable target. | G11 |
-| ABI.0004 | error | M | A project-defined extern identifies neither its binding nor a trusted external ABI assumption. | G11 |
+| ABI.0004 | error | M | A project-defined extern has no binding supplying its signature on a reachable target and lacks the required `@assume_abi` mark. | A15, G11 |
 | ABI.0005 | error | N | Two external definitions collide in the same link. | A18 |
 | THREAD.0001 | error | M | A spawn worker is not a named free function with compatible arguments. | H1, H2, S35 |
 | THREAD.0002 | error | M | A non-unit handle lacks an explicit join on a normal exit or is dropped or ignored instead. | H3, H4, F2, F8, H22 |

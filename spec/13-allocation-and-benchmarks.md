@@ -114,9 +114,10 @@ build configurations and benchmarks.
   using the same settings, seed and C30 procedure including resample count, A
   being the build of the record and B the other build (V22).
 - **C21.** A single-build run reports its raw samples, units, batch size,
-  warm-up count and the minimum, median and maximum of the samples (V22);
-  paired ratios and a seeded 95% paired bootstrap interval, with quantile
-  method and resample count recorded, require two valid, non-empty, matched
+  warm-up count and the minimum, median and maximum of the samples (V22); the
+  paired ratio of C30 and its seeded 95% paired bootstrap interval, with the
+  quantile method and a positive resample count recorded, each resample holding
+  as many whole pairs as the original, require two valid, non-empty, matched
   arms and a defined ratio, and are otherwise reported as unavailable with the
   reason.
 - **C30.** After warm-up, measured pair i contains one timed batch from each
@@ -128,6 +129,11 @@ build configurations and benchmarks.
   reproducible order-generation, resampling and quantile algorithms, with a
   missing mate or zero B duration making the ratio and interval unavailable
   under C21.
+- **C31.** A comparison begins its next measured pair only after both samples
+  of the current pair have been recorded, retaining any single sample from the
+  final incomplete pair and reporting the ratio and interval unavailable with
+  `not_measured` for a missing mate or `not_observable` for a zero B duration
+  in otherwise complete pairs.
 - **C22.** The evidence records CPU, OS, clock, concurrency, affinity and power
   settings where they can be observed, and marks the rest unavailable; latency
   percentiles require individual latency samples.

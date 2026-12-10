@@ -78,11 +78,12 @@ and linking.
   included declaration; the `Module` facts (P11) cover the same set, and test
   discovery (X9) covers the modules of the plan's own package.
 - **F13.** `check` reports every arm that no declared target checked.
-- **G11.** An ABI-visible `extern` declaration is compared, by normalized ABI
-  types and calling convention, with the pinned platform or package binding of
-  every target on which it is reachable, and a disagreement is an error; a
-  project-defined C symbol names the binding input supplied for it, or is
-  marked as a trusted external ABI assumption that implies no SDK verification.
+- **G11.** On each reachable target an ABI-visible `extern` declaration must
+  agree in normalized ABI types and calling convention with its pinned platform
+  or named package binding when one supplies the symbol, and a project-defined
+  symbol for which no binding supplies that target's signature requires
+  `@assume_abi("basis")` on the declaration, which supplies no SDK verification
+  and cannot substitute for a missing pinned input or signature set (J17, G13).
 - **G12.** Versioned read-only descriptors and binding signatures ship under
   the pinned toolchain's `targets/<id>/` tree and state data layout, calling
   convention, object format, CPU baseline, deployment availability, external

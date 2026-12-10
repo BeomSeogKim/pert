@@ -1,7 +1,8 @@
 # Pert language and toolchain specification, v0
 
-Status: Draft. The chapters are being assembled and checked. This text is
-not yet an edition of the specification, and no implementation exists.
+Status: Draft. The known open questions and outstanding implementation
+evidence are listed under "Known gaps of this draft" and in
+[Terms](00-terms.md). No implementation exists.
 
 ## Scope
 
