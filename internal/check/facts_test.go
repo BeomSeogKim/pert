@@ -77,7 +77,7 @@ fn run(out: write Stdout, clock: Clock, n: u32, files: FilesRead) { }
 		auth []string
 		io   bool
 		typ  string
-	}{{[]string{"Stdout"}, true, "(NamedType Path=Stdout)"}, {nil, false, "(NamedType Path=Clock)"},
+	}{{[]string{"Stdout"}, true, "(NamedType Path=Stdout)"}, {[]string{"Clock"}, false, "(NamedType Path=Clock)"},
 		{nil, false, "(NamedType Path=u32)"}, {[]string{"FilesRead"}, true, "(NamedType Path=FilesRead)"}}
 	for i, w := range want {
 		p := set.Params[i]
