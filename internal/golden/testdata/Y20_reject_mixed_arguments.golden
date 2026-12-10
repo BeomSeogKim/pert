@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0001 29..30 "2" expected identifier, found "2"

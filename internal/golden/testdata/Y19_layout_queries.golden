@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=sizeof Type=(NamedType Path=Point))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=alignof Type=(NamedType Path=u8))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=offsetof Type=(NamedType Path=Point) Field=x)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=offsetof Type=(NamedType Path=Point) Field=y)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=sizeof Type=(ArrayType Elem=(NamedType Path=u8) Len=4))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=+ X=(LayoutExpr Op=sizeof Type=(NamedType Path=Option Args=[(NamedType Path=u8)])) Y=(LayoutExpr Op=alignof Type=(UnitType)))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(PathExpr Path=sizeof))]))
+== fmt
+fn f() {
+    a = sizeof(Point);
+    a = alignof(u8);
+    a = offsetof(Point, x);
+    a = offsetof(Point, y);
+    a = sizeof([u8; 4]);
+    a = sizeof(Option<u8>) + alignof(());
+    a = sizeof;
+}

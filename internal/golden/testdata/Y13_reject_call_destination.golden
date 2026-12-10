@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0006 13..16 "g()" assignment destination is not a place

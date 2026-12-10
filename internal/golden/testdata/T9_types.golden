@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=a Type=(NamedType Path=u8)) (Param Name=b Type=(UnitType)) (Param Name=c Type=(ArrayType Elem=(NamedType Path=u8) Len=16)) (Param Name=d Type=(ArrayType Elem=(ArrayType Elem=(NamedType Path=u8) Len=4) Len=(BinaryExpr Op=* X=(PathExpr Path=N) Y=2))) (Param Name=e Type=(NamedType Path=Option Args=[(NamedType Path=Result Args=[(UnitType) (NamedType Path=m::Error)])])) (Param Name=g Type=(NamedType Path=app::mod::Type))] Body=(Block))
+== fmt
+fn f(
+    a: u8,
+    b: (),
+    c: [u8; 16],
+    d: [[u8; 4]; N * 2],
+    e: Option<Result<(), m::Error>>,
+    g: app::mod::Type
+) {}

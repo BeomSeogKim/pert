@@ -1,0 +1,10 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=x Value=1) (LetStmt Name=y Value=(BinaryExpr Op=+ X=(PathExpr Path=a) Y=(PathExpr Path=b)))]))
+== fmt
+fn f() {
+    let x = // c
+    1;
+    let y = a
+        + // d
+        b;
+}

@@ -1,0 +1,2 @@
+@nonsense(1,2)
+fn f(x:Option<u8,u8>) { let unused=1; g(undefined_name); }

@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0009 16..20 "'ab'" A character literal must contain one Unicode scalar.

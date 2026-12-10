@@ -62,11 +62,43 @@ func (p *layout) trivia(comments []lex.Token, lines sourceLines) {
 	}
 	// M23: only a run directly before an attribute or declaration can
 	// acquire documentation attachment as the surrounding gaps shrink.
+	// The smallest target is the start of the first declaration.
+	first := true
 	for i, target := range p.docTarget {
 		g := &p.gaps[i]
 		if target && len(g.comments) != 0 {
-			g.separateDocs(lines.line(p.tokens[i].Span.Start))
+			if first {
+				g.separateFirst(lines.line(p.tokens[i].Span.Start))
+			} else {
+				g.separateDocs(lines.line(p.tokens[i].Span.Start))
+			}
 		}
+		first = first && !target
+	}
+}
+
+// M23 before the first declaration: keep an empty line of the source
+// between two detached `///` runs, and between the last detached run and
+// the declaration with its documentation and attributes; drop every other
+// empty line between detached comment runs.
+func (g *gap) separateFirst(targetLine int) {
+	cs := g.comments
+	attached, below := len(cs), targetLine
+	for attached > 0 {
+		c := cs[attached-1]
+		if c.inline || !c.doc || c.line+1 != below {
+			break
+		}
+		attached, below = attached-1, c.line
+	}
+	for i := 1; i < len(cs); i++ {
+		prev, c := cs[i-1], &cs[i]
+		if !c.inline && prev.line+1 < c.line && (i == attached || prev.doc && c.doc) {
+			c.before = max(2, c.before)
+		}
+	}
+	if last := cs[len(cs)-1]; attached == len(cs) && !last.inline && last.line+1 < targetLine {
+		g.after = 2
 	}
 }
 

@@ -1,0 +1,3 @@
+== diagnostics
+SYN.0001 31..32 ";" expected "}", found ";"
+SYN.0001 35..39 "else" expected a declaration, found "else"

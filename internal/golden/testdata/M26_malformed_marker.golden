@@ -1,0 +1,7 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=x) Value=1)]))
+== fmt
+fn f() {
+    //~ not a marker
+    x = 1;
+}

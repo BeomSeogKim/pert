@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=p Type=(NamedType Path=RawPtr Args=[(NamedType Path=RawPtr Args=[(NamedType Path=u8)])])) (Param Name=q Type=(NamedType Path=RawPtr Args=[(NamedType Path=RawPtr Args=[(NamedType Path=u8)])]))] Body=(Block Stmts=[(LetStmt Name=a Type=(NamedType Path=Option Args=[(NamedType Path=u8)]) Value=(PathExpr Path=x)) (LetStmt Var=true Name=b Type=(NamedType Path=Option Args=[(NamedType Path=Option Args=[(NamedType Path=u8)])]) Value=(PathExpr Path=y)) (LetStmt Var=true Name=c Type=(NamedType Path=Option Args=[(NamedType Path=Option Args=[(NamedType Path=Option Args=[(NamedType Path=u8)])])]) Value=(PathExpr Path=z)) (LetStmt Name=d Type=(NamedType Path=Option Args=[(ArrayType Elem=(NamedType Path=u8) Len=(BinaryExpr Op=>> X=8 Y=1))]) Value=(PathExpr Path=w)) (AssignStmt Op== Target=(PathExpr Path=e) Value=(BinaryExpr Op=>> X=(PathExpr Path=a) Y=2)) (AssignStmt Op=>>= Target=(PathExpr Path=e) Value=1)]))
+== fmt
+fn f(p: RawPtr<RawPtr<u8>>, q: RawPtr<RawPtr<u8>>) {
+    let a: Option<u8> = x;
+    var b: Option<Option<u8>> = y;
+    var c: Option<Option<Option<u8>>> = z;
+    let d: Option<[u8; 8 >> 1]> = w;
+    e = a >> 2;
+    e >>= 1;
+}

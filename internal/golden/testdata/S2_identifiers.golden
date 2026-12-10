@@ -1,0 +1,4 @@
+== tree
+(FnDecl Name=_private Params=[(Param Name=_a Type=(NamedType Path=u8)) (Param Name=B9_x Type=(NamedType Path=u8)) (Param Name=package Type=(NamedType Path=u8)) (Param Name=from Type=(NamedType Path=u8)) (Param Name=C Type=(NamedType Path=u8))] Body=(Block))
+== fmt
+fn _private(_a: u8, B9_x: u8, package: u8, from: u8, C: u8) {}

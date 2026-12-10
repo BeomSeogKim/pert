@@ -1,0 +1,4 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=x Type=(NamedType Path=View Args=[(NamedType Path=u8)] From=(Origin Name=a)))] Body=(Block))
+== fmt
+fn f(x: View<u8> from a) {}

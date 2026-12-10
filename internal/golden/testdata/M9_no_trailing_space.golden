@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=call_a_function_with_a_long_name) Args=[(Arg X=(PathExpr Path=first_argument_value)) (Arg X=(PathExpr Path=second_argument_value)) (Arg X=(PathExpr Path=third_argument)) (Arg X=(PathExpr Path=x))]))]))
+== fmt
+fn f() {
+    call_a_function_with_a_long_name(
+        first_argument_value,
+        second_argument_value,
+        third_argument,
+        x
+    );
+}

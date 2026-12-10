@@ -1,0 +1,15 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(IfStmt Cond=(PathExpr Path=a) Then=(Block)) (ExprStmt X=(UnaryExpr Op=- X=(PathExpr Path=x))) (MatchStmt Subject=(PathExpr Path=k) Arms=[(StmtArm Pats=[(WildPat)] Body=(Block))]) (ExprStmt X=(UnaryExpr Op=- X=(PathExpr Path=y))) (SplitStmt Place=(PathExpr Path=buf) Index=(PathExpr Path=n) A=left B=right Body=(Block) Else=(Block)) (ExprStmt X=(CallExpr Fun=(PathExpr Path=m::split_write) Args=[(Arg X=(PathExpr Path=x))])) (SpawnStmt Scope=(PathExpr Path=grant) Fn=worker Args=[(Arg X=(PathExpr Path=a))] Handle=task Body=(Block) ErrBind=err Else=(Block)) (ExprStmt X=(CallExpr Fun=(PathExpr Path=app::thread::spawn) Args=[(Arg X=(PathExpr Path=grant))]))]))
+== fmt
+fn f() {
+    if a {}
+    -x;
+    match k {
+        _ => {}
+    }
+    -y;
+    split_write(write buf, n) as left, right {} else {}
+    m::split_write(x);
+    thread::spawn(grant, worker(a)) as task {} else (err) {}
+    app::thread::spawn(grant);
+}

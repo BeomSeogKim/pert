@@ -1,0 +1,10 @@
+fn f() {
+    a = convert<u32>(b);
+    a = checked_int<u8>(n)?;
+    a = load_le<u32>(buf, 0,);
+    a = trunc_int<u8,>(n);
+    store_be<u16>(write buf, 0, v);
+    a = to_float<f64>(n) + low_bits<u8>(m);
+    a = checked_enum<Kind>(n);
+    a = size < b;
+}

@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=first Params=[(Param Name=src Mode=read Type=(NamedType Path=Bytes))] Result=(NamedType Path=View Args=[(NamedType Path=u8)] From=(Origin Name=src)) Body=(Block Stmts=[(ReturnStmt Value=(CallExpr Fun=(SelectExpr X=(PathExpr Path=src) Name=view)))]))
+(FnDecl Name=lit Result=(NamedType Path=View Args=[(NamedType Path=u8)] From=(Origin Static=true)) Body=(Block))
+(FnDecl Name=nested Params=[(Param Name=a Mode=read Type=(NamedType Path=Bytes))] Result=(NamedType Path=Option Args=[(NamedType Path=View Args=[(NamedType Path=u8)] From=(Origin Name=a))]) Body=(Block))
+== fmt
+fn first(src: read Bytes) -> View<u8> from src {
+    return src.view();
+}
+
+fn lit() -> View<u8> from static {}
+
+fn nested(a: read Bytes) -> Option<View<u8> from a> {}

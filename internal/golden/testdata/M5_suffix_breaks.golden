@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(CallExpr Fun=(PathExpr Path=h) Args=[(Arg X=(PathExpr Path=qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq))])) (Arg X=(PathExpr Path=zzzzzzzzzzzz))]))]))
+== fmt
+fn f() {
+    g(
+        h(
+            qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+        ),
+        zzzzzzzzzzzz
+    );
+}

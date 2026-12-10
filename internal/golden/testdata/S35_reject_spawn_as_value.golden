@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0008 21..34 "thread::spawn" thread::spawn is a statement, not a value

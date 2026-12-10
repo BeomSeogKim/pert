@@ -1,0 +1,16 @@
+fn f() {
+    if a {}
+    if a {
+        x();
+    } else {
+        y();
+    }
+    if a {
+        x();
+    } else if b {
+        y();
+    } else if c {} else {}
+    while i < n {
+        i += 1;
+    }
+}

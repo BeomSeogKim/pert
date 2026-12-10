@@ -1,0 +1,11 @@
+fn f() {
+    match v {
+        Some(x) => {},
+        None => {},
+        Ok(_) => {},
+        Err(e,) => {},
+        m::Kind::A(a, _, c) => {},
+        Kind::B => {},
+        _ => {}
+    }
+}

@@ -1,0 +1,7 @@
+fn f() {
+    for x in items {
+        g(x);
+    }
+    for _ in 0..n {}
+    for i in a.start()..a.end() {}
+}

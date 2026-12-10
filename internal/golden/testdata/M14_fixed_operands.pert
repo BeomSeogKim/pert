@@ -1,0 +1,5 @@
+extern(C, "a_very_long_symbol_name_for_the_foreign_function_declaration_header_here") fn ext(argument_one: i32, argument_two: i32) -> i32;
+fn f() {
+    a = sizeof(SomeVeryLongTypeName<AnotherVeryLongTypeName, YetAnotherVeryLongTypeName, OneMore>);
+    b = move(some.very.long.place.expression.that.goes.on.and_on.until.it.does.not.fit.anymore.at.all);
+}

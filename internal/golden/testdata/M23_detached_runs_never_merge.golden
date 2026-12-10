@@ -1,0 +1,8 @@
+== tree
+(FnDecl Name=f Body=(Block))
+== fmt
+/// a
+
+/// b
+
+fn f() {}

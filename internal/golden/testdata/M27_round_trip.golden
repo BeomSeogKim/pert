@@ -1,0 +1,18 @@
+== tree
+(FnDecl Attrs=[(Attr Name=noalloc)] Vis=pub Name=decode Params=[(Param Name=src Mode=read Type=(NamedType Path=Bytes)) (Param Name=dst Mode=write Type=(NamedType Path=Buffer))] Result=(NamedType Path=Result Args=[(NamedType Path=usize) (NamedType Path=Error)]) Body=(Block Stmts=[(LetStmt Name=n Value=(TryExpr X=(TypedCallExpr Head=load_le TArgs=[(NamedType Path=u32)] Args=[(Arg X=(PathExpr Path=src)) (Arg X=0)]))) (IfStmt Cond=(BinaryExpr Op=> X=(PathExpr Path=n) Y=(PathExpr Path=MAX)) Then=(Block Stmts=[(ReturnStmt Value=(CallExpr Fun=(PathExpr Path=Err) Args=[(Arg X=(PathExpr Path=Error::TooLong))]))])) (MatchStmt Subject=(CallExpr Fun=(PathExpr Path=kind) Args=[(Arg X=(PathExpr Path=src))]) Arms=[(StmtArm Pats=[(VariantPat Head=Kind::A)] Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(SelectExpr X=(PathExpr Path=dst) Name=push) Args=[(Arg X=1)]))])) (StmtArm Pats=[(VariantPat Head=Kind::B) (VariantPat Head=Kind::C)] Body=(Block))]) (ReturnStmt Value=(CallExpr Fun=(PathExpr Path=Ok) Args=[(Arg X=(TypedCallExpr Head=convert TArgs=[(NamedType Path=usize)] Args=[(Arg X=(PathExpr Path=n))]))]))]))
+== fmt
+/// Decodes a frame.
+@noalloc
+pub fn decode(src: read Bytes, dst: write Buffer) -> Result<usize, Error> {
+    let n = load_le<u32>(src, 0)?; // length
+    if n > MAX {
+        return Err(Error::TooLong);
+    }
+    match kind(src) {
+        Kind::A => {
+            dst.push(1);
+        },
+        Kind::B | Kind::C => {}
+    }
+    return Ok(convert<usize>(n));
+}

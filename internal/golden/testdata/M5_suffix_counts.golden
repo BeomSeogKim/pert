@@ -1,0 +1,7 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=value Value=(BinaryExpr Op=+ X=(CallExpr Fun=(PathExpr Path=compute) Args=[(Arg X=(PathExpr Path=argument1)) (Arg X=(PathExpr Path=argument2)) (Arg X=(PathExpr Path=argument3)) (Arg X=(PathExpr Path=argument4)) (Arg X=(PathExpr Path=argument5)) (Arg X=(PathExpr Path=argument6)) (Arg X=(PathExpr Path=argument7))]) Y=(PathExpr Path=other_value_long)))]))
+== fmt
+fn f() {
+    let value = compute(argument1, argument2, argument3, argument4, argument5, argument6, argument7)
+        + other_value_long;
+}

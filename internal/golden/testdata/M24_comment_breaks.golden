@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(PathExpr Path=a)) (Arg X=(PathExpr Path=b))])) (LetStmt Name=x Value=(BinaryExpr Op=+ X=(PathExpr Path=a) Y=(PathExpr Path=b)))]))
+== fmt
+fn f() {
+    g(
+        a, // forces the list to break
+        b
+    );
+    let x = a
+        + // forces the operator sequence to break
+        b;
+}

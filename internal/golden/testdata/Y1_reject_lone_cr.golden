@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0004 9..10 "\r" Source contains an isolated carriage return.

@@ -1,0 +1,3 @@
+== diagnostics
+LEX.0007 16..19 "\"a\\" This quoted literal is unterminated.
+LEX.0007 21..23 "\";" This quoted literal is unterminated.

@@ -1,0 +1,16 @@
+== tree
+(ExternDecl ABI=C Lib="a_very_long_symbol_name_for_the_foreign_function_declaration_header_here" Name=ext Params=[(Param Name=argument_one Type=(NamedType Path=i32)) (Param Name=argument_two Type=(NamedType Path=i32))] Result=(NamedType Path=i32))
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(LayoutExpr Op=sizeof Type=(NamedType Path=SomeVeryLongTypeName Args=[(NamedType Path=AnotherVeryLongTypeName) (NamedType Path=YetAnotherVeryLongTypeName) (NamedType Path=OneMore)]))) (AssignStmt Op== Target=(PathExpr Path=b) Value=(MoveExpr Place=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(SelectExpr X=(PathExpr Path=some) Name=very) Name=long) Name=place) Name=expression) Name=that) Name=goes) Name=on) Name=and_on) Name=until) Name=it) Name=does) Name=not) Name=fit) Name=anymore) Name=at) Name=all)))]))
+== fmt
+extern(C, "a_very_long_symbol_name_for_the_foreign_function_declaration_header_here") fn ext(
+    argument_one: i32,
+    argument_two: i32
+)
+    -> i32;
+
+fn f() {
+    a = sizeof(SomeVeryLongTypeName<AnotherVeryLongTypeName, YetAnotherVeryLongTypeName, OneMore>);
+    b = move(
+        some.very.long.place.expression.that.goes.on.and_on.until.it.does.not.fit.anymore.at.all
+    );
+}

@@ -1,0 +1,8 @@
+/// Decodes a frame.
+@noalloc
+pub fn decode(src:read Bytes,dst:write Buffer,)->Result<usize,Error>{
+let n=load_le<u32>(src,0,)?;// length
+if n>MAX{return Err(Error::TooLong);}
+match kind(src){Kind::A=>{dst.push(1);},Kind::B|Kind::C=>{},}
+return Ok(convert<usize>(n));
+}

@@ -1,0 +1,15 @@
+@test
+fn t() {}
+
+@repr(C)
+@export("point_new")
+struct P {
+    x: i32,
+}
+
+@authority(net, file = read_only, limit = 4, name = "x", flag = true, path = a::b,)
+@trusted()
+fn g(cb: @noalloc fn(u8) -> u8) {}
+
+@test
+import app::fixture;

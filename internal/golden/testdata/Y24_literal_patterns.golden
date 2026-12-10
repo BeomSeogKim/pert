@@ -1,0 +1,17 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=n) Arms=[(StmtArm Pats=[(LitPat Lit=0)] Body=(Block)) (StmtArm Pats=[(LitPat Neg=true Lit=1)] Body=(Block)) (StmtArm Pats=[(LitPat Lit=0xFFu8)] Body=(Block)) (StmtArm Pats=[(LitPat Neg=true Lit=128i8)] Body=(Block)) (StmtArm Pats=[(LitPat Lit='a')] Body=(Block)) (StmtArm Pats=[(LitPat Lit='\n')] Body=(Block)) (StmtArm Pats=[(LitPat Lit=true)] Body=(Block)) (StmtArm Pats=[(LitPat Lit=false)] Body=(Block)) (StmtArm Pats=[(UnitPat)] Body=(Block)) (StmtArm Pats=[(WildPat)] Body=(Block))])]))
+== fmt
+fn f() {
+    match n {
+        0 => {},
+        -1 => {},
+        0xFFu8 => {},
+        -128i8 => {},
+        'a' => {},
+        '\n' => {},
+        true => {},
+        false => {},
+        () => {},
+        _ => {}
+    }
+}

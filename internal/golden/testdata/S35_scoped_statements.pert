@@ -1,0 +1,12 @@
+fn f(buf: write Buffer) {
+    split_write(write buf.bytes[..], mid,) as left, right {
+        g(write left);
+    } else {
+        fail();
+    }
+    thread::spawn(grant, worker(write a, b,),) as task {
+        task.join();
+    } else (err) {
+        report(err);
+    }
+}

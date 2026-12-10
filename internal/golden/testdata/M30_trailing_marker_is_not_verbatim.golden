@@ -1,0 +1,6 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=x Value=1)]))
+== fmt
+fn f() {
+    let x = 1;
+} //~ CHK.0001 "x"

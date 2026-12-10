@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0008 17..25 "\\u{D800}" This literal escape is invalid.

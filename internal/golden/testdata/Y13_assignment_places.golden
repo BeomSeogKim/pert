@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=1) (AssignStmt Op== Target=(SelectExpr X=(PathExpr Path=a) Name=b) Value=1) (AssignStmt Op== Target=(IndexExpr X=(PathExpr Path=a) Index=(PathExpr Path=i)) Value=1) (AssignStmt Op== Target=(IndexExpr X=(SelectExpr X=(IndexExpr X=(SelectExpr X=(PathExpr Path=a) Name=b) Index=(PathExpr Path=i)) Name=c) Index=(PathExpr Path=j)) Value=1) (AssignStmt Op== Target=(SelectExpr X=(ParenExpr X=(PathExpr Path=a)) Name=b) Value=1) (AssignStmt Op== Target=(ParenExpr X=(ParenExpr X=(PathExpr Path=a))) Value=1) (AssignStmt Op== Target=(IndexExpr X=(PathExpr Path=a)) Value=(PathExpr Path=b))]))
+== fmt
+fn f() {
+    a = 1;
+    a.b = 1;
+    a[i] = 1;
+    a.b[i].c[j] = 1;
+    (a).b = 1;
+    ((a)) = 1;
+    a[..] = b;
+}

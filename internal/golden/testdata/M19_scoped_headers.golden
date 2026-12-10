@@ -1,0 +1,14 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(SplitStmt Place=(IndexExpr X=(SelectExpr X=(PathExpr Path=buffer_with_a_long_name) Name=bytes)) Index=(PathExpr Path=midpoint_value_x) A=left_half B=right_half Body=(Block) Else=(Block)) (SpawnStmt Scope=(PathExpr Path=grant_value) Fn=worker_function Args=[(Arg Write=true X=(PathExpr Path=first_argument)) (Arg X=(PathExpr Path=second_argument))] Handle=task_handle Body=(Block) ErrBind=err Else=(Block)) (SpawnStmt Scope=(PathExpr Path=g) Fn=w Handle=t Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=j)))]) ErrBind=e Else=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=k)))]))]))
+== fmt
+fn f() {
+    split_write(write buffer_with_a_long_name.bytes[..], midpoint_value_x)
+        as left_half, right_half {} else {}
+    thread::spawn(grant_value, worker_function(write first_argument, second_argument))
+        as task_handle {} else (err) {}
+    thread::spawn(g, w()) as t {
+        j();
+    } else (e) {
+        k();
+    }
+}

@@ -1,0 +1,3 @@
+fn f() {
+    a = m::convert<u32>(b);
+}

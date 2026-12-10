@@ -1,0 +1,19 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op=<<= Target=(PathExpr Path=a) Value=(BinaryExpr Op=>> X=(PathExpr Path=b) Y=(PathExpr Path=c))) (AssignStmt Op=>>= Target=(PathExpr Path=x) Value=(BinaryExpr Op=<< X=(PathExpr Path=y) Y=1)) (AssignStmt Op=&= Target=(PathExpr Path=p) Value=(BinaryExpr Op=|| X=(BinaryExpr Op=&& X=(PathExpr Path=q) Y=(PathExpr Path=r)) Y=(PathExpr Path=s))) (AssignStmt Op=|= Target=(PathExpr Path=m) Value=(BinaryExpr Op=| X=(PathExpr Path=n) Y=(BinaryExpr Op=^ X=(PathExpr Path=o) Y=(BinaryExpr Op=& X=(PathExpr Path=k) Y=(PathExpr Path=j))))) (AssignStmt Op== Target=(PathExpr Path=u) Value=(BinaryExpr Op=!= X=(PathExpr Path=v) Y=(PathExpr Path=t))) (AssignStmt Op== Target=(PathExpr Path=u) Value=(BinaryExpr Op=<= X=(PathExpr Path=t) Y=(PathExpr Path=z))) (AssignStmt Op== Target=(PathExpr Path=u) Value=(BinaryExpr Op=>= X=(PathExpr Path=t) Y=(PathExpr Path=z))) (AssignStmt Op=-= Target=(PathExpr Path=g) Value=(BinaryExpr Op=- X=(PathExpr Path=h) Y=(PathExpr Path=i))) (AssignStmt Op=%= Target=(PathExpr Path=e) Value=(BinaryExpr Op=* X=(BinaryExpr Op=/ X=(BinaryExpr Op=% X=(PathExpr Path=d) Y=(PathExpr Path=c)) Y=(PathExpr Path=b)) Y=(PathExpr Path=a))) (AssignStmt Op=*= Target=(PathExpr Path=q) Value=(PathExpr Path=q)) (AssignStmt Op=/= Target=(PathExpr Path=q) Value=(PathExpr Path=q)) (AssignStmt Op=^= Target=(PathExpr Path=q) Value=(PathExpr Path=q)) (AssignStmt Op=+= Target=(PathExpr Path=q) Value=(PathExpr Path=q)) (AssignStmt Op== Target=(PathExpr Path=s) Value=(PathExpr Path=t::u))]))
+== fmt
+fn f() {
+    a <<= b >> c;
+    x >>= y << 1;
+    p &= q && r || s;
+    m |= n | o ^ k & j;
+    u = v != t;
+    u = t <= z;
+    u = t >= z;
+    g -= h - i;
+    e %= d % c / b * a;
+    q *= q;
+    q /= q;
+    q ^= q;
+    q += q;
+    s = t::u;
+}

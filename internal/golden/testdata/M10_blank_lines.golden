@@ -1,0 +1,42 @@
+== tree
+(ImportDecl Path=a::b)
+(ImportDecl Path=a::c)
+(ConstDecl Name=X Type=(NamedType Path=u8) Value=1)
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=a))) (ExprStmt X=(CallExpr Fun=(PathExpr Path=b))) (ExprStmt X=(CallExpr Fun=(PathExpr Path=c)))]))
+(StructDecl Name=S Fields=[(Field Name=x Type=(NamedType Path=u8)) (Field Name=y Type=(NamedType Path=u8))])
+(EnumDecl Name=E Variants=[(Variant Name=A) (Variant Name=B)])
+(FnDecl Name=g Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=k) Arms=[(StmtArm Pats=[(VariantPat Head=E::A)] Body=(Block)) (StmtArm Pats=[(VariantPat Head=E::B)] Body=(Block))]) (ExprStmt X=(CallExpr Fun=(PathExpr Path=x)))]))
+== fmt
+import a::b;
+import a::c;
+
+const X: u8 = 1;
+
+fn f() {
+    a();
+
+    b();
+    c();
+}
+
+struct S {
+    x: u8,
+
+    y: u8
+}
+
+enum E {
+    A,
+
+    B
+}
+
+fn g() {
+    match k {
+        E::A => {},
+
+        E::B => {}
+    }
+    x();
+    // trailing standalone comment
+}

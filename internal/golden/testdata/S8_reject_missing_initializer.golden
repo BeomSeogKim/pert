@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0001 22..23 ";" expected "=", found ";"

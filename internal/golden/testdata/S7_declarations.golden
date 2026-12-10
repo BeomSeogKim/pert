@@ -1,0 +1,49 @@
+== tree
+(ImportDecl Path=app::codec)
+(ImportDecl Path=app::net::socket Alias=sock)
+(FnDecl Name=decode Params=[(Param Name=src Mode=read Type=(NamedType Path=Bytes)) (Param Name=dst Mode=write Type=(NamedType Path=Buffer)) (Param Name=n Type=(NamedType Path=usize))] Result=(NamedType Path=Result Args=[(NamedType Path=usize) (NamedType Path=Error)]) Body=(Block Stmts=[(ReturnStmt Value=(CallExpr Fun=(PathExpr Path=Ok) Args=[(Arg X=(PathExpr Path=n))]))]))
+(FnDecl Name=nothing Body=(Block))
+(ExternDecl ABI=C Lib="c_abs" Name=c_abs Params=[(Param Name=x Type=(NamedType Path=i32))] Result=(NamedType Path=i32))
+(ExternDecl ABI=C Lib="c_exit" Name=c_exit Params=[(Param Name=code Type=(NamedType Path=i32))])
+(StructDecl Name=Point Fields=[(Field Name=x Type=(NamedType Path=i32)) (Field Vis=pub Name=y Type=(NamedType Path=i32)) (Field Vis=pub(package) Name=z Type=(NamedType Path=i32))])
+(StructDecl Name=Empty)
+(EnumDecl Name=Shape Variants=[(Variant Name=Circle Payload=[(NamedType Path=f64)]) (Variant Name=Rect Payload=[(NamedType Path=f64) (NamedType Path=f64)]) (Variant Name=Dot)])
+(EnumDecl Name=Code Variants=[(Variant Name=Ok Discr=0) (Variant Name=Fail Discr=(BinaryExpr Op=+ X=1 Y=1))])
+(EnumDecl Name=Never)
+(ConstDecl Name=LIMIT Type=(NamedType Path=usize) Value=4096)
+== fmt
+import app::codec;
+import app::net::socket as sock;
+
+fn decode(src: read Bytes, dst: write Buffer, n: usize) -> Result<usize, Error> {
+    return Ok(n);
+}
+
+fn nothing() {}
+
+extern(C, "c_abs") fn c_abs(x: i32) -> i32;
+
+extern(C, "c_exit") fn c_exit(code: i32);
+
+struct Point {
+    x: i32,
+    pub y: i32,
+    pub(package) z: i32
+}
+
+struct Empty {}
+
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Dot
+}
+
+enum Code {
+    Ok = 0,
+    Fail = 1 + 1
+}
+
+enum Never {}
+
+const LIMIT: usize = 4096;

@@ -1,0 +1,23 @@
+== tree
+(FnDecl Vis=pub Name=a Body=(Block))
+(FnDecl Vis=pub(package) Name=b Body=(Block))
+(StructDecl Vis=pub Name=S Fields=[(Field Vis=pub(package) Name=f Type=(NamedType Path=u8))])
+(EnumDecl Vis=pub Name=E Variants=[(Variant Name=A)])
+(ConstDecl Vis=pub Name=C Type=(NamedType Path=u8) Value=1)
+(ExternDecl Vis=pub ABI=C Lib="c" Name=c)
+== fmt
+pub fn a() {}
+
+pub(package) fn b() {}
+
+pub struct S {
+    pub(package) f: u8
+}
+
+pub enum E {
+    A
+}
+
+pub const C: u8 = 1;
+
+pub extern(C, "c") fn c();

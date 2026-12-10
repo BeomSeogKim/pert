@@ -1,0 +1,6 @@
+fn f() {
+    g(a, // forces the list to break
+      b);
+    let x = a + // forces the operator sequence to break
+        b;
+}

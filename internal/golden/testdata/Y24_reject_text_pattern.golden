@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0005 31..34 "\"a\"" text literal has no pattern form

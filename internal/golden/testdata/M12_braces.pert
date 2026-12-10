@@ -1,0 +1,14 @@
+fn f()
+{
+    if a
+    {
+        b();
+    }
+    else
+    {
+        c();
+    }
+    while x // why
+    {
+    }
+}

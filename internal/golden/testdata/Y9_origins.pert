@@ -1,0 +1,7 @@
+fn first(src: read Bytes) -> View<u8> from src {
+    return src.view();
+}
+
+fn lit() -> View<u8> from static {}
+
+fn nested(a: read Bytes) -> Option<View<u8> from a> {}

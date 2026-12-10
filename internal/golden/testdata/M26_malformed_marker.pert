@@ -1,0 +1,3 @@
+fn f(){
+//~ not a marker
+x=1;}

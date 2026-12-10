@@ -1,0 +1,6 @@
+fn f() {
+    let x = // c
+        1;
+    let y = a + // d
+        b;
+}

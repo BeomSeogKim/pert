@@ -1,0 +1,6 @@
+fn f() {
+    p = Point(x: 1, y: g(z: 2),);
+    q = Empty();
+    r = m::Pair(1, 2);
+    s = Shape::Circle(1.0);
+}

@@ -1,0 +1,3 @@
+fn f() {
+    let t = thread::spawn(grant, w());
+}

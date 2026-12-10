@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0004 36..40 "Some" expected a binding, found a payload pattern

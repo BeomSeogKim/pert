@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0008 44..45 "{" split or spawn statement lacks ",", found "{"

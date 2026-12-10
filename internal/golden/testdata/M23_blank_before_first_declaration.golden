@@ -1,0 +1,6 @@
+== tree
+(FnDecl Name=f Body=(Block))
+== fmt
+// license
+
+fn f() {}

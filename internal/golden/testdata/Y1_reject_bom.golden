@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0002 0..3 "\ufeff" Source begins with a UTF-8 byte order mark.

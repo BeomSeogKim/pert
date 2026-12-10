@@ -1,0 +1,4 @@
+fn f() {
+    let r = builder.with_first_option(value_one).with_second_option(value_two).finish()?.unwrap_value;
+    let s = table[index_value].field_name[second_index].another_field.call_me(argument_one, arg_two);
+}

@@ -1,0 +1,17 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=a))) (ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(PathExpr Path=x)) (Arg X=(PathExpr Path=y))]))]))
+(FnDecl Name=g Body=(Block))
+== fmt
+// file comment
+fn f() { // trailing after brace
+    // standalone, badly indented
+    a(); // trailing
+    g(
+        x, // after the first argument
+        y
+    );
+    // before the closer
+}
+
+// between declarations, indented
+fn g() {}

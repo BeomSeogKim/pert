@@ -1,0 +1,9 @@
+fn f() {
+    a = sizeof(Point);
+    a = alignof(u8,);
+    a = offsetof(Point, x);
+    a = offsetof(Point, y,);
+    a = sizeof([u8; 4]);
+    a = sizeof(Option<u8>) + alignof(());
+    a = sizeof;
+}

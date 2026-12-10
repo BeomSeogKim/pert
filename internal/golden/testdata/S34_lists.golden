@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=a Type=(NamedType Path=u8))] Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(PathExpr Path=a))])) (ExprStmt X=(CallExpr Fun=(PathExpr Path=g))) (LetStmt Name=x Value=(ArrayExpr Elems=[1 2 3])) (LetStmt Name=y Value=(ArrayExpr)) (LetStmt Name=z Value=(ArrayExpr Elems=[0] Repeat=16)) (LetStmt Name=u Value=(UnitExpr)) (LetStmt Name=p Value=(ParenExpr X=(PathExpr Path=a)))]))
+== fmt
+fn f(a: u8) {
+    g(a);
+    g();
+    let x = [1, 2, 3];
+    let y = [];
+    let z = [0; 16];
+    let u = ();
+    let p = (a);
+}

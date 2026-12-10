@@ -1,0 +1,17 @@
+== tree
+(FnDecl Name=f Result=(NamedType Path=u8) Body=(Block Stmts=[(LetStmt Name=a Value=(IfExpr Cond=(PathExpr Path=c) Then=1 Else=2)) (LetStmt Name=b Value=(IfExpr Cond=(PathExpr Path=c) Then=1 Else=(IfExpr Cond=(PathExpr Path=d) Then=2 Else=(ArmReturn Value=3)))) (LetStmt Name=e Value=(MatchExpr Subject=(PathExpr Path=k) Arms=[(ValueArm Pats=[(VariantPat Head=Kind::A)] Value=1) (ValueArm Pats=[(VariantPat Head=Kind::B) (VariantPat Head=Kind::C)] Value=(ArmReturn Value=2)) (ValueArm Pats=[(VariantPat Head=Kind::D)] Value=(ArmBreak)) (ValueArm Pats=[(VariantPat Head=Kind::E)] Value=(ArmContinue)) (ValueArm Pats=[(WildPat)] Value=(IfExpr Cond=(PathExpr Path=c) Then=4 Else=5))])) (LetStmt Name=g Value=(MatchExpr Subject=(PathExpr Path=k))) (LetStmt Name=h Value=(MatchExpr Subject=(PathExpr Path=k) Arms=[(ValueArm Pats=[(WildPat)] Value=(ArmReturn))])) (ReturnStmt Value=(PathExpr Path=a))]))
+== fmt
+fn f() -> u8 {
+    let a = if c { 1 } else { 2 };
+    let b = if c { 1 } else if d { 2 } else { return 3 };
+    let e = match k {
+        Kind::A => 1,
+        Kind::B | Kind::C => return 2,
+        Kind::D => break,
+        Kind::E => continue,
+        _ => if c { 4 } else { 5 }
+    };
+    let g = match k {};
+    let h = match k { _ => return };
+    return a;
+}

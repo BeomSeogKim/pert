@@ -1,0 +1,18 @@
+== tree
+(FnDecl Name=f Result=(NamedType Path=u8) Body=(Block Stmts=[(LetStmt Name=a Value=(MatchExpr Subject=(PathExpr Path=k) Arms=[(ValueArm Pats=[(VariantPat Head=Kind::A) (VariantPat Head=Kind::B)] Value=1) (ValueArm Pats=[(VariantPat Head=Kind::C)] Value=(ArmReturn Value=2)) (ValueArm Pats=[(WildPat)] Value=(ArmBreak))])) (LetStmt Name=b Value=(MatchExpr Subject=(PathExpr Path=kind_value) Arms=[(ValueArm Pats=[(VariantPat Head=Kind::First)] Value=(PathExpr Path=first_long_value_name)) (ValueArm Pats=[(VariantPat Head=Kind::Second)] Value=(PathExpr Path=second_long_name)) (ValueArm Pats=[(WildPat)] Value=0)])) (LetStmt Name=c Value=(MatchExpr Subject=(PathExpr Path=k) Arms=[(ValueArm Pats=[(VariantPat Head=Kind::A)] Value=(CallExpr Fun=(PathExpr Path=compute_a_very_long_expression_value) Args=[(Arg X=(PathExpr Path=argument_one)) (Arg X=(PathExpr Path=argument_two)) (Arg X=(PathExpr Path=argument_three))])) (ValueArm Pats=[(WildPat)] Value=0)])) (LetStmt Name=d Value=(IfExpr Cond=(PathExpr Path=condition_value) Then=(PathExpr Path=first_long_branch_value_expression) Else=(PathExpr Path=second_long_branch_value_expr)))]))
+== fmt
+fn f() -> u8 {
+    let a = match k { Kind::A | Kind::B => 1, Kind::C => return 2, _ => break };
+    let b = match kind_value {
+        Kind::First => first_long_value_name,
+        Kind::Second => second_long_name,
+        _ => 0
+    };
+    let c = match k {
+        Kind::A => compute_a_very_long_expression_value(argument_one, argument_two, argument_three),
+        _ => 0
+    };
+    let d = if condition_value { first_long_branch_value_expression } else {
+        second_long_branch_value_expr
+    };
+}

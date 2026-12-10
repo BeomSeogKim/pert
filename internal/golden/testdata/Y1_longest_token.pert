@@ -1,0 +1,16 @@
+fn f() {
+    a <<= b >> c;
+    x >>= y << 1;
+    p &= q && r || s;
+    m |= n | o ^ k & j;
+    u = v != t;
+    u = t <= z;
+    u = t >= z;
+    g -= h - i;
+    e %= d % c / b * a;
+    q *= q;
+    q /= q;
+    q ^= q;
+    q += q;
+    s = t::u;
+}

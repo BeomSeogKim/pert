@@ -1,0 +1,8 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(IfStmt Cond=(PathExpr Path=a) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=1) (Arg X=2)]))]))]))
+== fmt
+fn f() {
+    if a {
+        g(1, 2);
+    }
+}

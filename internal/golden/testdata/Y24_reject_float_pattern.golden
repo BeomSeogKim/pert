@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0005 31..34 "1.5" float literal has no pattern form

@@ -1,0 +1,6 @@
+fn f() -> u8 {
+    let a = match k { Kind::A | Kind::B => 1, Kind::C => return 2, _ => break };
+    let b = match kind_value { Kind::First => first_long_value_name, Kind::Second => second_long_name, _ => 0 };
+    let c = match k { Kind::A => compute_a_very_long_expression_value(argument_one, argument_two, argument_three), _ => 0 };
+    let d = if condition_value { first_long_branch_value_expression } else { second_long_branch_value_expr };
+}

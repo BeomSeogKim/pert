@@ -1,0 +1,1 @@
+extern(C, "qsort") fn qsort(base: RawPtr<u8>, n: usize, cmp: extern(C) fn(RawPtr<u8>, RawPtr<u8>) -> i32);

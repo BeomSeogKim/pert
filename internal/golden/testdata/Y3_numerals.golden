@@ -1,0 +1,31 @@
+== tree
+(ConstDecl Name=a Type=(NamedType Path=u32) Value=1_000_000)
+(ConstDecl Name=b Type=(NamedType Path=u8) Value=0b1010_0101u8)
+(ConstDecl Name=c Type=(NamedType Path=u16) Value=0o17_7u16)
+(ConstDecl Name=d Type=(NamedType Path=u64) Value=0xDead_beefu64)
+(ConstDecl Name=e Type=(NamedType Path=isize) Value=7isize)
+(ConstDecl Name=f Type=(NamedType Path=f32) Value=1.5f32)
+(ConstDecl Name=g Type=(NamedType Path=f64) Value=2e10)
+(ConstDecl Name=h Type=(NamedType Path=f64) Value=6.02E+23f64)
+(ConstDecl Name=i Type=(NamedType Path=f32) Value=3f32)
+(ConstDecl Name=j Type=(NamedType Path=f64) Value=1_0.0_1e-1_0)
+== fmt
+const a: u32 = 1_000_000;
+
+const b: u8 = 0b1010_0101u8;
+
+const c: u16 = 0o17_7u16;
+
+const d: u64 = 0xDead_beefu64;
+
+const e: isize = 7isize;
+
+const f: f32 = 1.5f32;
+
+const g: f64 = 2e10;
+
+const h: f64 = 6.02E+23f64;
+
+const i: f32 = 3f32;
+
+const j: f64 = 1_0.0_1e-1_0;

@@ -1,0 +1,10 @@
+fn f() {
+    if a {} - x;
+    match k {
+        _ => {},
+    } - y;
+    split_write(write buf, n) as left, right {} else {}
+    m::split_write(x);
+    thread::spawn(grant, worker(a)) as task {} else (err) {}
+    app::thread::spawn(grant);
+}

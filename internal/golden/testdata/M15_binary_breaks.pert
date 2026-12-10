@@ -1,0 +1,4 @@
+fn f() {
+    let total = first_operand_value + second_operand_value * third_factor + fourth_operand_value - fifth;
+    let ok = condition_number_one && condition_number_two || condition_number_three && condition_four_x;
+}

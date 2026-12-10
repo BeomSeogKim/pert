@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=a_function_with_a_rather_long_name Params=[(Param Name=first Mode=read Type=(NamedType Path=Bytes)) (Param Name=second Mode=write Type=(NamedType Path=Buffer))] Result=(NamedType Path=Result Args=[(NamedType Path=usize) (NamedType Path=Error)]) Body=(Block))
+(FnDecl Name=b Params=[(Param Name=p Type=(NamedType Path=u8))] Result=(NamedType Path=Result Args=[(NamedType Path=SomeVeryLongTypeName Args=[(NamedType Path=AnotherLongTypeArgument)]) (NamedType Path=AndYetAnotherErrorTypeName)]) Body=(Block))
+(FnDecl Name=view Params=[(Param Name=source_buffer_with_long_name Mode=read Type=(NamedType Path=Bytes))] Result=(NamedType Path=View Args=[(NamedType Path=SomeVeryLongTypeName Args=[(NamedType Path=u8)])] From=(Origin Name=source_buffer_with_long_name)) Body=(Block))
+== fmt
+fn a_function_with_a_rather_long_name(first: read Bytes, second: write Buffer)
+    -> Result<usize, Error> {}
+
+fn b(p: u8) -> Result<SomeVeryLongTypeName<AnotherLongTypeArgument>, AndYetAnotherErrorTypeName> {}
+
+fn view(source_buffer_with_long_name: read Bytes)
+    -> View<SomeVeryLongTypeName<u8>> from source_buffer_with_long_name {}

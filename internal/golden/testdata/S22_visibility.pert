@@ -1,0 +1,10 @@
+pub fn a() {}
+pub(package) fn b() {}
+pub struct S {
+    pub(package) f: u8,
+}
+pub enum E {
+    A,
+}
+pub const C: u8 = 1;
+pub extern(C, "c") fn c();

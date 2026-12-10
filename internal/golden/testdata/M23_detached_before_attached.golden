@@ -1,0 +1,13 @@
+== tree
+(FnDecl Name=f Body=(Block))
+(FnDecl Attrs=[(Attr Name=test)] Name=g Body=(Block))
+== fmt
+/// attached run
+/// second line
+fn f() {}
+
+/// detached
+
+/// attached to g
+@test
+fn g() {}

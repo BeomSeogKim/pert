@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=|| X=(PathExpr Path=b) Y=(BinaryExpr Op=&& X=(PathExpr Path=c) Y=(BinaryExpr Op=== X=(PathExpr Path=d) Y=(BinaryExpr Op=| X=(PathExpr Path=e) Y=(BinaryExpr Op=^ X=(PathExpr Path=g) Y=(BinaryExpr Op=& X=(PathExpr Path=h) Y=(BinaryExpr Op=<< X=(PathExpr Path=i) Y=(BinaryExpr Op=+ X=(PathExpr Path=j) Y=(BinaryExpr Op=* X=(PathExpr Path=k) Y=(UnaryExpr Op=- X=(PathExpr Path=l)))))))))))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=&& X=(UnaryExpr Op=! X=(PathExpr Path=b)) Y=(BinaryExpr Op=!= X=(UnaryExpr Op=~ X=(PathExpr Path=c)) Y=(UnaryExpr Op=- X=(PathExpr Path=d))))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=&& X=(ParenExpr X=(BinaryExpr Op=|| X=(PathExpr Path=b) Y=(PathExpr Path=c))) Y=(PathExpr Path=d))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=* X=(TryExpr X=(IndexExpr X=(CallExpr Fun=(SelectExpr X=(PathExpr Path=x) Name=y) Args=[(Arg X=(PathExpr Path=z))]) Index=(PathExpr Path=i))) Y=(PathExpr Path=w))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(UnaryExpr Op=- X=(UnaryExpr Op=- X=(PathExpr Path=b)))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(UnaryExpr Op=- X=(ParenExpr X=(UnaryExpr Op=- X=(PathExpr Path=b))))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(UnaryExpr Op=! X=(UnaryExpr Op=! X=(PathExpr Path=b))))]))
+== fmt
+fn f() {
+    a = b || c && d == e | g ^ h & i << j + k * -l;
+    a = !b && ~c != -d;
+    a = (b || c) && d;
+    a = x.y(z)[i]? * w;
+    a = - -b;
+    a = -(-b);
+    a = !!b;
+}

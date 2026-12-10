@@ -1,0 +1,13 @@
+== tree
+(FnDecl Attrs=[(Attr Name=test) (Attr Name=bench HasArgs=true Args=[(AttrArg Key=n Value=1)])] Name=t Params=[(Param Name=cb Type=(FnType Kind=noalloc))] Body=(Block))
+(StructDecl Attrs=[(Attr Name=repr HasArgs=true Args=[(AttrArg Value=(PathExpr Path=C))])] Name=P Fields=[(Field Name=x Type=(NamedType Path=u8))])
+== fmt
+/// documented
+@test
+@bench(n = 1)
+fn t(cb: @noalloc fn()) {}
+
+@repr(C)
+struct P {
+    x: u8
+}

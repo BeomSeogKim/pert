@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0003 9..10 "\x00" Source contains a raw NUL byte.

@@ -1,0 +1,13 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(TypedCallExpr Head=convert TArgs=[(NamedType Path=u32)] Args=[(Arg X=(PathExpr Path=b))])) (AssignStmt Op== Target=(PathExpr Path=a) Value=(TryExpr X=(TypedCallExpr Head=checked_int TArgs=[(NamedType Path=u8)] Args=[(Arg X=(PathExpr Path=n))]))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(TypedCallExpr Head=load_le TArgs=[(NamedType Path=u32)] Args=[(Arg X=(PathExpr Path=buf)) (Arg X=0)])) (AssignStmt Op== Target=(PathExpr Path=a) Value=(TypedCallExpr Head=trunc_int TArgs=[(NamedType Path=u8)] Args=[(Arg X=(PathExpr Path=n))])) (ExprStmt X=(TypedCallExpr Head=store_be TArgs=[(NamedType Path=u16)] Args=[(Arg Write=true X=(PathExpr Path=buf)) (Arg X=0) (Arg X=(PathExpr Path=v))])) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=+ X=(TypedCallExpr Head=to_float TArgs=[(NamedType Path=f64)] Args=[(Arg X=(PathExpr Path=n))]) Y=(TypedCallExpr Head=low_bits TArgs=[(NamedType Path=u8)] Args=[(Arg X=(PathExpr Path=m))]))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(TypedCallExpr Head=checked_enum TArgs=[(NamedType Path=Kind)] Args=[(Arg X=(PathExpr Path=n))])) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=< X=(PathExpr Path=size) Y=(PathExpr Path=b)))]))
+== fmt
+fn f() {
+    a = convert<u32>(b);
+    a = checked_int<u8>(n)?;
+    a = load_le<u32>(buf, 0);
+    a = trunc_int<u8>(n);
+    store_be<u16>(write buf, 0, v);
+    a = to_float<f64>(n) + low_bits<u8>(m);
+    a = checked_enum<Kind>(n);
+    a = size < b;
+}

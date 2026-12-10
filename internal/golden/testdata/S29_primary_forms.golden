@@ -1,0 +1,19 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(PathExpr Path=b)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(PathExpr Path=m::b)) (AssignStmt Op== Target=(PathExpr Path=a) Value=1) (AssignStmt Op== Target=(PathExpr Path=a) Value=true) (AssignStmt Op== Target=(PathExpr Path=a) Value=false) (AssignStmt Op== Target=(PathExpr Path=a) Value='c') (AssignStmt Op== Target=(PathExpr Path=a) Value="t") (AssignStmt Op== Target=(PathExpr Path=a) Value=(ParenExpr X=(PathExpr Path=b))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(UnitExpr)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(ArrayExpr Elems=[(PathExpr Path=b) (PathExpr Path=c)])) (AssignStmt Op== Target=(PathExpr Path=a) Value=(ArrayExpr Elems=[(PathExpr Path=b)] Repeat=2)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(IndexExpr X=(PathExpr Path=b))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(SelectExpr X=(PathExpr Path=b) Name=c)) (AssignStmt Op== Target=(PathExpr Path=a) Value=(TryExpr X=(PathExpr Path=b)))]))
+== fmt
+fn f() {
+    a = b;
+    a = m::b;
+    a = 1;
+    a = true;
+    a = false;
+    a = 'c';
+    a = "t";
+    a = (b);
+    a = ();
+    a = [b, c];
+    a = [b; 2];
+    a = b[..];
+    a = b.c;
+    a = b?;
+}

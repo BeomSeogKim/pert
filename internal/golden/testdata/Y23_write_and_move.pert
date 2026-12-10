@@ -1,0 +1,4 @@
+fn f() {
+    g(write a, write a.b[i], write (a).c, write a[..], b);
+    h(move(a), move(a.b,), move((a)));
+}

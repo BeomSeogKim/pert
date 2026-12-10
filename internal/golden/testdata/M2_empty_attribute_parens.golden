@@ -1,0 +1,5 @@
+== tree
+(FnDecl Attrs=[(Attr Name=test HasArgs=true)] Name=t Body=(Block))
+== fmt
+@test()
+fn t() {}

@@ -1,0 +1,13 @@
+fn f(s: Shape) {
+    match s {
+        Shape::Circle(r) => {
+            g(r);
+        },
+        Shape::Rect(w, _) | Shape::Square(w) => {},
+        Shape::Dot => {}
+    }
+    match n {}
+    match k {
+        _ => {},
+    }
+}

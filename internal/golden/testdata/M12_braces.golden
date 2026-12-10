@@ -1,0 +1,12 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(IfStmt Cond=(PathExpr Path=a) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=b)))]) Else=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=c)))])) (WhileStmt Cond=(PathExpr Path=x) Body=(Block))]))
+== fmt
+fn f() {
+    if a {
+        b();
+    } else {
+        c();
+    }
+    while x // why
+    {}
+}

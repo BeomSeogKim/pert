@@ -1,0 +1,35 @@
+import app::codec;
+import app::net::socket as sock;
+
+fn decode(src: read Bytes, dst: write Buffer, n: usize) -> Result<usize, Error> {
+    return Ok(n);
+}
+
+fn nothing() {}
+
+extern(C, "c_abs") fn c_abs(x: i32) -> i32;
+
+extern(C, "c_exit",) fn c_exit(code: i32,);
+
+struct Point {
+    x: i32,
+    pub y: i32,
+    pub(package) z: i32,
+}
+
+struct Empty {}
+
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64,),
+    Dot,
+}
+
+enum Code {
+    Ok = 0,
+    Fail = 1 + 1,
+}
+
+enum Never {}
+
+const LIMIT: usize = 4096;

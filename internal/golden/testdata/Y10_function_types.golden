@@ -1,0 +1,19 @@
+== tree
+(ConstDecl Name=a Type=(FnType) Value=(PathExpr Path=f))
+(ConstDecl Name=b Type=(FnType Params=[(TypeParam Type=(NamedType Path=u8)) (TypeParam Mode=write Type=(NamedType Path=Buffer))] Result=(NamedType Path=bool)) Value=(PathExpr Path=g))
+(ConstDecl Name=c Type=(FnType Params=[(TypeParam Name=src Mode=read Type=(NamedType Path=Bytes))] Result=(NamedType Path=View Args=[(NamedType Path=u8)] From=(Origin Name=src))) Value=(PathExpr Path=h))
+(ConstDecl Name=d Type=(FnType Kind=noalloc Params=[(TypeParam Type=(NamedType Path=u8))]) Value=(PathExpr Path=k))
+(ConstDecl Name=e Type=(FnType Kind=extern_c Params=[(TypeParam Type=(NamedType Path=i32))] Result=(NamedType Path=i32)) Value=(PathExpr Path=m))
+(ConstDecl Name=t Type=(FnType Result=(FnType Params=[(TypeParam Type=(NamedType Path=u8))] Result=(NamedType Path=u8))) Value=(PathExpr Path=n))
+== fmt
+const a: fn() = f;
+
+const b: fn(u8, write Buffer) -> bool = g;
+
+const c: fn(src: read Bytes) -> View<u8> from src = h;
+
+const d: @noalloc fn(u8) = k;
+
+const e: extern(C) fn(i32) -> i32 = m;
+
+const t: fn() -> fn(u8) -> u8 = n;

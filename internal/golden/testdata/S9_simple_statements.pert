@@ -1,0 +1,26 @@
+fn f(buf: write Buffer) -> u8 {
+    let a = 1;
+    let b: u8 = 2;
+    var c: u8 = a;
+    c = 3;
+    c += 1;
+    c -= 1;
+    c *= 2;
+    c /= 2;
+    c %= 2;
+    c <<= 1;
+    c >>= 1;
+    c &= 1;
+    c ^= 1;
+    c |= 1;
+    buf.bytes[0] = c;
+    (buf).len = 0;
+    _ = g();
+    g();
+    while true {
+        break;
+        continue;
+    }
+    return c;
+    return;
+}

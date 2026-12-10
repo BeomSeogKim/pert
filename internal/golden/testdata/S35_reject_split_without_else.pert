@@ -1,0 +1,3 @@
+fn f() {
+    split_write(write buf, n) as l, r {}
+}

@@ -1,0 +1,14 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=r Value=(SelectExpr X=(TryExpr X=(CallExpr Fun=(SelectExpr X=(CallExpr Fun=(SelectExpr X=(CallExpr Fun=(SelectExpr X=(PathExpr Path=builder) Name=with_first_option) Args=[(Arg X=(PathExpr Path=value_one))]) Name=with_second_option) Args=[(Arg X=(PathExpr Path=value_two))]) Name=finish))) Name=unwrap_value)) (LetStmt Name=s Value=(CallExpr Fun=(SelectExpr X=(SelectExpr X=(IndexExpr X=(SelectExpr X=(IndexExpr X=(PathExpr Path=table) Index=(PathExpr Path=index_value)) Name=field_name) Index=(PathExpr Path=second_index)) Name=another_field) Name=call_me) Args=[(Arg X=(PathExpr Path=argument_one)) (Arg X=(PathExpr Path=arg_two))]))]))
+== fmt
+fn f() {
+    let r = builder
+        .with_first_option(value_one)
+        .with_second_option(value_two)
+        .finish()?
+        .unwrap_value;
+    let s = table[index_value]
+        .field_name[second_index]
+        .another_field
+        .call_me(argument_one, arg_two);
+}

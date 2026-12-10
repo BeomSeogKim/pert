@@ -1,0 +1,22 @@
+== tree
+(FnDecl Name=a Result=(UnitType From=(Origin Static=true)) Body=(Block))
+(ExternDecl ABI=C Lib="lib" Name=e Result=(UnitType))
+(ConstDecl Name=f Type=(FnType Params=[(TypeParam Type=(UnitType))] Result=(UnitType)) Value=(PathExpr Path=x))
+(FnDecl Name=g Result=(NamedType Path=Result Args=[(UnitType) (NamedType Path=E)]) Body=(Block Stmts=[(ReturnStmt Value=(UnitExpr))]))
+(FnDecl Name=h Params=[(Param Name=x Type=(UnitType))] Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=x) Arms=[(StmtArm Pats=[(UnitPat)] Body=(Block))])]))
+== fmt
+fn a() -> () from static {}
+
+extern(C, "lib") fn e();
+
+const f: fn(()) = x;
+
+fn g() -> Result<(), E> {
+    return ();
+}
+
+fn h(x: ()) {
+    match x {
+        () => {}
+    }
+}

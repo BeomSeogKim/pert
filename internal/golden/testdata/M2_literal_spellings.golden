@@ -1,0 +1,10 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=n Value=0x00_FFu16) (LetStmt Name=c Value='\u{00E9}') (LetStmt Name=t Value="a\u{0041}\t") (LetStmt Name=x Value=1_0.5E-0_1f64) (LetStmt Name=Mixed_Case Value=0o7)]))
+== fmt
+fn f() {
+    let n = 0x00_FFu16;
+    let c = '\u{00E9}';
+    let t = "a\u{0041}\t";
+    let x = 1_0.5E-0_1f64;
+    let Mixed_Case = 0o7;
+}

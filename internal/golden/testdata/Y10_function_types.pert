@@ -1,0 +1,6 @@
+const a: fn() = f;
+const b: fn(u8, write Buffer,) -> bool = g;
+const c: fn(src: read Bytes) -> View<u8> from src = h;
+const d: @noalloc fn(u8) = k;
+const e: extern(C) fn(i32) -> i32 = m;
+const t: fn() -> fn(u8) -> u8 = n;

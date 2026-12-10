@@ -1,0 +1,10 @@
+== tree
+(ConstDecl Name=a Type=(NamedType Path=i8) Value=(UnaryExpr Op=- X=128i8))
+(ConstDecl Name=b Type=(NamedType Path=i32) Value=(UnaryExpr Op=- X=1))
+(ConstDecl Name=c Type=(NamedType Path=f64) Value=(UnaryExpr Op=- X=1.5e-3))
+== fmt
+const a: i8 = -128i8;
+
+const b: i32 = -1;
+
+const c: f64 = -1.5e-3;

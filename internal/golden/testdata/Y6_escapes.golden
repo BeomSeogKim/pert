@@ -1,0 +1,19 @@
+== tree
+(ConstDecl Name=a Type=(NamedType Path=char) Value='x')
+(ConstDecl Name=b Type=(NamedType Path=char) Value='\u{1F600}')
+(ConstDecl Name=c Type=(NamedType Path=char) Value='\'')
+(ConstDecl Name=d Type=(NamedType Path=char) Value='"')
+(ConstDecl Name=e Type=(NamedType Path=Text) Value="\\ \' \" \n \r \t \0 \u{0} \u{10FFFF} ' é")
+(ConstDecl Name=f Type=(NamedType Path=Text) Value="")
+== fmt
+const a: char = 'x';
+
+const b: char = '\u{1F600}';
+
+const c: char = '\'';
+
+const d: char = '"';
+
+const e: Text = "\\ \' \" \n \r \t \0 \u{0} \u{10FFFF} ' é";
+
+const f: Text = "";

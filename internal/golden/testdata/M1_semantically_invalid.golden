@@ -1,0 +1,8 @@
+== tree
+(FnDecl Attrs=[(Attr Name=nonsense HasArgs=true Args=[(AttrArg Value=1) (AttrArg Value=2)])] Name=f Params=[(Param Name=x Type=(NamedType Path=Option Args=[(NamedType Path=u8) (NamedType Path=u8)]))] Body=(Block Stmts=[(LetStmt Name=unused Value=1) (ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(PathExpr Path=undefined_name))]))]))
+== fmt
+@nonsense(1, 2)
+fn f(x: Option<u8, u8>) {
+    let unused = 1;
+    g(undefined_name);
+}

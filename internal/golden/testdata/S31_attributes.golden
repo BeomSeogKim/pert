@@ -1,0 +1,21 @@
+== tree
+(FnDecl Attrs=[(Attr Name=test)] Name=t Body=(Block))
+(StructDecl Attrs=[(Attr Name=repr HasArgs=true Args=[(AttrArg Value=(PathExpr Path=C))]) (Attr Name=export HasArgs=true Args=[(AttrArg Value="point_new")])] Name=P Fields=[(Field Name=x Type=(NamedType Path=i32))])
+(FnDecl Attrs=[(Attr Name=authority HasArgs=true Args=[(AttrArg Value=(PathExpr Path=net)) (AttrArg Key=file Value=(PathExpr Path=read_only)) (AttrArg Key=limit Value=4) (AttrArg Key=name Value="x") (AttrArg Key=flag Value=true) (AttrArg Key=path Value=(PathExpr Path=a::b))]) (Attr Name=trusted HasArgs=true)] Name=g Params=[(Param Name=cb Type=(FnType Kind=noalloc Params=[(TypeParam Type=(NamedType Path=u8))] Result=(NamedType Path=u8)))] Body=(Block))
+(ImportDecl Attrs=[(Attr Name=test)] Path=app::fixture)
+== fmt
+@test
+fn t() {}
+
+@repr(C)
+@export("point_new")
+struct P {
+    x: i32
+}
+
+@authority(net, file = read_only, limit = 4, name = "x", flag = true, path = a::b)
+@trusted()
+fn g(cb: @noalloc fn(u8) -> u8) {}
+
+@test
+import app::fixture;

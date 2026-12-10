@@ -1,0 +1,14 @@
+fn f() -> u8 {
+    let a = if c { 1 } else { 2 };
+    let b = if c { 1 } else if d { 2 } else { return 3 };
+    let e = match k {
+        Kind::A => 1,
+        Kind::B | Kind::C => return 2,
+        Kind::D => break,
+        Kind::E => continue,
+        _ => if c { 4 } else { 5 },
+    };
+    let g = match k {};
+    let h = match k { _ => return };
+    return a;
+}

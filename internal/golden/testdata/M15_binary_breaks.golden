@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(LetStmt Name=total Value=(BinaryExpr Op=- X=(BinaryExpr Op=+ X=(BinaryExpr Op=+ X=(PathExpr Path=first_operand_value) Y=(BinaryExpr Op=* X=(PathExpr Path=second_operand_value) Y=(PathExpr Path=third_factor))) Y=(PathExpr Path=fourth_operand_value)) Y=(PathExpr Path=fifth))) (LetStmt Name=ok Value=(BinaryExpr Op=|| X=(BinaryExpr Op=&& X=(PathExpr Path=condition_number_one) Y=(PathExpr Path=condition_number_two)) Y=(BinaryExpr Op=&& X=(PathExpr Path=condition_number_three) Y=(PathExpr Path=condition_four_x))))]))
+== fmt
+fn f() {
+    let total = first_operand_value
+        + second_operand_value * third_factor
+        + fourth_operand_value
+        - fifth;
+    let ok = condition_number_one && condition_number_two
+        || condition_number_three && condition_four_x;
+}

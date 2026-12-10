@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0007 18..19 "\t" A quoted literal contains a raw control character.

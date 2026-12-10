@@ -1,0 +1,15 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=buf Mode=write Type=(NamedType Path=Buffer))] Body=(Block Stmts=[(SplitStmt Place=(IndexExpr X=(SelectExpr X=(PathExpr Path=buf) Name=bytes)) Index=(PathExpr Path=mid) A=left B=right Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg Write=true X=(PathExpr Path=left))]))]) Else=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=fail)))])) (SpawnStmt Scope=(PathExpr Path=grant) Fn=worker Args=[(Arg Write=true X=(PathExpr Path=a)) (Arg X=(PathExpr Path=b))] Handle=task Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(SelectExpr X=(PathExpr Path=task) Name=join)))]) ErrBind=err Else=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=report) Args=[(Arg X=(PathExpr Path=err))]))]))]))
+== fmt
+fn f(buf: write Buffer) {
+    split_write(write buf.bytes[..], mid) as left, right {
+        g(write left);
+    } else {
+        fail();
+    }
+    thread::spawn(grant, worker(write a, b)) as task {
+        task.join();
+    } else (err) {
+        report(err);
+    }
+}

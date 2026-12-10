@@ -1,0 +1,9 @@
+fn f() {
+    split_write(write buffer_with_a_long_name.bytes[..], midpoint_value_x) as left_half, right_half {} else {}
+    thread::spawn(grant_value, worker_function(write first_argument, second_argument)) as task_handle {} else (err) {}
+    thread::spawn(g, w()) as t {
+        j();
+    } else (e) {
+        k();
+    }
+}

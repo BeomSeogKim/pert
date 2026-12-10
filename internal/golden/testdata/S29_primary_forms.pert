@@ -1,0 +1,16 @@
+fn f() {
+    a = b;
+    a = m::b;
+    a = 1;
+    a = true;
+    a = false;
+    a = 'c';
+    a = "t";
+    a = (b);
+    a = ();
+    a = [b, c];
+    a = [b; 2];
+    a = b[..];
+    a = b.c;
+    a = b?;
+}

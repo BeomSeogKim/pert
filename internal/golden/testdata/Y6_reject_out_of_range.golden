@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0008 17..27 "\\u{110000}" This literal escape is invalid.

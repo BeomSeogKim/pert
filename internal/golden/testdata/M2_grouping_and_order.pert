@@ -1,0 +1,4 @@
+import z::b;
+import a::c;
+fn f(){x=((a+b))*(c);y=(((d)));}
+struct S{b:u8,a:u8}

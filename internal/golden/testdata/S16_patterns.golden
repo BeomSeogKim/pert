@@ -1,0 +1,14 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=v) Arms=[(StmtArm Pats=[(VariantPat Head=Some Bindings=[x])] Body=(Block)) (StmtArm Pats=[(VariantPat Head=None)] Body=(Block)) (StmtArm Pats=[(VariantPat Head=Ok Bindings=[_])] Body=(Block)) (StmtArm Pats=[(VariantPat Head=Err Bindings=[e])] Body=(Block)) (StmtArm Pats=[(VariantPat Head=m::Kind::A Bindings=[a _ c])] Body=(Block)) (StmtArm Pats=[(VariantPat Head=Kind::B)] Body=(Block)) (StmtArm Pats=[(WildPat)] Body=(Block))])]))
+== fmt
+fn f() {
+    match v {
+        Some(x) => {},
+        None => {},
+        Ok(_) => {},
+        Err(e) => {},
+        m::Kind::A(a, _, c) => {},
+        Kind::B => {},
+        _ => {}
+    }
+}

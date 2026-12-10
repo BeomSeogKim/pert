@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=x) Value=1)]))
+== fmt
+// a line comment // with more slashes /// inside
+/// documentation after indentation
+fn f() {
+    x = 1; //// four slashes are a comment
+    // a comment that ends the file without a newline
+}
+// last
+// no newline at end

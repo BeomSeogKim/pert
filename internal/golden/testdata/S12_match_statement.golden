@@ -1,0 +1,16 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=s Type=(NamedType Path=Shape))] Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=s) Arms=[(StmtArm Pats=[(VariantPat Head=Shape::Circle Bindings=[r])] Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg X=(PathExpr Path=r))]))])) (StmtArm Pats=[(VariantPat Head=Shape::Rect Bindings=[w _]) (VariantPat Head=Shape::Square Bindings=[w])] Body=(Block)) (StmtArm Pats=[(VariantPat Head=Shape::Dot)] Body=(Block))]) (MatchStmt Subject=(PathExpr Path=n)) (MatchStmt Subject=(PathExpr Path=k) Arms=[(StmtArm Pats=[(WildPat)] Body=(Block))])]))
+== fmt
+fn f(s: Shape) {
+    match s {
+        Shape::Circle(r) => {
+            g(r);
+        },
+        Shape::Rect(w, _) | Shape::Square(w) => {},
+        Shape::Dot => {}
+    }
+    match n {}
+    match k {
+        _ => {}
+    }
+}

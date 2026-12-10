@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0003 31..32 ">" comparison is chained without parentheses

@@ -1,0 +1,1 @@
+fn f(){let n=0x00_FFu16;let c='\u{00E9}';let t="a\u{0041}\t";let x=1_0.5E-0_1f64;let Mixed_Case=0o7;}

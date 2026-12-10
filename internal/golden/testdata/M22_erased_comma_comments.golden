@@ -1,0 +1,11 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=a Type=(NamedType Path=u8))] Body=(Block))
+(FnDecl Name=g Result=(UnitType) Body=(Block))
+== fmt
+fn f(
+    a: u8 // keep me
+) {}
+
+fn g() // first
+// second
+{}

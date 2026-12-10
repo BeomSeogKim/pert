@@ -1,0 +1,6 @@
+const a: char = 'x';
+const b: char = '\u{1F600}';
+const c: char = '\'';
+const d: char = '"';
+const e: Text = "\\ \' \" \n \r \t \0 \u{0} \u{10FFFF} ' é";
+const f: Text = "";

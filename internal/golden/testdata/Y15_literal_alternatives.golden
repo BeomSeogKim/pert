@@ -1,0 +1,8 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(MatchStmt Subject=(PathExpr Path=x) Arms=[(StmtArm Pats=[(LitPat Lit=1) (LitPat Lit=2)] Body=(Block))])]))
+== fmt
+fn f() {
+    match x {
+        1 | 2 => {}
+    }
+}

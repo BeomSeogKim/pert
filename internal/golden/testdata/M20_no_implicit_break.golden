@@ -1,0 +1,8 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ReturnStmt Value=(PathExpr Path=a_very_long_identifier_number_one_that_goes_on_and_on_and_on_and_on_and_on_and_on_x)) (AssignStmt Op== Target=(PathExpr Path=variable_with_a_long_name) Value=(PathExpr Path=another_very_long_identifier_that_goes_on_and_on_and_on_and_on)) (LetStmt Name=declared_with_a_long_name Type=(NamedType Path=SomeVeryLongTypeNameThatIsLong) Value=(PathExpr Path=another_long_identifier_x))]))
+== fmt
+fn f() {
+    return a_very_long_identifier_number_one_that_goes_on_and_on_and_on_and_on_and_on_and_on_x;
+    variable_with_a_long_name = another_very_long_identifier_that_goes_on_and_on_and_on_and_on;
+    let declared_with_a_long_name: SomeVeryLongTypeNameThatIsLong = another_long_identifier_x;
+}

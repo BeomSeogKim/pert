@@ -1,0 +1,9 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=p) Value=(CallExpr Fun=(PathExpr Path=Point) Fields=[(FieldInit Name=x Value=1) (FieldInit Name=y Value=(CallExpr Fun=(PathExpr Path=g) Fields=[(FieldInit Name=z Value=2)]))])) (AssignStmt Op== Target=(PathExpr Path=q) Value=(CallExpr Fun=(PathExpr Path=Empty))) (AssignStmt Op== Target=(PathExpr Path=r) Value=(CallExpr Fun=(PathExpr Path=m::Pair) Args=[(Arg X=1) (Arg X=2)])) (AssignStmt Op== Target=(PathExpr Path=s) Value=(CallExpr Fun=(PathExpr Path=Shape::Circle) Args=[(Arg X=1.0)]))]))
+== fmt
+fn f() {
+    p = Point(x: 1, y: g(z: 2));
+    q = Empty();
+    r = m::Pair(1, 2);
+    s = Shape::Circle(1.0);
+}

@@ -1,0 +1,8 @@
+== tree
+(ExternDecl ABI=C Lib="qsort" Name=qsort Params=[(Param Name=base Type=(NamedType Path=RawPtr Args=[(NamedType Path=u8)])) (Param Name=n Type=(NamedType Path=usize)) (Param Name=cmp Type=(FnType Kind=extern_c Params=[(TypeParam Type=(NamedType Path=RawPtr Args=[(NamedType Path=u8)])) (TypeParam Type=(NamedType Path=RawPtr Args=[(NamedType Path=u8)]))] Result=(NamedType Path=i32)))])
+== fmt
+extern(C, "qsort") fn qsort(
+    base: RawPtr<u8>,
+    n: usize,
+    cmp: extern(C) fn(RawPtr<u8>, RawPtr<u8>) -> i32
+);

@@ -1,0 +1,15 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(IfStmt Cond=(BinaryExpr Op=== X=(PathExpr Path=p) Y=(CallExpr Fun=(PathExpr Path=Point) Fields=[(FieldInit Name=x Value=1) (FieldInit Name=y Value=2)])) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g)))])) (WhileStmt Cond=(BinaryExpr Op=!= X=(PathExpr Path=q) Y=(CallExpr Fun=(PathExpr Path=Empty))) Body=(Block)) (MatchStmt Subject=(CallExpr Fun=(PathExpr Path=Pair) Args=[(Arg X=1) (Arg X=2)]) Arms=[(StmtArm Pats=[(WildPat)] Body=(Block))]) (IfStmt Cond=(PathExpr Path=a) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=b)))]))]))
+== fmt
+fn f() {
+    if p == Point(x: 1, y: 2) {
+        g();
+    }
+    while q != Empty() {}
+    match Pair(1, 2) {
+        _ => {}
+    }
+    if a {
+        b();
+    }
+}

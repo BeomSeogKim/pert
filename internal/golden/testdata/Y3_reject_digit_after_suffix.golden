@@ -1,0 +1,2 @@
+== diagnostics
+LEX.0006 14..19 "0b102" This numeral has an invalid digit, separator, exponent, or suffix.

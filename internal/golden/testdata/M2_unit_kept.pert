@@ -1,0 +1,5 @@
+fn a() -> () from static {}
+extern(C,"lib",) fn e()->();
+const f:fn(())->()=x;
+fn g()->Result<(),E>{return ();}
+fn h(x: ()) { match x { () => {} } }

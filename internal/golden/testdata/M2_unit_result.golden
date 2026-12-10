@@ -1,0 +1,6 @@
+== tree
+(FnDecl Name=ping Params=[(Param Name=x Type=(NamedType Path=u8))] Result=(UnitType) Body=(Block Stmts=[(DiscardStmt Value=(PathExpr Path=x))]))
+== fmt
+fn ping(x: u8) {
+    _ = x;
+}

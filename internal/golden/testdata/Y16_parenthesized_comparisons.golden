@@ -1,0 +1,7 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=== X=(ParenExpr X=(BinaryExpr Op=< X=(PathExpr Path=b) Y=(PathExpr Path=c))) Y=(ParenExpr X=(BinaryExpr Op=< X=(PathExpr Path=d) Y=(PathExpr Path=e))))) (AssignStmt Op== Target=(PathExpr Path=a) Value=(BinaryExpr Op=&& X=(BinaryExpr Op=< X=(PathExpr Path=b) Y=(PathExpr Path=c)) Y=(BinaryExpr Op=< X=(PathExpr Path=c) Y=(PathExpr Path=d))))]))
+== fmt
+fn f() {
+    a = (b < c) == (d < e);
+    a = b < c && c < d;
+}

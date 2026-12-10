@@ -1,0 +1,18 @@
+== tree
+(ImportDecl Path=z::b)
+(ImportDecl Path=a::c)
+(FnDecl Name=f Body=(Block Stmts=[(AssignStmt Op== Target=(PathExpr Path=x) Value=(BinaryExpr Op=* X=(ParenExpr X=(ParenExpr X=(BinaryExpr Op=+ X=(PathExpr Path=a) Y=(PathExpr Path=b)))) Y=(ParenExpr X=(PathExpr Path=c)))) (AssignStmt Op== Target=(PathExpr Path=y) Value=(ParenExpr X=(ParenExpr X=(ParenExpr X=(PathExpr Path=d)))))]))
+(StructDecl Name=S Fields=[(Field Name=b Type=(NamedType Path=u8)) (Field Name=a Type=(NamedType Path=u8))])
+== fmt
+import z::b;
+import a::c;
+
+fn f() {
+    x = ((a + b)) * (c);
+    y = (((d)));
+}
+
+struct S {
+    b: u8,
+    a: u8
+}

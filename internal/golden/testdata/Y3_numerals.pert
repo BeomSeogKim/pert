@@ -1,0 +1,10 @@
+const a: u32 = 1_000_000;
+const b: u8 = 0b1010_0101u8;
+const c: u16 = 0o17_7u16;
+const d: u64 = 0xDead_beefu64;
+const e: isize = 7isize;
+const f: f32 = 1.5f32;
+const g: f64 = 2e10;
+const h: f64 = 6.02E+23f64;
+const i: f32 = 3f32;
+const j: f64 = 1_0.0_1e-1_0;

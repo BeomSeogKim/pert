@@ -1,0 +1,4 @@
+fn f() {
+    outer_function(inner_function_call(first_argument, second_argument), third_argument_x, fourth_x);
+    a.b(c).d(first_long_argument_name, second_long_argument_name, third_long_argument_name_xyzw, more_x)[i];
+}

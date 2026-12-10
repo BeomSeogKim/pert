@@ -1,0 +1,10 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ForStmt Binding=i Iter=1 End=2 Body=(Block)) (AssignStmt Op== Target=(PathExpr Path=x) Value=(SelectExpr X=1 Name=f)) (AssignStmt Op== Target=(PathExpr Path=y) Value=1.5) (AssignStmt Op== Target=(PathExpr Path=z) Value=(IndexExpr X=(PathExpr Path=a))) (ForStmt Binding=j Iter=0 End=1.5 Body=(Block))]))
+== fmt
+fn f() {
+    for i in 1..2 {}
+    x = 1.f;
+    y = 1.5;
+    z = a[..];
+    for j in 0..1.5 {}
+}

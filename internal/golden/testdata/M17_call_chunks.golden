@@ -1,0 +1,19 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=outer_function) Args=[(Arg X=(CallExpr Fun=(PathExpr Path=inner_function_call) Args=[(Arg X=(PathExpr Path=first_argument)) (Arg X=(PathExpr Path=second_argument))])) (Arg X=(PathExpr Path=third_argument_x)) (Arg X=(PathExpr Path=fourth_x))])) (ExprStmt X=(IndexExpr X=(CallExpr Fun=(SelectExpr X=(CallExpr Fun=(SelectExpr X=(PathExpr Path=a) Name=b) Args=[(Arg X=(PathExpr Path=c))]) Name=d) Args=[(Arg X=(PathExpr Path=first_long_argument_name)) (Arg X=(PathExpr Path=second_long_argument_name)) (Arg X=(PathExpr Path=third_long_argument_name_xyzw)) (Arg X=(PathExpr Path=more_x))]) Index=(PathExpr Path=i)))]))
+== fmt
+fn f() {
+    outer_function(
+        inner_function_call(first_argument, second_argument),
+        third_argument_x,
+        fourth_x
+    );
+    a
+        .b(c)
+        .d(
+            first_long_argument_name,
+            second_long_argument_name,
+            third_long_argument_name_xyzw,
+            more_x
+        )
+        [i];
+}

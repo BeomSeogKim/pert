@@ -1,0 +1,8 @@
+/// documented
+@test
+
+@bench(n = 1)
+fn t(cb: @noalloc fn()) {}
+@repr(C) struct P {
+    x: u8,
+}

@@ -1,0 +1,9 @@
+/// attached run
+/// second line
+fn f() {}
+
+/// detached
+
+/// attached to g
+@test
+fn g() {}

@@ -1,0 +1,29 @@
+== tree
+(FnDecl Name=f Params=[(Param Name=buf Mode=write Type=(NamedType Path=Buffer))] Result=(NamedType Path=u8) Body=(Block Stmts=[(LetStmt Name=a Value=1) (LetStmt Name=b Type=(NamedType Path=u8) Value=2) (LetStmt Var=true Name=c Type=(NamedType Path=u8) Value=(PathExpr Path=a)) (AssignStmt Op== Target=(PathExpr Path=c) Value=3) (AssignStmt Op=+= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=-= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=*= Target=(PathExpr Path=c) Value=2) (AssignStmt Op=/= Target=(PathExpr Path=c) Value=2) (AssignStmt Op=%= Target=(PathExpr Path=c) Value=2) (AssignStmt Op=<<= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=>>= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=&= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=^= Target=(PathExpr Path=c) Value=1) (AssignStmt Op=|= Target=(PathExpr Path=c) Value=1) (AssignStmt Op== Target=(IndexExpr X=(SelectExpr X=(PathExpr Path=buf) Name=bytes) Index=0) Value=(PathExpr Path=c)) (AssignStmt Op== Target=(SelectExpr X=(ParenExpr X=(PathExpr Path=buf)) Name=len) Value=0) (DiscardStmt Value=(CallExpr Fun=(PathExpr Path=g))) (ExprStmt X=(CallExpr Fun=(PathExpr Path=g))) (WhileStmt Cond=true Body=(Block Stmts=[(BreakStmt) (ContinueStmt)])) (ReturnStmt Value=(PathExpr Path=c)) (ReturnStmt)]))
+== fmt
+fn f(buf: write Buffer) -> u8 {
+    let a = 1;
+    let b: u8 = 2;
+    var c: u8 = a;
+    c = 3;
+    c += 1;
+    c -= 1;
+    c *= 2;
+    c /= 2;
+    c %= 2;
+    c <<= 1;
+    c >>= 1;
+    c &= 1;
+    c ^= 1;
+    c |= 1;
+    buf.bytes[0] = c;
+    (buf).len = 0;
+    _ = g();
+    g();
+    while true {
+        break;
+        continue;
+    }
+    return c;
+    return;
+}

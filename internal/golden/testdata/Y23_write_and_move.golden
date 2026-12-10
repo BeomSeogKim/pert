@@ -1,0 +1,7 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=g) Args=[(Arg Write=true X=(PathExpr Path=a)) (Arg Write=true X=(IndexExpr X=(SelectExpr X=(PathExpr Path=a) Name=b) Index=(PathExpr Path=i))) (Arg Write=true X=(SelectExpr X=(ParenExpr X=(PathExpr Path=a)) Name=c)) (Arg Write=true X=(IndexExpr X=(PathExpr Path=a))) (Arg X=(PathExpr Path=b))])) (ExprStmt X=(CallExpr Fun=(PathExpr Path=h) Args=[(Arg X=(MoveExpr Place=(PathExpr Path=a))) (Arg X=(MoveExpr Place=(SelectExpr X=(PathExpr Path=a) Name=b))) (Arg X=(MoveExpr Place=(ParenExpr X=(PathExpr Path=a))))]))]))
+== fmt
+fn f() {
+    g(write a, write a.b[i], write (a).c, write a[..], b);
+    h(move(a), move(a.b), move((a)));
+}

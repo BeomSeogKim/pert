@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0006 21..24 "h()" write operand is not a place

@@ -1,0 +1,2 @@
+== diagnostics
+SYN.0008 50..51 "}" split or spawn statement lacks "else", found "}"

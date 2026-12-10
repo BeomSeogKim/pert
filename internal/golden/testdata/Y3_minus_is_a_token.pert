@@ -1,0 +1,3 @@
+const a: i8 = -128i8;
+const b: i32 = - 1;
+const c: f64 = -1.5e-3;

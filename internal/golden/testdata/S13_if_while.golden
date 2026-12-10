@@ -1,0 +1,19 @@
+== tree
+(FnDecl Name=f Body=(Block Stmts=[(IfStmt Cond=(PathExpr Path=a) Then=(Block)) (IfStmt Cond=(PathExpr Path=a) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=x)))]) Else=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=y)))])) (IfStmt Cond=(PathExpr Path=a) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=x)))]) Else=(IfStmt Cond=(PathExpr Path=b) Then=(Block Stmts=[(ExprStmt X=(CallExpr Fun=(PathExpr Path=y)))]) Else=(IfStmt Cond=(PathExpr Path=c) Then=(Block) Else=(Block)))) (WhileStmt Cond=(BinaryExpr Op=< X=(PathExpr Path=i) Y=(PathExpr Path=n)) Body=(Block Stmts=[(AssignStmt Op=+= Target=(PathExpr Path=i) Value=1)]))]))
+== fmt
+fn f() {
+    if a {}
+    if a {
+        x();
+    } else {
+        y();
+    }
+    if a {
+        x();
+    } else if b {
+        y();
+    } else if c {} else {}
+    while i < n {
+        i += 1;
+    }
+}
