@@ -5,9 +5,10 @@ to this file; edit `AGENTS.md` only.
 
 ## Status
 
-Pre-implementation: no compiler. `README.md` says what Pert is. `spec/`
-holds the specification, with the status Draft; `spec/README.md` says how to
-read it and what is still open.
+Implementation started: the stage-0 compiler is a Go module at the root of
+this repository (`cmd/pert`, `internal/...`); it does nothing useful yet.
+`README.md` says what Pert is. `spec/` holds the specification, with the
+status Draft; `spec/README.md` says how to read it and what is still open.
 
 `spec/` is the source of the rules: a rule is changed by editing its chapter
 here, and nowhere else. The rules were first agreed in a design record
@@ -53,4 +54,13 @@ English throughout. Official documents are formal:
   identifier and diagnostic code defined once, every reference and link
   resolved, no drafting mark and no local path. It must exit 0.
 
-There is no compiler yet. Add its check command here with the first code.
+- `gofmt -l .` prints nothing, and `go vet ./... && go test ./...` passes.
+  Golden files under `testdata/` are rewritten with `go test ./... -update`;
+  review their diff before committing.
+
+## Code
+
+- Go standard library only, unless the owner approves a dependency.
+- A comment cites the provisions it implements by identifier (for example
+  `// D13`); a gap or a contradiction in `spec/` is reported, never settled
+  in code by guessing.

@@ -1,0 +1,48 @@
+// Command pert is the Pert toolchain (X27).
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"pert/internal/result"
+)
+
+var commands = map[string]bool{
+	"plan": true, "check": true, "build": true, "run": true, "test": true,
+	"bench": true, "fmt": true, "query": true, "explain": true, "guide": true,
+}
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	jsonOut := false
+	var rest []string
+	for _, a := range args {
+		if a == "--json" {
+			jsonOut = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	var r *result.Result
+	switch {
+	case len(rest) == 0 || !commands[rest[0]]:
+		r = result.New("", rest, "invalid_invocation")
+		r.Command = r.PlanID // unavailable: not a command
+		r.Outcome = "invalid_invocation"
+	default:
+		// No command is implemented yet.
+		r = result.New(rest[0], rest[1:], "internal_failure")
+	}
+	if jsonOut {
+		if err := r.WriteJSON(os.Stdout); err != nil {
+			return 3
+		}
+	} else {
+		fmt.Printf("result %s %v %s\n", r.Schema, r.Command, r.Outcome)
+	}
+	return result.ExitStatus(r.Outcome)
+}
