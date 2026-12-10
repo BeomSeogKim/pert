@@ -77,7 +77,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())
 		}
 		b := builder{
-			info: prog.Info, fn: fn,
+			info: prog.Info, fn: fn, target: target,
 			addressed: make(map[check.Object]bool),
 			bindings:  make(map[check.Object]binding),
 		}
@@ -135,6 +135,7 @@ type binding struct {
 type builder struct {
 	info      *check.Info
 	fn        *ir.Func
+	target    string // the G1 target ID that the pinned constants take (G8)
 	current   *ir.Block
 	nextValue int
 	bindings  map[check.Object]binding

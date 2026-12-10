@@ -19,6 +19,10 @@ import (
 
 const darwinARM64 = "aarch64-apple-darwin"
 
+// G3: stage 0 builds for arm64 macOS only; every other v0 target is a
+// specification and check target.
+func buildable(target string) bool { return target == darwinARM64 }
+
 // buildProduct runs the later stages of one product and returns its A25
 // record when its link is ok (V31), or the occurrence that stopped it.
 func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product plan.Product, config string, stages *result.Stages) (*result.Product, *diag.Occurrence) {

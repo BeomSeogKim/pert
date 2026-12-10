@@ -35,6 +35,8 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 			return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: obj.Variant.Index}, t, e.Sp)
 		case *check.Const:
 			return b.constRef(obj, e.Sp)
+		case *check.TargetConst:
+			return b.targetConst(obj, e.Sp)
 		default:
 			b.unsupported(e.Sp, "value reference %q", e.Path.Segs[len(e.Path.Segs)-1].Name)
 		}
@@ -170,11 +172,35 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 				continue
 			case *check.VariantObj:
 				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: ref.Variant.Index}, t, site)
+			case *check.TargetConst:
+				return b.targetConst(ref, site)
 			}
 		}
 		b.unsupported(site, "initializer of constant %s", obj.Name())
 		return nil
 	}
+}
+
+// targetValues gives the G27 values of target::os, target::arch and
+// target::abi for each v0 target of G1, in that order.
+var targetValues = map[string][3]string{
+	"aarch64-apple-darwin":     {"Macos", "Aarch64", "Darwin"},
+	"x86_64-unknown-linux-gnu": {"Linux", "X86_64", "Gnu"},
+	"x86_64-pc-windows-msvc":   {"Windows", "X86_64", "Msvc"},
+}
+
+// G8, G27: a pinned target constant is the variant of the target being
+// lowered.
+func (b *builder) targetConst(obj *check.TargetConst, site source.Span) *ir.Value {
+	if values, ok := targetValues[b.target]; ok {
+		for _, v := range obj.Type.Obj.Variants {
+			if v.Name == values[obj.Index] {
+				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: v.Index}, obj.Type, site)
+			}
+		}
+	}
+	b.unsupported(site, "%s for target %q", obj.Name(), b.target)
+	return nil
 }
 
 // T17, K12: a layout query is a usize constant of the target; every v0

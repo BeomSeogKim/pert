@@ -73,7 +73,12 @@ func Build(dir string, args []string) *result.Result {
 		for _, target := range targets {
 			for _, product := range products {
 				t := c.buildTarget(target.ID, product.Name, reason)
-				if outcome == "satisfied" && len(missingEntries) == 0 {
+				if outcome == "satisfied" && len(missingEntries) == 0 && !buildable(target.ID) {
+					// G3, V13: a check target is checked and not built.
+					notRequested := result.Stage{Outcome: "not_requested", Artifact: unavailable("not_requested")}
+					t.Build = unavailable("not_requested")
+					t.Stages.Emit, t.Stages.Link, t.Stages.Exec = notRequested, notRequested, notRequested
+				} else if outcome == "satisfied" && len(missingEntries) == 0 {
 					record, d := c.buildProduct(c.program, target, product, config, &t.Stages)
 					if record != nil {
 						evidence.Products = append(evidence.Products, *record)
