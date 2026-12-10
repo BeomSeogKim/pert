@@ -2,6 +2,7 @@
 package diag
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"pert/internal/source"
@@ -32,7 +33,20 @@ func FromSource(s source.Span) Span {
 }
 
 func (s Span) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]any{s.Path, s.Start, s.End})
+	return marshal([]any{s.Path, s.Start, s.End})
+}
+
+// marshal is json.Marshal without HTML escaping: an encoder that escapes
+// HTML still escapes this output, and one that does not (the text form of
+// V26) keeps it verbatim.
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // Related is a [role, span] pair.
@@ -42,7 +56,7 @@ type Related struct {
 }
 
 func (r Related) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]any{r.Role, r.Span})
+	return marshal([]any{r.Role, r.Span})
 }
 
 // Occurrence is one diagnostic occurrence. Field order is the key order of
