@@ -1,6 +1,7 @@
 package lower
 
 import (
+	"fmt"
 	"strings"
 
 	"pert/internal/check"
@@ -249,7 +250,13 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 			dispatch.Values = append(dispatch.Values, key)
 			dispatch.Cases = append(dispatch.Cases, b.current)
 		case *syntax.VariantPat:
-			v := b.use(p.Head).(*check.VariantObj)
+			v, ok := b.use(p.Head).(*check.VariantObj)
+			if !ok {
+				// S16, D22: Bodies rejects a head that names no variant, so
+				// one reaching lowering is an internal failure, not a panic.
+				b.err = fmt.Errorf("%s: lowering: pattern head names no variant", p.Sp.At())
+				return nil
+			}
 			dispatch.Values = append(dispatch.Values, uint64(v.Variant.Index))
 			dispatch.Cases = append(dispatch.Cases, b.current)
 			for _, id := range p.Bindings {

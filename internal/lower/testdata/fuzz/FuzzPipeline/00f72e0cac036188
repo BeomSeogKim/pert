@@ -1,0 +1,2 @@
+go test fuzz v1
+string("fn A()->usize{return match target::os{A::A=>0,target::Os::Macos=>0};}")

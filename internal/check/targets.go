@@ -17,7 +17,9 @@ var targetValues = map[string][3]string{
 // targetArms is what G10 excludes from one target's checking: the arm
 // nodes, keyed as the walkers meet them (the then *syntax.Block and the
 // else syntax.Stmt of an IfStmt, the Then and Else syntax.Expr of an
-// IfExpr, a *syntax.StmtArm or *syntax.ValueArm), and their spans.
+// IfExpr, a *syntax.StmtArm or *syntax.ValueArm), and the spans of their
+// bodies: the patterns of a match arm are checked on every target that
+// checks the match, since coverage (S16, S17) uses all of them.
 type targetArms struct {
 	nodes map[any]bool
 	spans []source.Span
@@ -142,11 +144,14 @@ func (prog *Program) walkArms(target string) *armWalk {
 	return w
 }
 
-func (w *armWalk) arm(node any, span source.Span, excluded bool, visit func()) {
+// arm records the arm node with span, its whole parsed extent for F13,
+// and excludes it when excluded; body is the extent whose findings the
+// exclusion drops (G9).
+func (w *armWalk) arm(node any, span, body source.Span, excluded bool, visit func()) {
 	w.arms = append(w.arms, armSite{node, span})
 	if excluded {
 		w.excluded.nodes[node] = true
-		w.excluded.spans = append(w.excluded.spans, span)
+		w.excluded.spans = append(w.excluded.spans, body)
 		return
 	}
 	visit()
@@ -366,9 +371,9 @@ func (w *armWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.IfStmt:
 		w.expr(s.Cond)
 		value, ok := w.condition(s.Cond)
-		w.arm(s.Then, s.Then.Sp, ok && !value, func() { w.block(s.Then) })
+		w.arm(s.Then, s.Then.Sp, s.Then.Sp, ok && !value, func() { w.block(s.Then) })
 		if s.Else != nil {
-			w.arm(s.Else, stmtSpan(s.Else), ok && value, func() { w.stmt(s.Else) })
+			w.arm(s.Else, stmtSpan(s.Else), stmtSpan(s.Else), ok && value, func() { w.stmt(s.Else) })
 		} else if ok && value {
 			w.excluded.nodes[implicitElse{s}] = true
 		}
@@ -387,7 +392,7 @@ func (w *armWalk) stmt(stmt syntax.Stmt) {
 		}
 		selected := w.subject(s.Subject, pats)
 		for i, arm := range s.Arms {
-			w.arm(arm, arm.Sp, selected >= 0 && i != selected, func() { w.block(arm.Body) })
+			w.arm(arm, arm.Sp, arm.Body.Sp, selected >= 0 && i != selected, func() { w.block(arm.Body) })
 		}
 	case *syntax.SplitStmt:
 		w.expr(s.Place)
@@ -459,9 +464,9 @@ func (w *armWalk) expr(expr syntax.Expr) {
 	case *syntax.IfExpr:
 		w.expr(e.Cond)
 		value, ok := w.condition(e.Cond)
-		w.arm(e.Then, bodySpan(e.Then), ok && !value, func() { w.expr(e.Then) })
+		w.arm(e.Then, bodySpan(e.Then), bodySpan(e.Then), ok && !value, func() { w.expr(e.Then) })
 		if e.Else != nil {
-			w.arm(e.Else, bodySpan(e.Else), ok && value, func() { w.expr(e.Else) })
+			w.arm(e.Else, bodySpan(e.Else), bodySpan(e.Else), ok && value, func() { w.expr(e.Else) })
 		}
 	case *syntax.MatchExpr:
 		w.expr(e.Subject)
@@ -471,7 +476,7 @@ func (w *armWalk) expr(expr syntax.Expr) {
 		}
 		selected := w.subject(e.Subject, pats)
 		for i, arm := range e.Arms {
-			w.arm(arm, arm.Sp, selected >= 0 && i != selected, func() { w.expr(arm.Value) })
+			w.arm(arm, arm.Sp, bodySpan(arm.Value), selected >= 0 && i != selected, func() { w.expr(arm.Value) })
 		}
 	case *syntax.ArmReturn:
 		w.expr(e.Value)

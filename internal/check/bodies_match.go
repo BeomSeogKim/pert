@@ -98,8 +98,13 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, sp source.
 		return
 	case *syntax.VariantPat:
 		at = pat.Sp
-		v, _ := c.use(pat.Head).(*VariantObj)
-		if v != nil && multiPayload(v) {
+		// S16: a head that resolves to no variant (a constant, a type, a
+		// function) is TYPE.0023; one without a binding is NAME.0001.
+		obj := c.use(pat.Head)
+		v, _ := obj.(*VariantObj)
+		if obj != nil && v == nil {
+			c.report("TYPE.0023", pat.Sp, "pattern head names no variant")
+		} else if v != nil && multiPayload(v) {
 			c.unsupported(pat.Sp, "pattern with multiple payloads")
 		} else if p.subject != invalid && p.subject != bodyNever && v != nil {
 			payload, same := variantPayload(v, p.subject)
