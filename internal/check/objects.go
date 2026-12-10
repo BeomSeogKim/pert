@@ -15,6 +15,11 @@ type Program struct {
 	Info     *Info
 
 	failedDecls map[syntax.Decl]bool
+	// G9, D21, P24: failures of findings that carry a target, by target ID.
+	targetFailedDecls map[string]map[syntax.Decl]bool
+	// G10: the arms excluded from each declared target's checking, by
+	// target ID; set by SelectTargetArms.
+	excludedArms map[string]targetArms
 }
 
 // Package is one package: its unique local name (S20) and its modules in
@@ -107,6 +112,14 @@ type ModuleObj struct {
 	Builtin string  // "target" or "thread" for a built-in module
 }
 
+// TargetConst is a pinned target constant `target::os`, `target::arch`
+// or `target::abi` (G8, G27).
+type TargetConst struct {
+	Ident string // "target::os", "target::arch" or "target::abi"
+	Index int    // the component of a G1 target ID: 0 OS, 1 architecture, 2 ABI
+	Type  *types.Named
+}
+
 // BuiltinKind classifies a prelude name (B3).
 type BuiltinKind int
 
@@ -121,14 +134,15 @@ type Builtin struct {
 	Kind  BuiltinKind
 }
 
-func (o *Func) Name() string       { return o.Ident.Name }
-func (o *Const) Name() string      { return o.Ident.Name }
-func (o *TypeObj) Name() string    { return o.Ident.Name }
-func (o *VariantObj) Name() string { return o.Variant.Name }
-func (o *Local) Name() string      { return o.Ident.Name }
-func (o *Param) Name() string      { return o.Ident.Name }
-func (o *ModuleObj) Name() string  { return o.Bound }
-func (o *Builtin) Name() string    { return o.Ident }
+func (o *Func) Name() string        { return o.Ident.Name }
+func (o *Const) Name() string       { return o.Ident.Name }
+func (o *TypeObj) Name() string     { return o.Ident.Name }
+func (o *VariantObj) Name() string  { return o.Variant.Name }
+func (o *Local) Name() string       { return o.Ident.Name }
+func (o *Param) Name() string       { return o.Ident.Name }
+func (o *ModuleObj) Name() string   { return o.Bound }
+func (o *Builtin) Name() string     { return o.Ident }
+func (o *TargetConst) Name() string { return o.Ident }
 
 func (o *Func) Span() source.Span    { return o.Ident.Sp }
 func (o *Const) Span() source.Span   { return o.Ident.Sp }
@@ -139,10 +153,11 @@ func (o *VariantObj) Span() source.Span {
 	}
 	return o.Ident.Sp
 }
-func (o *Local) Span() source.Span     { return o.Ident.Sp }
-func (o *Param) Span() source.Span     { return o.Ident.Sp }
-func (o *ModuleObj) Span() source.Span { return source.Span{} }
-func (o *Builtin) Span() source.Span   { return source.Span{} }
+func (o *Local) Span() source.Span       { return o.Ident.Sp }
+func (o *Param) Span() source.Span       { return o.Ident.Sp }
+func (o *ModuleObj) Span() source.Span   { return source.Span{} }
+func (o *Builtin) Span() source.Span     { return source.Span{} }
+func (o *TargetConst) Span() source.Span { return source.Span{} }
 
 // Scope maps names to objects; lookup walks to the parent.
 type Scope struct {

@@ -1,0 +1,21 @@
+{
+  "schema": "1.0",
+  "toolchains": {
+    "test": {
+      "version": "0",
+      "components": {
+        "compiler": "sha256:a83af331d1ed3055cfb2ddf9247fbfd549d6a72fce2bcae85118d07da65a47b4"
+      }
+    }
+  },
+  "targets": {
+    "aarch64-apple-darwin": {
+      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+    }
+  },
+  "dependencies": {},
+  "bindings": {}
+}

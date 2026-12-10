@@ -7,9 +7,10 @@ import (
 
 // C3: the stage-0 subset uses resolved syntax before typed IR is available.
 type noallocWalk struct {
-	node   *noallocNode
-	info   *Info
-	byFunc map[*Func]*noallocNode
+	node     *noallocNode
+	info     *Info
+	byFunc   map[*Func]*noallocNode
+	excluded map[any]bool // G10, C3: arms excluded from the target's checking
 }
 
 func (w *noallocWalk) body() {
@@ -181,8 +182,12 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 		w.expr(s.Value)
 	case *syntax.IfStmt:
 		w.expr(s.Cond)
-		w.block(s.Then)
-		w.stmt(s.Else)
+		if !w.excluded[s.Then] {
+			w.block(s.Then)
+		}
+		if s.Else == nil || !w.excluded[s.Else] {
+			w.stmt(s.Else)
+		}
 	case *syntax.WhileStmt:
 		w.expr(s.Cond)
 		w.block(s.Body)
@@ -193,7 +198,9 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.MatchStmt:
 		w.expr(s.Subject)
 		for _, arm := range s.Arms {
-			w.block(arm.Body)
+			if !w.excluded[arm] {
+				w.block(arm.Body)
+			}
 		}
 	case *syntax.SplitStmt:
 		w.expr(s.Place)
@@ -282,12 +289,18 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 		w.expr(e.Place)
 	case *syntax.IfExpr:
 		w.expr(e.Cond)
-		w.expr(e.Then)
-		w.expr(e.Else)
+		if !w.excluded[e.Then] {
+			w.expr(e.Then)
+		}
+		if e.Else == nil || !w.excluded[e.Else] {
+			w.expr(e.Else)
+		}
 	case *syntax.MatchExpr:
 		w.expr(e.Subject)
 		for _, arm := range e.Arms {
-			w.expr(arm.Value)
+			if !w.excluded[arm] {
+				w.expr(arm.Value)
+			}
 		}
 	case *syntax.ArmReturn:
 		w.expr(e.Value)

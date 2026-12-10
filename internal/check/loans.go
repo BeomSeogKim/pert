@@ -12,7 +12,9 @@ import (
 )
 
 // Loans checks origin contracts and live loans after body type checking.
-func Loans(prog *Program) []diag.Occurrence {
+func Loans(prog *Program) []diag.Occurrence { return loansFor(prog, "") }
+
+func loansFor(prog *Program, target string) []diag.Occurrence {
 	contracts := loanContracts{
 		info: prog.Info, byFn: make(map[*types.Func]loanContract), seen: make(map[syntax.Type]bool),
 	}
@@ -39,7 +41,7 @@ func Loans(prog *Program) []diag.Occurrence {
 	}
 	ds := contracts.ds
 	for _, f := range functions {
-		c := newLoanWalk(&contracts, f)
+		c := newLoanWalk(&contracts, f, prog.excludedArms[target].nodes)
 		if c != nil {
 			ds = append(ds, c.check()...)
 		}

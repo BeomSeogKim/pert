@@ -10,9 +10,27 @@ import (
 )
 
 // RecordCheckFailures records the declarations whose primary semantic errors
-// make their evidence incomplete (D3, D6, D21, P24).
+// make their evidence incomplete (D3, D6, D21, P24). An error without a
+// target applies to every target; one with a target only to that target (G9).
 func (prog *Program) RecordCheckFailures(findings []diag.Occurrence) {
-	prog.failedDecls = nil
+	byTarget := make(map[string][]diag.Occurrence)
+	for _, d := range findings {
+		byTarget[d.Target] = append(byTarget[d.Target], d)
+	}
+	prog.failedDecls = prog.failedDeclsOf(byTarget[""])
+	prog.targetFailedDecls = make(map[string]map[syntax.Decl]bool)
+	for target, ds := range byTarget {
+		if target != "" {
+			prog.targetFailedDecls[target] = prog.failedDeclsOf(ds)
+		}
+	}
+}
+
+func (prog *Program) declFailed(target string, decl syntax.Decl) bool {
+	return prog.failedDecls[decl] || prog.targetFailedDecls[target][decl]
+}
+
+func (prog *Program) failedDeclsOf(findings []diag.Occurrence) map[syntax.Decl]bool {
 	byPath := make(map[string][]diag.Span)
 	for _, d := range findings {
 		if span, ok := d.Span.(diag.Span); ok && d.Sev == diag.Error {
@@ -20,9 +38,9 @@ func (prog *Program) RecordCheckFailures(findings []diag.Occurrence) {
 		}
 	}
 	if len(byPath) == 0 {
-		return
+		return nil
 	}
-	prog.failedDecls = make(map[syntax.Decl]bool)
+	failed := make(map[syntax.Decl]bool)
 	for _, spans := range byPath {
 		slices.SortFunc(spans, func(a, b diag.Span) int { return cmp.Compare(a.Start, b.Start) })
 	}
@@ -45,13 +63,14 @@ func (prog *Program) RecordCheckFailures(findings []diag.Occurrence) {
 						break
 					}
 					if primary.End <= span.End {
-						prog.failedDecls[decl] = true
+						failed[decl] = true
 						break
 					}
 				}
 			}
 		}
 	}
+	return failed
 }
 
 // P11: imports have their own table and are not Decl subjects.

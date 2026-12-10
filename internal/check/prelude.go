@@ -1,6 +1,8 @@
 package check
 
 import (
+	"strings"
+
 	"pert/internal/syntax"
 	"pert/internal/types"
 )
@@ -60,6 +62,11 @@ func Prelude() *Scope {
 			Ident: &syntax.Ident{Name: enum.Name},
 			Named: &types.Named{Obj: enum},
 		}
+	}
+	// G8, G27: the pinned target constants have the target enum types.
+	for i, name := range []string{"os", "arch", "abi"} {
+		enum := scope.Names["target::"+strings.ToUpper(name[:1])+name[1:]].(*TypeObj)
+		scope.Names["target::"+name] = &TargetConst{Ident: "target::" + name, Index: i, Type: enum.Named}
 	}
 	return scope
 }

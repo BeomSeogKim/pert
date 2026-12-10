@@ -59,10 +59,21 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			c.argument(arg, mode)
 		}
 	case *syntax.IfExpr:
-		c.branch(e.Cond, func() { c.expr(e.Then, use) }, func() { c.expr(e.Else, use) })
+		c.branch(e.Cond, func() {
+			if !c.armExcluded(e.Then) {
+				c.expr(e.Then, use)
+			}
+		}, func() {
+			if e.Else == nil || !c.armExcluded(e.Else) {
+				c.expr(e.Else, use)
+			}
+		})
 	case *syntax.MatchExpr:
 		c.match(e.Subject, len(e.Arms), func(i int, borrowed bool) {
 			arm := e.Arms[i]
+			if c.armExcluded(arm) {
+				return
+			}
 			c.matchArm(arm.Pats, borrowed, func() { c.expr(arm.Value, use) })
 		})
 	case *syntax.ArmReturn:

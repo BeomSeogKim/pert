@@ -65,7 +65,9 @@ type noallocCall struct {
 
 // Noalloc computes every root-package function's status after Collect and
 // Resolve. It reports COST.0001 and COST.0002 for failed @noalloc promises.
-func Noalloc(prog *Program) ([]NoallocResult, []diag.Occurrence) {
+func Noalloc(prog *Program) ([]NoallocResult, []diag.Occurrence) { return noallocFor(prog, "") }
+
+func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrence) {
 	var nodes, roots []*noallocNode
 	byFunc := map[*Func]*noallocNode{}
 	for i, pkg := range prog.Packages {
@@ -93,11 +95,11 @@ func Noalloc(prog *Program) ([]NoallocResult, []diag.Occurrence) {
 		}
 	}
 	for _, node := range nodes {
-		if prog.failedDecls[node.fn.Decl] {
+		if prog.declFailed(target, node.fn.Decl) {
 			node.sites = []noallocSite{{span: node.span, status: noallocFailedPremise}}
 			continue
 		}
-		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc}
+		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes}
 		walk.body()
 	}
 	propagateNoalloc(nodes)

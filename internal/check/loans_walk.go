@@ -26,6 +26,16 @@ type loanWalk struct {
 		code string
 		span source.Span
 	}]bool
+	excluded map[any]bool // G10: arms excluded from the target's checking
+}
+
+// armExcluded marks the edge into an arm that G10 excludes as unreachable.
+func (c *loanWalk) armExcluded(arm any) bool {
+	if c.excluded[arm] {
+		c.tails = nil
+		return true
+	}
+	return false
 }
 
 type loanLoop struct {
@@ -33,14 +43,14 @@ type loanLoop struct {
 	breaks      []int
 }
 
-func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl) *loanWalk {
+func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl, excluded map[any]bool) *loanWalk {
 	fn, _ := contracts.info.Defs[f.Name].(*Func)
 	if fn == nil || fn.Type == nil {
 		return nil
 	}
 	c := &loanWalk{
 		loanContracts: contracts, contract: contracts.byFn[fn.Type], result: fn.Type.Result,
-		objects: make(map[Object]loanSlot),
+		objects: make(map[Object]loanSlot), excluded: excluded,
 		reported: make(map[struct {
 			code string
 			span source.Span
@@ -163,11 +173,22 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 		c.expr(s.X, false)
 		at = s.Sp
 	case *syntax.IfStmt:
-		c.branch(s.Cond, func() { c.block(s.Then) }, func() { c.stmt(s.Else) })
+		c.branch(s.Cond, func() {
+			if !c.armExcluded(s.Then) {
+				c.block(s.Then)
+			}
+		}, func() {
+			if s.Else == nil && !c.armExcluded(implicitElse{s}) || s.Else != nil && !c.armExcluded(s.Else) {
+				c.stmt(s.Else)
+			}
+		})
 		at = s.Sp
 	case *syntax.MatchStmt:
 		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, subject loanSlot) {
 			arm := s.Arms[i]
+			if c.armExcluded(arm) {
+				return
+			}
 			c.arm(arm.Pats, subject, arm.Sp, func() { c.block(arm.Body) })
 		})
 		at = s.Sp

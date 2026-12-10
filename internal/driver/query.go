@@ -525,9 +525,10 @@ func (q *queryRun) calleeAt() (string, []queryRow) {
 }
 
 // noallocWitness returns the P13 status of a function with the ordered
-// witness of D2 and C10 that check.Noalloc chose for it.
+// witness of D2 and C10 that check.Noalloc chose for it on the queried
+// target (G9, G10).
 func (q *queryRun) noallocWitness(d facts.Decl, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
-	results, _ := check.Noalloc(q.c.program)
+	results, _ := check.NoallocTarget(q.c.program, q.target)
 	for _, res := range results {
 		if res.Func.Module.Path+"::"+res.Func.Name() != d.ID {
 			continue

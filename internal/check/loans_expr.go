@@ -67,12 +67,21 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 			c.call(e.Sp, e.Args, &types.Func{Params: params}, b, 0, c.info.Types[e], out)
 		}
 	case *syntax.IfExpr:
-		c.branch(e.Cond,
-			func() { c.copyExpr(out, e.Then, placeOnly) },
-			func() { c.copyExpr(out, e.Else, placeOnly) })
+		c.branch(e.Cond, func() {
+			if !c.armExcluded(e.Then) {
+				c.copyExpr(out, e.Then, placeOnly)
+			}
+		}, func() {
+			if e.Else == nil || !c.armExcluded(e.Else) {
+				c.copyExpr(out, e.Else, placeOnly)
+			}
+		})
 	case *syntax.MatchExpr:
 		c.match(e.Subject, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, subject loanSlot) {
 			arm := e.Arms[i]
+			if c.armExcluded(arm) {
+				return
+			}
 			c.arm(arm.Pats, subject, arm.Sp, func() { c.copyExpr(out, arm.Value, placeOnly) })
 		})
 	case *syntax.ArmReturn:

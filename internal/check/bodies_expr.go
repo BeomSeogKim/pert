@@ -144,6 +144,8 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 		}
 		_, result := c.variantTypes(o, want, nil, e.Sp)
 		return result
+	case *TargetConst:
+		return o.Type // G8, G27
 	case *Builtin:
 		return c.unsupported(e.Sp, "bare builtin in value position")
 	case *TypeObj, *ModuleObj:

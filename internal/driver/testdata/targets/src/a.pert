@@ -1,0 +1,15 @@
+fn line_ending_width() -> usize {
+    return match target::os {
+        target::Os::Windows => 2,
+        target::Os::Linux => 1,
+        target::Os::Macos => 1
+    };
+}
+
+fn flag() -> u8 {
+    if target::os == target::Os::Linux {
+        let wrong: u8 = true;
+        return wrong;
+    }
+    return 0;
+}

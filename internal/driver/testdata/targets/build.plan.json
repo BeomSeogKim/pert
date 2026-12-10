@@ -1,0 +1,6 @@
+{
+  "schema": "1.0",
+  "package": "app",
+  "targets": [{"id": "aarch64-apple-darwin"}, {"id": "x86_64-unknown-linux-gnu"}],
+  "toolchain": "test"
+}

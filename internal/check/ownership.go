@@ -12,7 +12,9 @@ import (
 
 // Ownership checks moves, initialization and parameter modes of every
 // body after Bodies, for the subset Bodies accepts.
-func Ownership(prog *Program) []diag.Occurrence {
+func Ownership(prog *Program) []diag.Occurrence { return ownershipFor(prog, "") }
+
+func ownershipFor(prog *Program, target string) []diag.Occurrence {
 	var ds []diag.Occurrence
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
@@ -26,6 +28,7 @@ func Ownership(prog *Program) []diag.Occurrence {
 					info:     prog.Info,
 					state:    make(ownershipState),
 					borrowed: make(map[Object]bool),
+					excluded: prog.excludedArms[target].nodes,
 				}
 				for _, p := range fn.Params {
 					obj, ok := c.info.Defs[p.Name].(*Param)
@@ -85,6 +88,16 @@ type ownershipChecker struct {
 	loop        *ownershipLoop
 	solvingLoop bool
 	diagnostics []diag.Occurrence
+	excluded    map[any]bool // G10: arms excluded from the target's checking
+}
+
+// armExcluded marks the edge into an arm that G10 excludes as unreachable.
+func (c *ownershipChecker) armExcluded(arm any) bool {
+	if c.excluded[arm] {
+		c.state = nil
+		return true
+	}
+	return false
 }
 
 func (c *ownershipChecker) report(code string, span source.Span, message string) {
@@ -134,10 +147,21 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 	case *syntax.ExprStmt:
 		c.expr(s.X, ownershipRead)
 	case *syntax.IfStmt:
-		c.branch(s.Cond, func() { c.block(s.Then) }, func() { c.stmt(s.Else) })
+		c.branch(s.Cond, func() {
+			if !c.armExcluded(s.Then) {
+				c.block(s.Then)
+			}
+		}, func() {
+			if s.Else == nil && !c.armExcluded(implicitElse{s}) || s.Else != nil && !c.armExcluded(s.Else) {
+				c.stmt(s.Else)
+			}
+		})
 	case *syntax.MatchStmt:
 		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) {
 			arm := s.Arms[i]
+			if c.armExcluded(arm) {
+				return
+			}
 			c.matchArm(arm.Pats, borrowed, func() { c.block(arm.Body) })
 		})
 	case *syntax.ForStmt:

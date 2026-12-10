@@ -1,0 +1,15 @@
+result 1.0 check violated
+plan	id="sha256:4509a1570af75de0f2d7132e4e4937e43f0f539c21f587b1f742bd479e476652"	inputs="sha256:6bc7af3b6955f607054c034e1a065bed4531cd7eb1b9d5e3a696054c5c876768"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["ok",{"unavailable":"not_observable"}]	emit=["not_requested",{"unavailable":"not_requested"}]	link=["not_requested",{"unavailable":"not_requested"}]	exec=["not_requested",{"unavailable":"not_requested"}]
+target	target="x86_64-unknown-linux-gnu"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="TYPE.0001"	targets=["x86_64-unknown-linux-gnu"]	at="app/src/a.pert:11:25"	span=["app/src/a.pert",254,258]	msg="expected u8, found bool"	id=["occ:sha256:2c61bc2759477e7e91b3398613da5994a0549606c639e17623ca0604e3ed768c"]
+diag	code="TARGET.0002"	sev="report"	targets=["aarch64-apple-darwin","x86_64-unknown-linux-gnu"]	at="app/src/a.pert:3:9"	span=["app/src/a.pert",72,96]	msg="arm is checked on no declared target"	id=["occ:sha256:5b8c16c4ecacdf10ae77a71c0c7a5f9d9a93e423b19f6e23793e1fb7e5f9b5a9","occ:sha256:258e00308e6055b542a7415b7c93fe3dd1dbe0e537b2d685089ee6184cf5f41f"]
+time	stage="check"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="verify"	ms=0
+end	complete=true	errors=1	reports=2	omitted=0

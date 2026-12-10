@@ -52,6 +52,7 @@ type bodyChecker struct {
 	ptrBits int
 	result  types.Type
 	loops   int
+	target  string // G10, I19: the target whose constants evaluation reads, or ""
 }
 
 var (

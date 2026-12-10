@@ -23,13 +23,24 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 	ds = append(ds, check.DeclTypes(prog)...)
 	ds = append(ds, check.Authority(prog)...)
 	ds = append(ds, checkBodies(prog)...)
-	ds = append(ds, check.Ownership(prog)...)
-	ds = append(ds, check.Loans(prog)...)
-	ds = check.Cascades(ds) // D6, Q2: report each problem once.
+	// G9, G10, F13: each target checks the arms its constants select, and
+	// a finding inside an arm a target excludes is not that target's.
+	unchecked := prog.SelectTargetArms(targets)
+	var scoped []diag.Occurrence
+	for _, target := range targets {
+		own := prog.TargetFindings(ds, target)
+		own = append(own, check.OwnershipTarget(prog, target)...)
+		own = append(own, check.LoansTarget(prog, target)...)
+		scoped = append(scoped, check.Cascades(own)...) // D6, Q2: report each problem once.
+	}
+	ds = scoped
 	// D6, D21, P24: carry failed premises into allocation and policy checking.
 	prog.RecordCheckFailures(ds)
-	_, costs := check.Noalloc(prog)
-	ds = append(ds, costs...)
+	for _, target := range targets {
+		_, costs := check.NoallocTarget(prog, target)
+		ds = append(ds, costs...)
+	}
+	ds = append(ds, unchecked...)
 	done()
 
 	if len(policies) != 0 {

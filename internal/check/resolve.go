@@ -157,6 +157,9 @@ func (r *resolver) path(scope *Scope, path *syntax.Path) {
 	prelude := r.mod.Scope.Parent
 	if obj, ok := prelude.Lookup(head.Name).(*ModuleObj); ok {
 		r.use(head, obj)
+		if obj.Builtin == "target" {
+			r.targetMember(segs[1:])
+		}
 		return
 	}
 	if enum := r.enum(scope.Lookup(head.Name)); enum != nil {
@@ -281,4 +284,17 @@ func (r *resolver) needsImport(segs []*syntax.Ident) bool {
 		}
 	}
 	return false
+}
+
+// G8, G27: `target::os`, `target::arch`, `target::abi` and the members of
+// the target enums. Another path under `target` keeps no leaf use.
+func (r *resolver) targetMember(segs []*syntax.Ident) {
+	member := r.mod.Scope.Parent.Names["target::"+segs[0].Name]
+	switch {
+	case member == nil:
+	case len(segs) == 1:
+		r.use(segs[0], member)
+	case r.enum(member) != nil:
+		r.enumMember(r.enum(member), segs[1:])
+	}
 }

@@ -27,10 +27,10 @@ func Facts(prog *Program, target string) *facts.Set {
 		return set
 	}
 	for _, mod := range prog.Packages[0].Modules {
-		b := &factBuilder{prog: prog, set: set, mod: mod}
+		b := &factBuilder{prog: prog, set: set, mod: mod, excluded: prog.excludedArms[target].nodes}
 		b.module()
 	}
-	contracts, _ := Noalloc(prog)
+	contracts, _ := noallocFor(prog, target)
 	for _, result := range contracts {
 		set.Contracts = append(set.Contracts, facts.Contract{
 			Owner: noallocID(result.Func), Declared: result.Declared, Status: result.Status,
@@ -65,6 +65,8 @@ type factBuilder struct {
 	set   *facts.Set
 	mod   *Module
 	owner string // the function whose body is being walked
+	// P24: an arm that G10 excludes for the target contributes no row.
+	excluded map[any]bool
 }
 
 func (b *factBuilder) module() {
@@ -110,7 +112,7 @@ func (b *factBuilder) module() {
 func (b *factBuilder) decl(decl syntax.Decl, name *syntax.Ident, kind string, vis syntax.Vis, attrs []*syntax.Attr, span source.Span) string {
 	id := b.mod.Path + "::" + name.Name
 	// P12, P24, D21: keep known rows and mark the affected edge sets.
-	if b.prog.failedDecls[decl] {
+	if b.prog.declFailed(b.set.Target, decl) {
 		for _, edge := range []string{"calls", "params", "contract", "sites"} {
 			b.set.Incomplete[facts.EdgeKey{Edge: edge, Owner: id}] = true
 		}
@@ -316,8 +318,10 @@ func (b *factBuilder) stmt(stmt syntax.Stmt) {
 		b.expr(s.Value)
 	case *syntax.IfStmt:
 		b.expr(s.Cond)
-		b.block(s.Then)
-		if s.Else != nil {
+		if !b.excluded[s.Then] {
+			b.block(s.Then)
+		}
+		if s.Else != nil && !b.excluded[s.Else] {
 			b.stmt(s.Else)
 		}
 	case *syntax.WhileStmt:
@@ -330,7 +334,9 @@ func (b *factBuilder) stmt(stmt syntax.Stmt) {
 	case *syntax.MatchStmt:
 		b.expr(s.Subject)
 		for _, arm := range s.Arms {
-			b.block(arm.Body)
+			if !b.excluded[arm] {
+				b.block(arm.Body)
+			}
 		}
 	case *syntax.SplitStmt:
 		b.expr(s.Place)
@@ -395,12 +401,18 @@ func (b *factBuilder) expr(expr syntax.Expr) {
 		b.expr(e.Place)
 	case *syntax.IfExpr:
 		b.expr(e.Cond)
-		b.expr(e.Then)
-		b.expr(e.Else)
+		if !b.excluded[e.Then] {
+			b.expr(e.Then)
+		}
+		if e.Else == nil || !b.excluded[e.Else] {
+			b.expr(e.Else)
+		}
 	case *syntax.MatchExpr:
 		b.expr(e.Subject)
 		for _, arm := range e.Arms {
-			b.expr(arm.Value)
+			if !b.excluded[arm] {
+				b.expr(arm.Value)
+			}
 		}
 	case *syntax.ArmReturn:
 		b.expr(e.Value)
