@@ -2,7 +2,8 @@
 
 Status: Draft. The known open questions and outstanding implementation
 evidence are listed under "Known gaps of this draft" and in
-[Terms](00-terms.md). No implementation exists.
+[Terms](00-terms.md). A stage-0 implementation exists; what it
+covers is in [docs/stage0.md](../docs/stage0.md).
 
 ## Scope
 
