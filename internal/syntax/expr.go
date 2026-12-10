@@ -152,10 +152,22 @@ func (p *parser) primary() Expr {
 		if path == nil {
 			return nil
 		}
+		if isScopedHead(path) && p.at("(") {
+			p.errorf("SYN.0008", path.Sp, "%s is a statement, not a value", Dump(path))
+		}
 		return &PathExpr{Path: path, Sp: path.Sp}
 	}
 	p.unexpected("expression")
 	return nil
+}
+
+// S35, Y12: the exact heads of the split and spawn statements.
+func isScopedHead(path *Path) bool {
+	switch Dump(path) {
+	case "split_write", "thread::spawn":
+		return true
+	}
+	return false
 }
 
 // B4, Y18
