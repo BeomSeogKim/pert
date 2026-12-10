@@ -1,0 +1,146 @@
+// Package ir is the typed IR of chapter 08 (I7): per function, blocks with
+// typed parameters, ordered operations and one explicit terminator each,
+// keeping types, checked arithmetic, trap sites and source provenance.
+// Mutable locals and places live in slots reached by Load and Store; every
+// other value is defined once (SSA), and control flow passes values
+// through block parameters.
+package ir
+
+import (
+	"pert/internal/source"
+	"pert/internal/types"
+)
+
+// Module is the IR of one Pert module for one target.
+type Module struct {
+	Path   string // the module path
+	Target string // target ID
+	Funcs  []*Func
+}
+
+// Func is one function. Exported names the external symbol of an
+// @export function ("" otherwise); Extern marks a declaration without
+// body (an extern(C) function).
+type Func struct {
+	Name     string // the package-qualified declaration ID
+	Exported string
+	Extern   bool
+	CABI     bool // uses the C ABI (export or extern, A19)
+	Params   []*Value
+	Result   types.Type
+	Slots    []*Slot
+	Blocks   []*Block // Blocks[0] is the entry; its Params are Func.Params
+	Span     source.Span
+}
+
+// Slot is the storage of a mutable local or of a place that needs an
+// address (an array that is indexed or viewed).
+type Slot struct {
+	ID   int
+	Name string // the source name, for provenance
+	Type types.Type
+}
+
+// Value is an SSA value: a block parameter or the result of an Op.
+type Value struct {
+	ID   int
+	Type types.Type
+}
+
+// Block is a basic block.
+type Block struct {
+	ID     int
+	Params []*Value
+	Ops    []*Op
+	Term   Term
+}
+
+// OpKind is an operation.
+type OpKind int
+
+const (
+	Const OpKind = iota // Result = Lit (integer, bool, unit)
+	Add                 // checked integer arithmetic: traps integer_overflow at Site
+	Sub
+	Mul
+	Div // checked: traps zero_divisor and overflow
+	Rem
+	Neg
+	BitAnd // unchecked bitwise and shifts (shifts check the count: invalid_shift_count)
+	BitOr
+	BitXor
+	Shl
+	Shr
+	Not
+	Eq // comparisons give bool
+	Ne
+	Lt
+	Le
+	Gt
+	Ge
+	Convert        // integer conversion accepted by T5: widen or same width
+	Call           // direct call of Callee with Args
+	Intrinsic      // a chapter 09 intrinsic named Callee, with TypeArgs
+	MakeVariant    // enum, Option or Result value: Variant index, Args = payload
+	VariantTag     // the variant index of Args[0], as usize
+	VariantPayload // the payload of Args[0], known to be variant Variant
+	MakeArray      // Args are the elements
+	Load           // Slot -> value
+	Store          // Args[0] -> Slot
+	SlotView       // a View of the whole array in Slot (a[..], O18)
+	ViewLen        // the length of a view, usize
+	ViewIndex      // checked element read: traps index_out_of_bounds at Site
+)
+
+// Op is one operation. Result is nil when the operation has no value.
+type Op struct {
+	Kind     OpKind
+	Result   *Value
+	Args     []*Value
+	Lit      string       // Const: the decoded literal in Go syntax ("42", "true", "()")
+	Callee   string       // Call: the declaration ID; Intrinsic: its name
+	TypeArgs []types.Type // Intrinsic: the B4 type arguments
+	Variant  int          // MakeVariant, VariantPayload
+	Slot     *Slot        // Load, Store, SlotView
+	Site     source.Span  // source provenance; for a trapping op its trap site
+}
+
+// Term is a block terminator.
+type Term interface{ term() }
+
+// Jump passes Args to the parameters of To.
+type Jump struct {
+	To   *Block
+	Args []*Value
+}
+
+// Branch goes to Then or Else on a bool.
+type Branch struct {
+	Cond               *Value
+	Then, Else         *Block
+	ThenArgs, ElseArgs []*Value
+}
+
+// Switch goes to Cases[i] when the integer Value equals Values[i], else to
+// Default (nil only when the cases are exhaustive).
+type Switch struct {
+	Value   *Value
+	Values  []uint64
+	Cases   []*Block
+	Default *Block
+}
+
+// Return returns Value (nil for unit).
+type Return struct{ Value *Value }
+
+// Trap stops with a B10 trap kind at Site (assert_failed, unreachable_executed, ...).
+type Trap struct {
+	Kind string
+	Site source.Span
+}
+
+func (*Jump) term()   {}
+func (*Branch) term() {}
+func (*Switch) term() {}
+func (*Return) term() {}
+func (*Trap) term()   {}
