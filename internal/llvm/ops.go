@@ -1,0 +1,282 @@
+package llvm
+
+import (
+	"fmt"
+	"math/big"
+	"strconv"
+	"strings"
+
+	"pert/internal/ir"
+	"pert/internal/types"
+)
+
+// I7, I16: lower each operation in IR order; checked operations introduce
+// control flow before any later operation in the block.
+func (e *emitter) operation(op *ir.Op) {
+	var result, typ string
+	if hasValue(op.Result) {
+		result = valueName(op.Result)
+		typ = e.storageType(op.Result.Type)
+	}
+	switch op.Kind {
+	case ir.Const:
+		if result != "" {
+			e.constant(result, typ, op.Lit)
+		}
+	case ir.Add, ir.Sub, ir.Mul, ir.Neg:
+		e.checkedArithmetic(op, result, typ)
+	case ir.Div, ir.Rem:
+		e.division(op, result, typ)
+	case ir.Shl, ir.Shr:
+		e.shift(op, result, typ)
+	case ir.BitAnd, ir.BitOr, ir.BitXor:
+		inst := [...]string{"and", "or", "xor"}[op.Kind-ir.BitAnd]
+		e.emitValue(result, "%s %s %s, %s", inst, typ, valueName(op.Args[0]), valueName(op.Args[1]))
+	case ir.Not:
+		e.emitValue(result, "xor %s %s, -1", typ, valueName(op.Args[0]))
+	case ir.Eq, ir.Ne, ir.Lt, ir.Le, ir.Gt, ir.Ge:
+		e.compare(op, result)
+	case ir.Convert:
+		arg := op.Args[0]
+		e.emitValue(result, "%s", resizeInteger(valueName(arg), integerWidth(arg.Type), integerWidth(op.Result.Type), types.IsSigned(arg.Type)))
+	case ir.Call:
+		e.call(op, result)
+	case ir.Intrinsic:
+		if op.Callee != "len" {
+			e.fail("unsupported intrinsic %q", op.Callee)
+			return
+		}
+		e.length(op, result)
+	case ir.MakeVariant:
+		e.makeVariant(op, result, typ)
+	case ir.VariantTag:
+		arg := op.Args[0]
+		tag := valueName(arg)
+		if _, ok := arg.Type.(*types.Named); !ok {
+			tag = e.temp("extractvalue %s %s, 0", e.storageType(arg.Type), tag)
+		}
+		e.emitValue(result, "zext i8 %s to i64", tag)
+	case ir.VariantPayload:
+		if result != "" {
+			arg := op.Args[0]
+			e.emitValue(result, "extractvalue %s %s, %d", e.storageType(arg.Type), valueName(arg), payloadField(arg.Type, op.Variant))
+		}
+	case ir.MakeArray:
+		e.makeArray(op, result, typ)
+	case ir.Load:
+		if result != "" {
+			e.emitValue(result, "load %s, ptr %s", typ, slotName(op.Slot))
+		}
+	case ir.Store:
+		arg := op.Args[0]
+		if hasValue(arg) {
+			e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), slotName(op.Slot))
+		}
+	case ir.SlotView:
+		e.slotView(op, result)
+	case ir.ViewLen:
+		e.length(op, result)
+	case ir.ViewIndex:
+		e.viewIndex(op, result, typ)
+	default:
+		e.fail("unsupported LLVM operation %d", op.Kind)
+	}
+}
+
+func (e *emitter) constant(result, typ, lit string) {
+	if typ == "i1" {
+		if lit != "true" && lit != "false" {
+			e.fail("invalid boolean literal %q", lit)
+			return
+		}
+	} else {
+		n, ok := new(big.Int).SetString(lit, 0)
+		if !ok {
+			e.fail("invalid integer literal %q", lit)
+			return
+		}
+		lit = n.String()
+	}
+	e.emitValue(result, "freeze %s %s", typ, lit)
+}
+
+func (e *emitter) checkedArithmetic(op *ir.Op, result, typ string) {
+	var inst, lhs, rhs string
+	if op.Kind == ir.Neg {
+		inst, lhs, rhs = "sub", "0", valueName(op.Args[0])
+	} else {
+		inst = [...]string{"add", "sub", "mul"}[op.Kind-ir.Add]
+		lhs, rhs = valueName(op.Args[0]), valueName(op.Args[1])
+	}
+	sign := "u"
+	if types.IsSigned(op.Result.Type) {
+		sign = "s"
+	}
+	name := "llvm." + sign + inst + ".with.overflow." + typ
+	pair := "{ " + typ + ", i1 }"
+	e.intrinsics[name] = fmt.Sprintf("declare %s @%s(%s, %s)\n", pair, name, typ, typ)
+	checked := e.temp("call %s @%s(%s %s, %s %s)", pair, name, typ, lhs, typ, rhs)
+	overflow := e.temp("extractvalue %s %s, 1", pair, checked)
+	e.check(overflow, "integer_overflow", op.Site)
+	e.emitValue(result, "extractvalue %s %s, 0", pair, checked)
+}
+
+func (e *emitter) division(op *ir.Op, result, typ string) {
+	lhs, rhs := valueName(op.Args[0]), valueName(op.Args[1])
+	zero := e.temp("icmp eq %s %s, 0", typ, rhs)
+	e.check(zero, "zero_divisor", op.Site)
+	sign := "u"
+	if types.IsSigned(op.Result.Type) {
+		sign = "s"
+		minValue := int64(-1) << (integerWidth(op.Result.Type) - 1)
+		min := e.temp("icmp eq %s %s, %d", typ, lhs, minValue)
+		minusOne := e.temp("icmp eq %s %s, -1", typ, rhs)
+		overflow := e.temp("and i1 %s, %s", min, minusOne)
+		e.check(overflow, "integer_overflow", op.Site)
+	}
+	inst := "div"
+	if op.Kind == ir.Rem {
+		inst = "rem"
+	}
+	e.emitValue(result, "%s%s %s %s, %s", sign, inst, typ, lhs, rhs)
+}
+
+func (e *emitter) shift(op *ir.Op, result, typ string) {
+	lhs, count := op.Args[0], op.Args[1]
+	width, countWidth := integerWidth(lhs.Type), integerWidth(count.Type)
+	bad := e.temp("icmp uge %s %s, %d", e.storageType(count.Type), valueName(count), width)
+	e.check(bad, "invalid_shift_count", op.Site)
+	shift := valueName(count)
+	if countWidth != width {
+		shift = e.temp("%s", resizeInteger(shift, countWidth, width, false))
+	}
+	inst := "shl"
+	if op.Kind == ir.Shr {
+		inst = "lshr"
+		if types.IsSigned(lhs.Type) {
+			inst = "ashr"
+		}
+	}
+	e.emitValue(result, "%s %s %s, %s", inst, typ, valueName(lhs), shift)
+}
+
+func (e *emitter) compare(op *ir.Op, result string) {
+	lhs, rhs := op.Args[0], op.Args[1]
+	pred := [...]string{"eq", "ne", "lt", "le", "gt", "ge"}[op.Kind-ir.Eq]
+	if op.Kind != ir.Eq && op.Kind != ir.Ne {
+		sign := "u"
+		if types.IsSigned(lhs.Type) {
+			sign = "s"
+		}
+		pred = sign + pred
+	}
+	e.emitValue(result, "icmp %s %s %s, %s", pred, e.storageType(lhs.Type), valueName(lhs), valueName(rhs))
+}
+
+func resizeInteger(value string, from, to int, signed bool) string {
+	if from == to {
+		return fmt.Sprintf("or i%d %s, 0", from, value)
+	}
+	inst := "trunc"
+	if from < to {
+		inst = "zext"
+		if signed {
+			inst = "sext"
+		}
+	}
+	return fmt.Sprintf("%s i%d %s to i%d", inst, from, value, to)
+}
+
+// I17, A18-A20: reproduce the callee's ABI attributes at the call site.
+func (e *emitter) call(op *ir.Op, result string) {
+	fn := e.funcs[op.Callee]
+	if fn == nil {
+		e.fail("unknown callee %q", op.Callee)
+		return
+	}
+	var args []string
+	for i, arg := range op.Args {
+		if hasValue(arg) {
+			args = append(args, e.parameterType(fn.Params[i].Type, fn)+" "+valueName(arg))
+		}
+	}
+	call := fmt.Sprintf("call %s %s(%s)", e.resultType(fn), symbol(fn), strings.Join(args, ", "))
+	if result == "" {
+		e.line("%s", call)
+	} else {
+		e.emitValue(result, "%s", call)
+	}
+}
+
+func payloadField(t types.Type, variant int) int {
+	if _, ok := t.(*types.Result); ok {
+		return 1 + variant
+	}
+	return 1
+}
+
+func (e *emitter) makeVariant(op *ir.Op, result, typ string) {
+	tag := strconv.Itoa(op.Variant)
+	if _, ok := op.Result.Type.(*types.Named); ok {
+		e.emitValue(result, "freeze i8 %s", tag)
+		return
+	}
+	if len(op.Args) == 0 || !hasValue(op.Args[0]) {
+		e.emitValue(result, "insertvalue %s undef, i8 %s, 0", typ, tag)
+		return
+	}
+	withTag := e.temp("insertvalue %s undef, i8 %s, 0", typ, tag)
+	arg := op.Args[0]
+	e.emitValue(result, "insertvalue %s %s, %s %s, %d", typ, withTag, e.storageType(arg.Type), valueName(arg), payloadField(op.Result.Type, op.Variant))
+}
+
+func (e *emitter) makeArray(op *ir.Op, result, typ string) {
+	if len(op.Args) == 0 || !hasValue(op.Args[0]) {
+		e.emitValue(result, "freeze %s zeroinitializer", typ)
+		return
+	}
+	array := "undef"
+	for i, arg := range op.Args {
+		elem := e.storageType(arg.Type)
+		if i == len(op.Args)-1 {
+			e.emitValue(result, "insertvalue %s %s, %s %s, %d", typ, array, elem, valueName(arg), i)
+		} else {
+			array = e.temp("insertvalue %s %s, %s %s, %d", typ, array, elem, valueName(arg), i)
+		}
+	}
+}
+
+func (e *emitter) slotView(op *ir.Op, result string) {
+	array, ok := op.Slot.Type.(*types.Array)
+	if !ok {
+		e.fail("SlotView requires an array slot")
+		return
+	}
+	ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 0, i64 0", e.storageType(array), slotName(op.Slot))
+	withPtr := e.temp("insertvalue %s undef, ptr %s, 0", viewType, ptr)
+	e.emitValue(result, "insertvalue %s %s, i64 %d, 1", viewType, withPtr, array.Len)
+}
+
+func (e *emitter) length(op *ir.Op, result string) {
+	arg := op.Args[0]
+	switch typ := arg.Type.(type) {
+	case *types.Array:
+		e.emitValue(result, "freeze i64 %d", typ.Len)
+	case *types.View, *types.Slice:
+		e.emitValue(result, "extractvalue %s %s, 1", viewType, valueName(arg))
+	default:
+		e.fail("unsupported len operand type %v", arg.Type)
+	}
+}
+
+func (e *emitter) viewIndex(op *ir.Op, result, typ string) {
+	view, index := valueName(op.Args[0]), valueName(op.Args[1])
+	length := e.temp("extractvalue %s %s, 1", viewType, view)
+	outOfBounds := e.temp("icmp uge i64 %s, %s", index, length)
+	e.check(outOfBounds, "index_out_of_bounds", op.Site)
+	if result != "" {
+		data := e.temp("extractvalue %s %s, 0", viewType, view)
+		ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 %s", typ, data, index)
+		e.emitValue(result, "load %s, ptr %s", typ, ptr)
+	}
+}

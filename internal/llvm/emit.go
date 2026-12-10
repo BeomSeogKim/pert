@@ -1,0 +1,435 @@
+// Package llvm lowers the typed IR to textual LLVM IR.
+package llvm
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"pert/internal/ir"
+	"pert/internal/source"
+	"pert/internal/types"
+)
+
+// Emit prints m as LLVM IR text for target (a G1 target ID) with the
+// deployment floor minOS (e.g. "13.0").
+func Emit(m *ir.Module, target, minOS string) (string, error) {
+	if target != "aarch64-apple-darwin" {
+		return "", fmt.Errorf("unsupported LLVM target %q", target)
+	}
+	major, minor, ok := strings.Cut(minOS, ".")
+	if !ok || !decimal(major) || !decimal(minor) {
+		return "", fmt.Errorf("invalid macOS deployment floor %q", minOS)
+	}
+
+	var out strings.Builder
+	fmt.Fprintf(&out, "target triple = \"arm64-apple-macosx%s.0\"\n", minOS)
+	funcs := make(map[string]*ir.Func, len(m.Funcs))
+	for _, fn := range m.Funcs {
+		funcs[fn.Name] = fn
+	}
+	intrinsics := map[string]string{}
+	// G23: visit the source order and order synthesized declarations by name.
+	for _, fn := range m.Funcs {
+		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics,
+			incoming: map[*ir.Block][]edge{}}
+		out.WriteByte('\n')
+		e.function(&out)
+		if e.err != nil {
+			return "", fmt.Errorf("%s: %w", fn.Name, e.err)
+		}
+	}
+	if len(intrinsics) > 0 {
+		out.WriteByte('\n')
+	}
+	names := make([]string, 0, len(intrinsics))
+	for name := range intrinsics {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		out.WriteString(intrinsics[name])
+	}
+	return out.String(), nil
+}
+
+func decimal(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
+
+type edge struct {
+	from string
+	args []*ir.Value
+}
+
+type emitter struct {
+	fn         *ir.Func
+	funcs      map[string]*ir.Func
+	intrinsics map[string]string
+	incoming   map[*ir.Block][]edge
+	code       *strings.Builder
+	label      string
+	temps      int
+	labels     int
+	err        error
+}
+
+func (e *emitter) fail(format string, args ...any) {
+	if e.err == nil {
+		e.err = fmt.Errorf(format, args...)
+	}
+}
+
+func (e *emitter) line(format string, args ...any) {
+	e.code.WriteString("  ")
+	fmt.Fprintf(e.code, format, args...)
+	e.code.WriteByte('\n')
+}
+
+func (e *emitter) start(label string) {
+	e.label = label
+	fmt.Fprintf(e.code, "%s:\n", label)
+}
+
+func (e *emitter) freshLabel(prefix string) string {
+	e.labels++
+	return prefix + strconv.Itoa(e.labels)
+}
+
+func (e *emitter) temp(format string, args ...any) string {
+	e.temps++
+	name := "%t" + strconv.Itoa(e.temps)
+	e.emitValue(name, format, args...)
+	return name
+}
+
+func (e *emitter) emitValue(name, format string, args ...any) {
+	e.code.WriteString("  " + name + " = ")
+	fmt.Fprintf(e.code, format, args...)
+	e.code.WriteByte('\n')
+}
+
+func valueName(v *ir.Value) string { return "%v" + strconv.Itoa(v.ID) }
+func blockName(b *ir.Block) string { return "b" + strconv.Itoa(b.ID) }
+func slotName(s *ir.Slot) string   { return "%slot" + strconv.Itoa(s.ID) }
+
+func unit(t types.Type) bool {
+	b, ok := t.(*types.Basic)
+	return ok && b.Kind == types.Unit
+}
+
+func hasValue(v *ir.Value) bool { return v != nil && !unit(v.Type) }
+
+func integerWidth(t types.Type) int {
+	if !types.IsInteger(t) {
+		return 0
+	}
+	switch t.(*types.Basic).Kind {
+	case types.I8, types.U8:
+		return 8
+	case types.I16, types.U16:
+		return 16
+	case types.I32, types.U32:
+		return 32
+	default:
+		return 64
+	}
+}
+
+const viewType = "{ ptr, i64 }"
+
+func (e *emitter) storageType(t types.Type) string {
+	if width := integerWidth(t); width != 0 {
+		return "i" + strconv.Itoa(width)
+	}
+	switch t := t.(type) {
+	case *types.Basic:
+		switch t.Kind {
+		case types.Bool:
+			return "i1"
+		case types.Unit:
+			// Unit has no SSA value. Keep a zero-sized field in aggregates.
+			return "[0 x i8]"
+		}
+	case *types.RawPtr:
+		return "ptr"
+	case *types.Array:
+		return fmt.Sprintf("[%d x %s]", t.Len, e.storageType(t.Elem))
+	case *types.View, *types.Slice:
+		return viewType
+	case *types.Option:
+		return fmt.Sprintf("{ i8, %s }", e.storageType(t.Elem))
+	case *types.Result:
+		return fmt.Sprintf("{ i8, %s, %s }", e.storageType(t.Ok), e.storageType(t.Err))
+	case *types.Named:
+		if t.Obj.Kind == types.EnumType {
+			if len(t.Obj.Variants) > 256 {
+				e.fail("enum %s has more than 256 variants", t)
+				return ""
+			}
+			for _, v := range t.Obj.Variants {
+				if v.Payload != nil {
+					e.fail("unsupported payload enum %s", t)
+					return ""
+				}
+			}
+			return "i8"
+		}
+	}
+	e.fail("unsupported LLVM type %v", t)
+	return ""
+}
+
+func cABI(fn *ir.Func) bool { return fn.CABI || fn.Extern || fn.Exported != "" }
+
+// I17, A18-A20: only the scalar ABI subset is lowered here. The card's
+// bool lowering uses the same extension attribute as Darwin C _Bool.
+func (e *emitter) abiAttr(t types.Type, fn *ir.Func) string {
+	if !cABI(fn) {
+		return ""
+	}
+	if width := integerWidth(t); width != 0 {
+		if width < 32 {
+			if types.IsSigned(t) {
+				return "signext"
+			}
+			return "zeroext"
+		}
+		return ""
+	}
+	if b, ok := t.(*types.Basic); ok && b.Kind == types.Bool {
+		return "zeroext"
+	}
+	if _, ok := t.(*types.RawPtr); !ok {
+		e.fail("unsupported C ABI type %v", t)
+	}
+	return ""
+}
+
+func (e *emitter) resultType(fn *ir.Func) string {
+	if fn.Result == nil || unit(fn.Result) {
+		return "void"
+	}
+	typ := e.storageType(fn.Result)
+	if attr := e.abiAttr(fn.Result, fn); attr != "" {
+		return attr + " " + typ
+	}
+	return typ
+}
+
+func (e *emitter) parameterType(t types.Type, fn *ir.Func) string {
+	typ := e.storageType(t)
+	if attr := e.abiAttr(t, fn); attr != "" {
+		return typ + " " + attr
+	}
+	return typ
+}
+
+func symbol(fn *ir.Func) string {
+	name := fn.Name
+	switch {
+	case fn.Extern:
+		if i := strings.LastIndex(name, "::"); i >= 0 {
+			name = name[i+2:]
+		}
+	case fn.Exported != "":
+		name = fn.Exported
+	default:
+		return quoteSymbol(name)
+	}
+	for i, b := range []byte(name) {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-$._", rune(b)) &&
+			!(i > 0 && b >= '0' && b <= '9') {
+			return quoteSymbol(name)
+		}
+	}
+	return "@" + name
+}
+
+func quoteSymbol(name string) string {
+	var out strings.Builder
+	out.WriteString(`@"`)
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		if b < ' ' || b > '~' || b == '"' || b == '\\' {
+			fmt.Fprintf(&out, `\%02X`, b)
+		} else {
+			out.WriteByte(b)
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
+}
+
+// I7-I8: the input has SSA definitions and well-typed control-flow edges.
+func (e *emitter) function(out *strings.Builder) {
+	fn := e.fn
+	var params []string
+	for _, param := range fn.Params {
+		if !hasValue(param) {
+			if cABI(fn) {
+				e.fail("unit parameter in C ABI function")
+			}
+			continue
+		}
+		decl := e.parameterType(param.Type, fn)
+		if !fn.Extern {
+			decl += " " + valueName(param)
+		}
+		params = append(params, decl)
+	}
+	signature := fmt.Sprintf("%s %s(%s)", e.resultType(fn), symbol(fn), strings.Join(params, ", "))
+	if fn.Extern {
+		fmt.Fprintf(out, "declare %s\n", signature)
+		return
+	}
+	if len(fn.Blocks) == 0 {
+		e.fail("function has no entry block")
+		return
+	}
+	linkage := ""
+	if fn.Exported == "" {
+		linkage = "internal "
+	}
+	fmt.Fprintf(out, "define %s%s {\n", linkage, signature)
+
+	// Emit bodies first to learn the actual predecessor labels after checks.
+	bodies := make([]strings.Builder, len(fn.Blocks))
+	for i, b := range fn.Blocks {
+		e.code = &bodies[i]
+		e.label = blockName(b)
+		if i == 0 {
+			for _, slot := range fn.Slots {
+				e.emitValue(slotName(slot), "alloca %s", e.storageType(slot.Type))
+			}
+		}
+		for _, op := range b.Ops {
+			e.operation(op)
+			if e.err != nil {
+				return
+			}
+		}
+		e.terminator(b.Term)
+		if e.err != nil {
+			return
+		}
+	}
+	for i, b := range fn.Blocks {
+		fmt.Fprintf(out, "%s:\n", blockName(b))
+		if i > 0 {
+			e.phis(out, b)
+		}
+		out.WriteString(bodies[i].String())
+	}
+	out.WriteString("}\n")
+}
+
+func (e *emitter) phis(out *strings.Builder, b *ir.Block) {
+	for i, p := range b.Params {
+		if !hasValue(p) {
+			continue
+		}
+		typ := e.storageType(p.Type)
+		var incoming []string
+		for _, edge := range e.incoming[b] {
+			incoming = append(incoming, fmt.Sprintf("[ %s, %%%s ]", valueName(edge.args[i]), edge.from))
+		}
+		if len(incoming) == 0 {
+			// LLVM has no empty phi. This block has no path from entry.
+			fmt.Fprintf(out, "  %s = freeze %s poison\n", valueName(p), typ)
+			continue
+		}
+		fmt.Fprintf(out, "  %s = phi %s %s\n", valueName(p), typ, strings.Join(incoming, ", "))
+	}
+}
+
+func (e *emitter) addEdge(from string, to *ir.Block, args []*ir.Value) {
+	if len(args) != len(to.Params) {
+		e.fail("edge to %s has %d arguments for %d parameters", blockName(to), len(args), len(to.Params))
+		return
+	}
+	if len(args) > 0 {
+		e.incoming[to] = append(e.incoming[to], edge{from, args})
+	}
+}
+
+func (e *emitter) terminator(term ir.Term) {
+	switch t := term.(type) {
+	case *ir.Jump:
+		e.addEdge(e.label, t.To, t.Args)
+		e.line("br label %%%s", blockName(t.To))
+	case *ir.Branch:
+		from := e.label
+		elseLabel := blockName(t.Else)
+		if t.Then == t.Else && len(t.Else.Params) > 0 {
+			// Two edges from one LLVM predecessor cannot pass distinct values.
+			elseLabel = e.freshLabel("edge")
+		}
+		e.line("br i1 %s, label %%%s, label %%%s", valueName(t.Cond), blockName(t.Then), elseLabel)
+		e.addEdge(from, t.Then, t.ThenArgs)
+		if elseLabel != blockName(t.Else) {
+			e.start(elseLabel)
+			e.line("br label %%%s", blockName(t.Else))
+		}
+		e.addEdge(e.label, t.Else, t.ElseArgs)
+	case *ir.Switch:
+		e.switchTerm(t)
+	case *ir.Return:
+		if hasValue(t.Value) {
+			e.line("ret %s %s", e.storageType(t.Value.Type), valueName(t.Value))
+		} else {
+			e.line("ret void")
+		}
+	case *ir.Trap:
+		e.trap(t.Kind, t.Site)
+	default:
+		e.fail("missing or unsupported terminator %T", term)
+	}
+}
+
+func (e *emitter) switchTerm(t *ir.Switch) {
+	if len(t.Values) != len(t.Cases) {
+		e.fail("switch case values and targets differ in count")
+		return
+	}
+	var fallback string
+	if t.Default == nil {
+		fallback = e.freshLabel("exhaustive")
+	} else {
+		fallback = blockName(t.Default)
+		e.addEdge(e.label, t.Default, nil)
+	}
+	typ := e.storageType(t.Value.Type)
+	e.line("switch %s %s, label %%%s [", typ, valueName(t.Value), fallback)
+	for i, target := range t.Cases {
+		e.addEdge(e.label, target, nil)
+		e.line("  %s %d, label %%%s", typ, t.Values[i], blockName(target))
+	}
+	e.line("]")
+	if t.Default == nil {
+		e.start(fallback)
+		e.line("unreachable")
+	}
+}
+
+// I14-I16: keep each check and its own trap site in execution order.
+func (e *emitter) trap(kind string, site source.Span) {
+	path := ""
+	if site.File != nil {
+		path = site.File.Path
+	}
+	comment := fmt.Sprintf("%s %s:%d-%d", kind, path, site.Start, site.End)
+	comment = strings.ReplaceAll(strings.ReplaceAll(comment, "\n", `\n`), "\r", `\r`)
+	e.line("; trap %s", comment)
+	e.line("call void @llvm.trap()")
+	e.line("unreachable")
+	e.intrinsics["llvm.trap"] = "declare void @llvm.trap()\n"
+}
+
+func (e *emitter) check(failed, kind string, site source.Span) {
+	trap := e.freshLabel("trap")
+	next := e.freshLabel("check")
+	e.line("br i1 %s, label %%%s, label %%%s", failed, trap, next)
+	e.start(trap)
+	e.trap(kind, site)
+	e.start(next)
+}
