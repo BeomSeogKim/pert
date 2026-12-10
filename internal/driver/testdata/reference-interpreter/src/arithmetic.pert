@@ -1,0 +1,33 @@
+@unsafe_call("The fixture observer is linked for this run.")
+@authority(Stdout)
+@assume_abi("The fixture defines fixture_observe as void(uint8_t).")
+extern(C, "fixture_observe") fn observe(event: u8);
+
+@trusted("The fixture observer records events and returns normally.")
+@unsafe_call("The host supplies the fixture observer with a writable stdout.")
+@export("fixture_arithmetic")
+fn arithmetic(which: u8, x: i64, y: i64) -> i64 {
+    observe(1);
+    if which == 10 {
+        unreachable();
+    }
+    let result = match which {
+        0 => x + y,
+        1 => x / y,
+        2 => x % y,
+        3 => x * y,
+        4 => -x,
+        5 => x - y,
+        6 => match checked_add(x, y) { Some(n) => n, None => 42i64 },
+        7 => wrapping_add(x, y),
+        8 => saturating_add(x, y),
+        9 => convert<i64>(-3i8),
+        11 => match checked_div(x, y) { Some(n) => n, None => 42i64 },
+        12 => match checked_rem(x, y) { Some(n) => n, None => 42i64 },
+        _ => 0i64
+    };
+    observe(2);
+    assert(x != 9223372036854775807i64);
+    observe(3);
+    return result;
+}

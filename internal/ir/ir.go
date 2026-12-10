@@ -20,17 +20,18 @@ type Module struct {
 
 // Func is one function. Exported names the external symbol of an
 // @export function ("" otherwise); Extern marks a declaration without
-// body (an extern(C) function).
+// body and ExternSymbol is its declared C symbol (A13).
 type Func struct {
-	Name     string // the package-qualified declaration ID
-	Exported string
-	Extern   bool
-	CABI     bool // uses the C ABI (export or extern, A19)
-	Params   []*Value
-	Result   types.Type
-	Slots    []*Slot
-	Blocks   []*Block // Blocks[0] is the entry; its Params are Func.Params
-	Span     source.Span
+	Name         string // the package-qualified declaration ID
+	Exported     string
+	Extern       bool
+	ExternSymbol string
+	CABI         bool // uses the C ABI (export or extern, A19)
+	Params       []*Value
+	Result       types.Type
+	Slots        []*Slot
+	Blocks       []*Block // Blocks[0] is the entry; its Params are Func.Params
+	Span         source.Span
 }
 
 // Slot is the storage of a mutable local or of a place that needs an

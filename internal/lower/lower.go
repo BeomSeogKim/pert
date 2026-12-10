@@ -39,7 +39,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 		var params []*syntax.Param
 		var span source.Span
 		var body *syntax.Block
-		var exported string
+		var exported, externSymbol string
 		extern, cabi := false, false
 		switch d := decl.(type) {
 		case *syntax.FnDecl:
@@ -64,6 +64,11 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 		case *syntax.ExternDecl:
 			name, params, span = d.Name, d.Params, d.Sp
 			extern, cabi = true, true
+			// A13, I17: keep the C symbol separate from the Pert declaration ID.
+			externSymbol = lit.Text(d.Lib.Text)
+			if externSymbol == "" || strings.ContainsRune(externSymbol, 0) {
+				return nil, fmt.Errorf("%s: extern(C) requires a nonempty, NUL-free symbol", d.Lib.Sp.At())
+			}
 		default:
 			continue
 		}
@@ -71,7 +76,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 		obj := prog.Info.Defs[name].(*check.Func)
 		fn := &ir.Func{
 			Name: declID(obj), Span: span, Result: obj.Type.Result,
-			Extern: extern, Exported: exported, CABI: cabi,
+			Extern: extern, ExternSymbol: externSymbol, Exported: exported, CABI: cabi,
 		}
 		if fn.Result == types.Typ[types.Never] {
 			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())

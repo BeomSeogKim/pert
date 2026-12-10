@@ -288,9 +288,7 @@ func symbol(fn *ir.Func) string {
 	name := fn.Name
 	switch {
 	case fn.Extern:
-		if i := strings.LastIndex(name, "::"); i >= 0 {
-			name = name[i+2:]
-		}
+		name = fn.ExternSymbol
 	case fn.Exported != "":
 		name = fn.Exported
 	default:

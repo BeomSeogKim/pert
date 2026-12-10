@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
 
 func TestDirectCallsAndCABI(t *testing.T) {
 	i8 := types.Typ[types.I8]
-	ext := &ir.Func{Name: "app::c::c_select", Extern: true, CABI: true, Result: i8,
+	ext := &ir.Func{Name: "app::c::c_select", Extern: true, ExternSymbol: "c_select", CABI: true, Result: i8,
 		Params: []*ir.Value{{ID: 1, Type: boolT}, {ID: 2, Type: i8}}}
 	helper := &fb{f: &ir.Func{Name: "app::t::helper", Result: i8}}
 	entry := helper.block(boolT, i8)
