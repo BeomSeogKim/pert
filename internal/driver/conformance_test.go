@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +16,8 @@ const overflowDir = "testdata/conformance/overflow"
 // E16: checked +, - and * trap instead of wrapping. The test builds the
 // package, links a C harness and runs each case in a child process: an
 // in-range case prints the exact result and exits zero, an overflowing case
-// ends by a signal without printing.
+// prints nothing on standard output, writes the trap record of its operation
+// on standard error and ends by SIGABRT (E11, E12, B10).
 func TestConformanceOverflow(t *testing.T) {
 	xcrun, err := exec.LookPath("xcrun")
 	if err != nil {
@@ -57,6 +60,19 @@ func TestConformanceOverflow(t *testing.T) {
 		{"mul_i64", []string{"-9223372036854775808", "-1"}, ""},
 	}
 
+	source, err := os.ReadFile(filepath.Join(overflowDir, "src", "arith.pert"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The trap site of each operation is its only arithmetic expression.
+	expressions := map[string]string{"add_u32": "a + b", "sub_u32": "a - b", "mul_u8": "a * b",
+		"add_i32": "a + b", "neg_i32": "0 - a", "mul_i64": "a * b"}
+	record := func(op string) string {
+		fn := bytes.Index(source, []byte("fn "+op+"("))
+		at := fn + bytes.Index(source[fn:], []byte(expressions[op]))
+		return fmt.Sprintf(`pert-trap {"kind":"integer_overflow","span":["app/src/arith.pert",%d,%d]}`+"\n", at, at+len(expressions[op]))
+	}
+
 	harnessDir := t.TempDir()
 	src := filepath.Join(harnessDir, "harness.c")
 	if err := os.WriteFile(src, []byte(overflowHarness), 0o600); err != nil {
@@ -76,10 +92,14 @@ func TestConformanceOverflow(t *testing.T) {
 			runBuildTestCommand(t, xcrun, "clang", "-target", "arm64-apple-macosx13.0", src, lib, "-o", exe)
 			for _, c := range cases {
 				name := c.op + "(" + strings.Join(c.args, ",") + ")"
-				out, err := exec.Command(exe, append([]string{c.op}, c.args...)...).CombinedOutput()
+				var stdout, stderr bytes.Buffer
+				cmd := exec.Command(exe, append([]string{c.op}, c.args...)...)
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				err := cmd.Run()
+				out := stdout.String()
 				if c.want != "" {
-					if err != nil || strings.TrimSpace(string(out)) != c.want {
-						t.Errorf("%s: want %s, got %q (%v)", name, c.want, out, err)
+					if err != nil || strings.TrimSpace(out) != c.want || stderr.Len() != 0 {
+						t.Errorf("%s: want %s, got %q, stderr %q (%v)", name, c.want, out, stderr.String(), err)
 					}
 					continue
 				}
@@ -92,11 +112,12 @@ func TestConformanceOverflow(t *testing.T) {
 					t.Errorf("%s: %v", name, err)
 					continue
 				}
-				// Abnormal termination by a signal; the exact signal is
-				// not asserted, and an ordinary exit status never passes.
+				// E12: SIGABRT exactly; an ordinary exit status or another
+				// signal never passes. E11: the record names kind and span.
 				status := exit.Sys().(syscall.WaitStatus)
-				if !status.Signaled() || len(out) != 0 {
-					t.Errorf("%s: want termination by signal without output, got %v, %q", name, status, out)
+				want := record(c.op)
+				if !status.Signaled() || status.Signal() != syscall.SIGABRT || out != "" || stderr.String() != want {
+					t.Errorf("%s: want SIGABRT, no output and stderr %q, got %v, %q, stderr %q", name, want, status, out, stderr.String())
 				}
 			}
 		})

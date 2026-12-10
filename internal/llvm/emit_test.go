@@ -1,13 +1,16 @@
 package llvm
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"pert/internal/ir"
+	"pert/internal/source"
 	"pert/internal/types"
 )
 
@@ -37,6 +40,60 @@ func compileHarness(t *testing.T, text, harness string) string {
 		t.Fatalf("clang: %v\n%s\n%s", err, out, text)
 	}
 	return exe
+}
+
+// expectTrap runs cmd and requires the E12 termination by SIGABRT, no
+// standard output and, on standard error, exactly the trap record of kind
+// at span (E11, B10).
+func expectTrap(t *testing.T, cmd *exec.Cmd, kind, span string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	exit, ok := err.(*exec.ExitError)
+	if !ok {
+		t.Errorf("%v: want a trap, got %v", cmd.Args, err)
+		return
+	}
+	status := exit.Sys().(syscall.WaitStatus)
+	want := `pert-trap {"kind":"` + kind + `","span":` + span + "}\n"
+	if !status.Signaled() || status.Signal() != syscall.SIGABRT || stdout.Len() != 0 || stderr.String() != want {
+		t.Errorf("%v: got %v, stdout %q, stderr %q; want SIGABRT and stderr %q", cmd.Args, status, stdout.String(), stderr.String(), want)
+	}
+}
+
+const siteSpan = `["app/src/t.pert",1,2]`
+
+func TestTrapEvidence(t *testing.T) {
+	other := source.Span{File: &source.File{Path: `app/src/"q".pert`}, Start: 30, End: 41}
+	b := &fb{f: &ir.Func{Name: "app::t::shift", Exported: "pert_shift", CABI: true, Result: u32}}
+	entry := b.block(u32, u32)
+	b.f.Params = entry.Params
+	shifted := b.op(entry, &ir.Op{Kind: ir.Shl, Args: b.f.Params}, u32)
+	entry.Term = &ir.Return{Value: shifted}
+	u := &fb{f: &ir.Func{Name: "app::t::never", Exported: "pert_never", CABI: true}}
+	u.block().Term = &ir.Trap{Kind: "unreachable_executed", Site: other}
+
+	text := emitForTest(t, &ir.Module{Funcs: []*ir.Func{b.f, u.f}})
+	if strings.Contains(text, "llvm.trap") || strings.Count(text, "call void @pert.trap(") != 2 {
+		t.Errorf("want two reporting trap paths and no llvm.trap:\n%s", text)
+	}
+	exe := compileHarness(t, text, `#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+extern uint32_t pert_shift(uint32_t, uint32_t);
+extern void pert_never(void);
+int main(int argc, char **argv) {
+	if (argc < 2) pert_never();
+	printf("%u\n", pert_shift(1, (uint32_t)atoi(argv[1])));
+	return 0;
+}
+`)
+	if out, err := exec.Command(exe, "31").Output(); err != nil || string(out) != "2147483648\n" {
+		t.Fatalf("valid shift: %q, %v", out, err)
+	}
+	expectTrap(t, exec.Command(exe, "32"), "invalid_shift_count", siteSpan)
+	expectTrap(t, exec.Command(exe), "unreachable_executed", `["app/src/\"q\".pert",30,41]`)
 }
 
 func TestVariants(t *testing.T) {
@@ -140,12 +197,8 @@ int main(int argc, char **argv) {
 	if out, err := exec.Command(exe, "-21", "3").Output(); err != nil || string(out) != "-7\n" {
 		t.Fatalf("valid division: %q, %v", out, err)
 	}
-	for _, args := range [][]string{{"21", "0"}, {"-2147483648", "-1"}} {
-		err := exec.Command(exe, args...).Run()
-		if exit, ok := err.(*exec.ExitError); !ok || exit.Exited() {
-			t.Errorf("division %v should terminate by signal, got %v", args, err)
-		}
-	}
+	expectTrap(t, exec.Command(exe, "21", "0"), "zero_divisor", siteSpan)
+	expectTrap(t, exec.Command(exe, "-2147483648", "-1"), "integer_overflow", siteSpan)
 }
 
 func TestDirectCallsAndCABI(t *testing.T) {

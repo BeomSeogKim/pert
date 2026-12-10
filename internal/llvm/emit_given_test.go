@@ -99,9 +99,8 @@ int main(int argc, char **argv) {
 }
 `
 
-// run compiles the modules with the harness and runs it with args; it
-// returns stdout and whether the process exited normally with status 0.
-func run(t *testing.T, mods []*ir.Module, args ...string) (string, bool) {
+// build compiles the modules with the harness and returns the executable.
+func build(t *testing.T, mods []*ir.Module) string {
 	t.Helper()
 	clang, err := exec.LookPath("xcrun")
 	if err != nil {
@@ -128,27 +127,31 @@ func run(t *testing.T, mods []*ir.Module, args ...string) (string, bool) {
 	if out, err := exec.Command(clang, append([]string{"clang", "-target", "arm64-apple-macosx13.0", c, "-o", exe}, objs...)...).CombinedOutput(); err != nil {
 		t.Fatalf("link: %v\n%s", err, out)
 	}
-	out, err := exec.Command(exe, args...).Output()
-	return strings.TrimSpace(string(out)), err == nil
+	return exe
 }
 
 func TestGivenRun(t *testing.T) {
 	mods := []*ir.Module{addModule(), sumModule()}
+	exe := build(t, mods)
 	cases := []struct {
 		args []string
 		out  string
-		ok   bool
+		trap string // empty: the call must return out
 	}{
-		{[]string{"a", "2"}, "5", true},
-		{[]string{"a", "4294967295"}, "", false}, // u32 overflow traps
-		{[]string{"s", "3"}, "6", true},
-		{[]string{"s", "0"}, "0", true},
-		{[]string{"s", "4"}, "", false}, // index_out_of_bounds traps
+		{[]string{"a", "2"}, "5", ""},
+		{[]string{"a", "4294967295"}, "", "integer_overflow"},
+		{[]string{"s", "3"}, "6", ""},
+		{[]string{"s", "0"}, "0", ""},
+		{[]string{"s", "4"}, "", "index_out_of_bounds"},
 	}
 	for _, c := range cases {
-		out, ok := run(t, mods, c.args...)
-		if ok != c.ok || (ok && out != c.out) {
-			t.Errorf("%v: got %q ok=%v, want %q ok=%v", c.args, out, ok, c.out, c.ok)
+		if c.trap != "" {
+			expectTrap(t, exec.Command(exe, c.args...), c.trap, siteSpan)
+			continue
+		}
+		out, err := exec.Command(exe, c.args...).Output()
+		if got := strings.TrimSpace(string(out)); err != nil || got != c.out {
+			t.Errorf("%v: got %q (%v), want %q", c.args, got, err, c.out)
 		}
 	}
 }

@@ -2,6 +2,8 @@
 package llvm
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -30,9 +32,10 @@ func Emit(m *ir.Module, target, minOS string) (string, error) {
 		funcs[fn.Name] = fn
 	}
 	intrinsics := map[string]string{}
+	traps := map[string]string{}
 	// G23: visit the source order and order synthesized declarations by name.
 	for _, fn := range m.Funcs {
-		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics,
+		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps,
 			incoming: map[*ir.Block][]edge{}}
 		out.WriteByte('\n')
 		e.function(&out)
@@ -65,6 +68,7 @@ type emitter struct {
 	fn         *ir.Func
 	funcs      map[string]*ir.Func
 	intrinsics map[string]string
+	traps      map[string]string // trap record text -> global name
 	incoming   map[*ir.Block][]edge
 	code       *strings.Builder
 	label      string
@@ -254,20 +258,7 @@ func symbol(fn *ir.Func) string {
 	return "@" + name
 }
 
-func quoteSymbol(name string) string {
-	var out strings.Builder
-	out.WriteString(`@"`)
-	for i := 0; i < len(name); i++ {
-		b := name[i]
-		if b < ' ' || b > '~' || b == '"' || b == '\\' {
-			fmt.Fprintf(&out, `\%02X`, b)
-		} else {
-			out.WriteByte(b)
-		}
-	}
-	out.WriteByte('"')
-	return out.String()
-}
+func quoteSymbol(name string) string { return `@"` + llvmBytes(name) + `"` }
 
 // I7-I8: the input has SSA definitions and well-typed control-flow edges.
 func (e *emitter) function(out *strings.Builder) {
@@ -421,6 +412,9 @@ func (e *emitter) switchTerm(t *ir.Switch) {
 }
 
 // I14-I16: keep each check and its own trap site in execution order.
+// E11, B10: the site's kind and span are a constant record linked into the
+// build, so they survive optimization; E12, C1: the trap helper writes that
+// record to standard error and then aborts, without allocating.
 func (e *emitter) trap(kind string, site source.Span) {
 	path := ""
 	if site.File != nil {
@@ -428,10 +422,57 @@ func (e *emitter) trap(kind string, site source.Span) {
 	}
 	comment := fmt.Sprintf("%s %s:%d-%d", kind, path, site.Start, site.End)
 	comment = strings.ReplaceAll(strings.ReplaceAll(comment, "\n", `\n`), "\r", `\r`)
+	record := trapRecord(kind, path, site)
+	name, ok := e.traps[record]
+	if !ok {
+		name = "pert.trap." + strconv.Itoa(len(e.traps)+1)
+		e.traps[record] = name
+		e.intrinsics[name] = fmt.Sprintf("@%s = private unnamed_addr constant [%d x i8] c\"%s\"\n", name, len(record), llvmBytes(record))
+	}
 	e.line("; trap %s", comment)
-	e.line("call void @llvm.trap()")
+	e.line("call void @pert.trap(ptr @%s, i64 %d)", name, len(record))
 	e.line("unreachable")
-	e.intrinsics["llvm.trap"] = "declare void @llvm.trap()\n"
+	e.intrinsics["pert.trap"] = trapHelper
+	e.intrinsics["write"] = "declare i64 @write(i32, ptr, i64)\n"
+	e.intrinsics["abort"] = "declare void @abort() cold noreturn nounwind\n"
+}
+
+// trapHelper reports one trap record on file descriptor 2 and terminates
+// through abort, which raises SIGABRT on macOS (E12). It needs only the
+// system's write and abort.
+const trapHelper = `define internal void @pert.trap(ptr %record, i64 %length) cold noinline noreturn nounwind {
+  %written = call i64 @write(i32 2, ptr %record, i64 %length)
+  call void @abort()
+  unreachable
+}
+`
+
+// trapRecord is the evidence line of one trap site: the prefix "pert-trap ",
+// then the kind (B10) and the span (D3) as the JSON object of the V20 trap
+// without its termination, then a newline.
+func trapRecord(kind, path string, site source.Span) string {
+	var out bytes.Buffer
+	out.WriteString("pert-trap ")
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(struct {
+		Kind string `json:"kind"`
+		Span []any  `json:"span"`
+	}{kind, []any{path, site.Start, site.End}})
+	return out.String()
+}
+
+func llvmBytes(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b < ' ' || b > '~' || b == '"' || b == '\\' {
+			fmt.Fprintf(&out, `\%02X`, b)
+		} else {
+			out.WriteByte(b)
+		}
+	}
+	return out.String()
 }
 
 func (e *emitter) check(failed, kind string, site source.Span) {

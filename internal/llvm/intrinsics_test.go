@@ -281,10 +281,7 @@ int main(int argc, char **argv) {
 		t.Fatalf("passing assertions: %v\n%s", err, out)
 	}
 	for _, mode := range []string{"assert", "bool", "int", "enum"} {
-		err := exec.Command(exe, mode).Run()
-		if exit, ok := err.(*exec.ExitError); !ok || exit.Exited() {
-			t.Errorf("%s did not trap: %v", mode, err)
-		}
+		expectTrap(t, exec.Command(exe, mode), "assert_failed", siteSpan)
 	}
 }
 
