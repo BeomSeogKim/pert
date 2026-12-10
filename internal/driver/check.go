@@ -112,8 +112,9 @@ func (c *checkRun) targets() []string {
 	return targets
 }
 
-// V4, J15–J17, G7, S19: pin errors gate the semantic stages of the
-// affected targets, while parsing and format status are source evidence.
+// V4, J15–J17, G7, S19: pins are verified first; pin errors gate the
+// semantic stages of the affected targets, while parsing and format status
+// are source evidence for the targets that remain.
 func (c *checkRun) run() (string, []diag.Occurrence) {
 	if ds := c.readPlan(); len(ds) != 0 {
 		return "invalid_invocation", ds
@@ -125,8 +126,13 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(ds) != 0 {
 		return outcome, ds
 	}
-	prog, frontEnd := c.parse()
+	// J17: pins are verified before any other stage. When no target has
+	// its pins, no later stage is reached (V13).
 	verified, pins := c.verifyLock(lock)
+	if len(verified) == 0 && len(pins) != 0 {
+		return "missing_prerequisite", pins
+	}
+	prog, frontEnd := c.parse()
 	ds = append(frontEnd, pins...)
 	c.missingSource = slices.ContainsFunc(frontEnd, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" })
 	if !c.missingSource {

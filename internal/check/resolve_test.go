@@ -91,3 +91,15 @@ fn f(input: Bytes, group: Threads) {
 		t.Fatalf("resolve: %s", got)
 	}
 }
+
+// F12: an unused payload binding is TYPE.0025 from Bodies and not also
+// NAME.0009 from Resolve.
+func TestUnusedPayloadBindingCodes(t *testing.T) {
+	mods := map[string]string{"app::a": "fn f(o: Option<u8>) -> u8 { return match o { Some(v) => 1, None => 0 }; }"}
+	if _, got := resolveCodes(t, mods); got != "" {
+		t.Errorf("resolve: got %q, want none", got)
+	}
+	if got := bodyCodes(t, mods); got != "TYPE.0025" {
+		t.Errorf("bodies: got %q, want TYPE.0025", got)
+	}
+}
