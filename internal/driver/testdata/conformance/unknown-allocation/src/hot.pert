@@ -1,0 +1,6 @@
+import app::codec;
+
+@noalloc
+pub fn hot(byte: u8) -> u8 {
+    return codec::decode(byte);
+}

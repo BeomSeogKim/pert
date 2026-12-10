@@ -1,0 +1,13 @@
+result 1.0 check violated
+plan	id="sha256:651d057c80bac1a970baf74f11d58241dbf0fc5dbba404d4ba40de06298d9388"	inputs="sha256:8b1e0e0d94dcebc1595120d940e8ceaa09ad0b7118dbb4c6d2a78ab6dc641502"	config="debug"	toolchain="sha256:212b84b53294a5fcb935bc7cf72e54d65274f5aaec3771251ccc21a0327a3654"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
+diag	code="COST.0002"	targets=["aarch64-apple-darwin"]	at="app/src/hot.pert:3:1"	span=["app/src/hot.pert",20,91]	msg="@noalloc function app::hot::hot reaches an operation with unknown allocation status"	related=[["unavailable",["app/src/hot.pert",69,88]]]	id=["occ:sha256:fa7dc5bdccc5e44eb219daa351df7d1087ff2f95678e4ad3e306439a0ed654e4"]
+time	stage="check"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="verify"	ms=0
+end	complete=true	errors=1	reports=0	omitted=0

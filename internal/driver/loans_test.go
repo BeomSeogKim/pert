@@ -15,6 +15,7 @@ func TestLoanConformance(t *testing.T) {
 	}{
 		{"wrong-origin", "LOAN.0006"},
 		{"mutation-while-borrowed", "LOAN.0001"},
+		{"unknown-allocation", "COST.0002"}, // C7, C10
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := filepath.Join("conformance", tc.name)

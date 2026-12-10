@@ -38,17 +38,23 @@ func (c *loanContracts) signature(f *types.Func, names []*syntax.Ident, params [
 		case 1:
 			origin := origins[0]
 			contract.static = origin.Static
+			unknown := false
 			if !origin.Static {
 				for i, name := range names {
-					if name != nil && name.Name == origin.Name.Name &&
-						(f.Params[i].Mode != syntax.NoMode || loanContainsView(f.Params[i].Type)) {
+					if name == nil || name.Name != origin.Name.Name {
+						continue
+					}
+					if f.Params[i].Mode != syntax.NoMode || loanContainsView(f.Params[i].Type) {
 						contract.param = i
 						break
 					}
+					// D6: a parameter type left invalid by a failed premise
+					// may or may not hold a view.
+					unknown = unknown || loanHasInvalid(f.Params[i].Type, make(map[*types.TypeName]bool))
 				}
 			}
 			contract.valid = contract.static || contract.param >= 0
-			if !contract.valid {
+			if !contract.valid && !unknown {
 				c.report(origin.Sp, "the declared origin must name caller storage or static")
 			}
 		default:
@@ -148,6 +154,34 @@ func loanHasView(t types.Type, active map[*types.TypeName]bool) bool {
 		}
 	}
 	return false
+}
+
+func loanHasInvalid(t types.Type, active map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Array:
+		return loanHasInvalid(t.Elem, active)
+	case *types.Option:
+		return loanHasInvalid(t.Elem, active)
+	case *types.Result:
+		return loanHasInvalid(t.Ok, active) || loanHasInvalid(t.Err, active)
+	case *types.Named:
+		if active[t.Obj] {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
+		for _, f := range t.Obj.Fields {
+			if loanHasInvalid(f.Type, active) {
+				return true
+			}
+		}
+		for _, v := range t.Obj.Variants {
+			if loanHasInvalid(v.Payload, active) {
+				return true
+			}
+		}
+	}
+	return t == invalid
 }
 
 func (c *loanContracts) decl(d syntax.Decl) {

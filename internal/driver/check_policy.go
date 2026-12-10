@@ -25,6 +25,7 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 	ds = append(ds, checkBodies(prog)...)
 	ds = append(ds, check.Ownership(prog)...)
 	ds = append(ds, check.Loans(prog)...)
+	ds = check.Cascades(ds) // D6, Q2: report each problem once.
 	// D6, D21, P24: carry failed premises into allocation and policy checking.
 	prog.RecordCheckFailures(ds)
 	_, costs := check.Noalloc(prog)
@@ -88,7 +89,17 @@ func (c *checkRun) checkPolicy(prog *check.Program, targets []string, files []*p
 	}
 	findings, exempted := policy.Diagnose(c.plan.Package, files, evaluated)
 	c.policy = policyResult(evaluated, findings, exempted, len(targets) == len(c.plan.Targets))
-	return findings
+	return withoutFailedPremises(findings)
+}
+
+// D6, P8, P24: an edge set is incomplete only because a declaration or an
+// import failed checking, so a RULE.0002 whose missing evidence is that
+// edge set has only the failed premise as evidence. The check error is kept;
+// the rule stays indeterminate in the policy result.
+func withoutFailedPremises(ds []diag.Occurrence) []diag.Occurrence {
+	return slices.DeleteFunc(ds, func(d diag.Occurrence) bool {
+		return d.Code == "RULE.0002" && len(d.Fact) != 0 && d.Fact[0] == "incomplete"
+	})
 }
 
 type ruleTarget struct{ rule, target string }

@@ -152,8 +152,9 @@ func TestCheckAllocationContract(t *testing.T) {
 	}
 	writeFile(t, src, "@noalloc\nfn a() -> u8 { return missing(); }\n")
 	r = Check(dir)
-	if len(r.Diagnostics) != 2 || r.Diagnostics[0].Code != "NAME.0001" ||
-		r.Diagnostics[1].Code != "RULE.0002" || r.Diagnostics[1].Rule != "app::hot" || r.Diagnostics[1].Subject != "app::a::a" {
+	// D6: the RULE.0002 whose only evidence is the failed declaration is
+	// suppressed; the rule stays indeterminate.
+	if len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "NAME.0001" {
 		t.Fatalf("failed binding with incomplete contract: diagnostics %v", r.Diagnostics)
 	}
 	p, ok = r.Policy.(result.Policy)

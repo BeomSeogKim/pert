@@ -277,6 +277,11 @@ func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string)
 // T12, T25: check the view shape here. Storage provenance is enforced by
 // the loan pass. Function types still include their mode and origin contract.
 func bodyCompatible(want, got types.Type) bool {
+	// D6: a component left invalid by a failed premise is unknown, and a
+	// mismatch whose only evidence is that premise is not reported.
+	if want == invalid || got == invalid {
+		return true
+	}
 	switch w := want.(type) {
 	case *types.View:
 		g, ok := got.(*types.View)
