@@ -146,6 +146,10 @@ func (e *emitter) storageType(t types.Type) string {
 		switch t.Kind {
 		case types.Bool:
 			return "i1"
+		case types.F32:
+			return "float"
+		case types.F64:
+			return "double"
 		case types.Unit:
 			// Unit has no SSA value. Keep a zero-sized field in aggregates.
 			return "[0 x i8]"
@@ -196,8 +200,13 @@ func (e *emitter) abiAttr(t types.Type, fn *ir.Func) string {
 		}
 		return ""
 	}
-	if b, ok := t.(*types.Basic); ok && b.Kind == types.Bool {
-		return "zeroext"
+	if b, ok := t.(*types.Basic); ok {
+		switch b.Kind {
+		case types.Bool:
+			return "zeroext"
+		case types.F32, types.F64:
+			return ""
+		}
 	}
 	if _, ok := t.(*types.RawPtr); !ok {
 		e.fail("unsupported C ABI type %v", t)

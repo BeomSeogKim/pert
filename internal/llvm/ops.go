@@ -42,11 +42,7 @@ func (e *emitter) operation(op *ir.Op) {
 	case ir.Call:
 		e.call(op, result)
 	case ir.Intrinsic:
-		if op.Callee != "len" {
-			e.fail("unsupported intrinsic %q", op.Callee)
-			return
-		}
-		e.length(op, result)
+		e.intrinsic(op, result, typ)
 	case ir.MakeVariant:
 		e.makeVariant(op, result, typ)
 	case ir.VariantTag:
@@ -108,17 +104,23 @@ func (e *emitter) checkedArithmetic(op *ir.Op, result, typ string) {
 		inst = [...]string{"add", "sub", "mul"}[op.Kind-ir.Add]
 		lhs, rhs = valueName(op.Args[0]), valueName(op.Args[1])
 	}
+	pair, checked := e.overflowArithmetic(inst, typ, lhs, rhs, types.IsSigned(op.Result.Type))
+	overflow := e.temp("extractvalue %s %s, 1", pair, checked)
+	e.check(overflow, "integer_overflow", op.Site)
+	e.emitValue(result, "extractvalue %s %s, 0", pair, checked)
+}
+
+// E16-E17: share the overflow computation for trapping and fallible arithmetic.
+func (e *emitter) overflowArithmetic(inst, typ, lhs, rhs string, signed bool) (string, string) {
 	sign := "u"
-	if types.IsSigned(op.Result.Type) {
+	if signed {
 		sign = "s"
 	}
 	name := "llvm." + sign + inst + ".with.overflow." + typ
 	pair := "{ " + typ + ", i1 }"
 	e.intrinsics[name] = fmt.Sprintf("declare %s @%s(%s, %s)\n", pair, name, typ, typ)
 	checked := e.temp("call %s @%s(%s %s, %s %s)", pair, name, typ, lhs, typ, rhs)
-	overflow := e.temp("extractvalue %s %s, 1", pair, checked)
-	e.check(overflow, "integer_overflow", op.Site)
-	e.emitValue(result, "extractvalue %s %s, 0", pair, checked)
+	return pair, checked
 }
 
 func (e *emitter) division(op *ir.Op, result, typ string) {
@@ -162,6 +164,10 @@ func (e *emitter) shift(op *ir.Op, result, typ string) {
 
 func (e *emitter) compare(op *ir.Op, result string) {
 	lhs, rhs := op.Args[0], op.Args[1]
+	if lhs.Type == types.Typ[types.F32] || lhs.Type == types.Typ[types.F64] {
+		e.fail("unsupported LLVM comparison type %v", lhs.Type)
+		return
+	}
 	pred := [...]string{"eq", "ne", "lt", "le", "gt", "ge"}[op.Kind-ir.Eq]
 	if op.Kind != ir.Eq && op.Kind != ir.Ne {
 		sign := "u"
