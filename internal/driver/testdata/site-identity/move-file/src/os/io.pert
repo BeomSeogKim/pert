@@ -1,0 +1,7 @@
+@unsafe_call("none")
+@authority(none)
+pub extern(C, "c_tick") fn c_tick(x: u32) -> u32;
+
+pub fn zero() -> u32 {
+    return 0u32;
+}

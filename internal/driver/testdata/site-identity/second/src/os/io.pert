@@ -1,0 +1,14 @@
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_tick") fn c_tick(x: u32) -> u32;
+
+@trusted("The pointer is writable for one byte.")
+fn poke(p: RawPtr<u8>) -> u32 {
+    raw_store(p, 0u8);
+    raw_store(p, 0u8);
+    return c_tick(1u32) + c_tick(1u32);
+}
+
+pub fn zero() -> u32 {
+    return 0u32;
+}

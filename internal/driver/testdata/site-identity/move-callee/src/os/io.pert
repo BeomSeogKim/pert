@@ -1,0 +1,11 @@
+import app::os::clock;
+
+@trusted("The pointer is writable for one byte.")
+fn poke(p: RawPtr<u8>) -> u32 {
+    raw_store(p, 0u8);
+    return clock::c_tick(1u32);
+}
+
+pub fn zero() -> u32 {
+    return 0u32;
+}
