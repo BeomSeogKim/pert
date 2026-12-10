@@ -1,0 +1,25 @@
+result 1.0 test passed
+plan	id="sha256:316046d40e9423b15d4953fb9e4bf549935c2de2977a4785b0174e7ec90ac24d"	inputs="sha256:9577f0a8280c2d30cc332ef79bef5023650bce746f2ebf23ba661c5fc50195ed"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	format="canonical"
+policy	identity="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=0
+rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_observable"}	runner={"os":"macos","arch":"aarch64","mode":"native"}	check=["ok",{"unavailable":"not_observable"}]	emit=["ok","*"]	link=["ok","*"]	exec=["ok",{"unavailable":"not_observable"}]
+item	id="app::codec::hot::bad_index"	kind="test"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	trap={"kind":"index_out_of_bounds","span":["app/src/codec/hot.pert",1455,1464],"termination":"SIGABRT"}	deadline_ms=10000	stdout={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}	stderr={"digest":"sha256:5064c7019f5ffa435e7903282bc443437854a2d123f33fc27c94f6088b3829b5","bytes":85}
+item	id="app::codec::hot::oversized"	kind="test"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=10000	stdout={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}	stderr={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}
+item	id="app::codec::hot::truncated"	kind="test"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=10000	stdout={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}	stderr={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}
+item	id="app::codec::hot::valid"	kind="test"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=10000	stdout={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}	stderr={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}
+time	stage="check"	ms="*"
+time	stage="emit"	ms="*"
+time	stage="exec"	ms="*"
+time	stage="fixtures"	ms="*"
+time	stage="format"	ms="*"
+time	stage="lex"	ms="*"
+time	stage="link"	ms="*"
+time	stage="load"	ms="*"
+time	stage="lock"	ms="*"
+time	stage="parse"	ms="*"
+time	stage="plan"	ms="*"
+time	stage="policy"	ms="*"
+time	stage="verify"	ms="*"
+end	complete=true	errors=0	reports=0	omitted=0

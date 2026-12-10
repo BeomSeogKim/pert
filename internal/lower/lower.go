@@ -23,6 +23,16 @@ var (
 // DeclTypes and Bodies have succeeded. It skips @test functions and
 // reports constructs outside the milestone subset.
 func Module(prog *check.Program, m *check.Module, target string) (*ir.Module, error) {
+	return module(prog, m, target, nil)
+}
+
+// TestModule lowers m as Module does, and also those of its @test
+// functions that tests holds, which only the test plan compiles (X1, X29).
+func TestModule(prog *check.Program, m *check.Module, target string, tests map[*syntax.FnDecl]bool) (*ir.Module, error) {
+	return module(prog, m, target, tests)
+}
+
+func module(prog *check.Program, m *check.Module, target string, tests map[*syntax.FnDecl]bool) (*ir.Module, error) {
 	out := &ir.Module{Path: m.Path, Target: target}
 	for _, decl := range m.File.Decls {
 		var name *syntax.Ident
@@ -33,7 +43,7 @@ func Module(prog *check.Program, m *check.Module, target string) (*ir.Module, er
 		extern, cabi := false, false
 		switch d := decl.(type) {
 		case *syntax.FnDecl:
-			if attr(d.Attrs, "test") != nil {
+			if !tests[d] && attr(d.Attrs, "test") != nil {
 				continue
 			}
 			name, params, span, body = d.Name, d.Params, d.Sp, d.Body

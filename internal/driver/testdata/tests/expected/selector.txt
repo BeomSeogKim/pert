@@ -1,0 +1,17 @@
+result 1.0 test failed
+plan	id="sha256:b7f62ee6023804064e5b52f1a5cf83f374e5e0f4b378821ab6142106a4bef30a"	inputs="sha256:bbf2e61a92e92caa568cbffef9275c838ba673a3d5601260a2d90452277f7a65"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="canonical"	selectors=["app::cases::passes","app::cases::pases"]
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_observable"}	runner={"os":"macos","arch":"aarch64","mode":"native"}	check=["ok",{"unavailable":"not_observable"}]	emit=["ok","*"]	link=["ok","*"]	exec=["ok",{"unavailable":"not_observable"}]
+diag	code="TEST.0002"	targets=["aarch64-apple-darwin"]	span={"unavailable":"not_observable"}	msg="Selector \"app::cases::pases\" matches no test or compile fixture ID."	id=["occ:sha256:c3708034f6b15e338235f3d78e4d81f6c9ccf155a1fec15309df6cdaa13c6123"]
+item	id="app::cases::passes"	kind="test"	selected_by="app::cases::passes"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=5000	stdout={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}	stderr={"digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","bytes":0}
+time	stage="check"	ms="*"
+time	stage="emit"	ms="*"
+time	stage="exec"	ms="*"
+time	stage="format"	ms="*"
+time	stage="lex"	ms="*"
+time	stage="link"	ms="*"
+time	stage="load"	ms="*"
+time	stage="lock"	ms="*"
+time	stage="parse"	ms="*"
+time	stage="plan"	ms="*"
+time	stage="verify"	ms="*"
+end	complete=true	errors=1	reports=0	omitted=0

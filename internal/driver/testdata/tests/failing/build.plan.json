@@ -1,0 +1,11 @@
+{
+  "schema": "1.0",
+  "package": "app",
+  "source_root": "src",
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone",
+  "tests": {
+    "max_parallel": 2,
+    "deadlines": { "app::cases::passes": 5000 }
+  }
+}
