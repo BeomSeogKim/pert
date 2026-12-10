@@ -85,15 +85,15 @@ qpath    = id { "::" id } ;
   except for the equality test for `Unknown` in P27.
 - **P24.** `exists(edge, p)` is `true` if `p` is `true` for a known row,
   otherwise `unknown` if `p` is `unknown` for a known row or the edge set is
-  incomplete, otherwise `false`; for the selected target and configuration,
+  incomplete, otherwise `false`; an edge set is incomplete when a possible row
+  for the selected target and configuration could come from code that failed
+  checking (D21) or from unavailable signature evidence (G13); in particular,
   a declaration fails checking when it contains the primary span of a check
-  error (D21); a failed declaration retains its known rows, its edge sets
+  error (D21), a failed declaration retains its known rows, its edge sets
   and its module's `imports` and `sites` edge sets are incomplete, and its
-  allocation status is `unknown` if it is a function; an unresolved import
-  makes its module's `imports` incomplete; an edge set is also incomplete
-  when a possible row could come from unavailable signature evidence (G13);
-  an arm that G10 excludes for a target contributes no row and no
-  incompleteness for that target.
+  allocation status is `unknown` if it is a function, and an unresolved
+  import makes its module's `imports` incomplete; an arm that G10 excludes
+  for a target contributes no row and no incompleteness for that target.
 - **P25.** For a certain member a rule is satisfied, violated or indeterminate
   as its predicate is `true`, `false` or `unknown`; for an uncertain member it
   is satisfied if `true` and otherwise indeterminate; the zero-subject error of

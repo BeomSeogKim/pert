@@ -133,7 +133,8 @@ operations and the boundary with C.
   symbols, required native libraries and compiler helpers; `build` places a
   static library at `build/<target>/<config>/lib<name>.a` relative to the
   directory of the root plan, using the target ID, configuration and product
-  name, and includes its record in the build result (V19); a scalar identity
+  name, and includes its record in the build result (V31), which does not
+  yet record an object; a scalar identity
   leaf links and runs in a C harness with no language startup, scheduler,
   allocator or helper import.
 - **A31.** The scalar identity leaf of A25 is an `@export` function with

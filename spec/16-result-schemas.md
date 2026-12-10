@@ -49,7 +49,9 @@ result := {
 }
 ```
 
-- **V2.** `schema` names the schema of this document; a consumer ignores a key
+- **V2.** `schema` names the schema of this document, `1.1`, which adds to
+  schema 1.0 the evidence key `products` (V31) and the outcome `unsupported`
+  (V4) as minor changes (X21); a consumer ignores a key
   it does not know, reads an enum value it does not know as unavailable, keeps
   the severity that an unknown code carries (Q27), and never reads an unknown
   `outcome` as success (X21, P15).
@@ -63,13 +65,14 @@ result := {
 
 - **V4.** The outcome of a result is the first row of this table, read from the
   top, whose condition holds, and the exit status is the one in that row; no
-  other outcome value exists in result schema 1.0 or 1.1.
+  other outcome value exists in result schema 1.1.
 
 | Command | Outcome | Exit | When |
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
 | every | `invalid_invocation` | 2 | arguments, a malformed selector, plan or lock malformed; an invalid bench protocol (C25) |
 | every | `missing_prerequisite` | 2 | a pinned input, signature set or SDK that a requested stage of some target needs is absent (J17, G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| check, build, run, test, bench | `unsupported` | 2 | the checked source uses a construct that this specification defines and this toolchain does not support (TOOL.0015) |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |
 | check | `satisfied` | 0 | no error (D5), which under P22 includes `clean_match` when `--expect-policy` is given |
@@ -304,12 +307,11 @@ explain := { "code": code, "status": "active" | "retired",
   and `failure`, with the stage, the fingerprint, the failing target, the
   effective flags of the failing phase in order and the replay invocation of
   D22, in any result whose outcome is `internal_failure`.
-- **V31.** A `build` result in schema 1.1 holds `products` exactly when at
-  least one static library has a `link` outcome of `ok` (V13), with one record
-  per such library ordered by target and product, each giving the A25 path
-  relative to the root plan directory, the same SHA-256 digest as
-  `link.artifact`, and the A25 ABI, external symbols, native libraries and
-  compiler helpers; `products` is absent in schema 1.0.
+- **V31.** A `build` result holds `products` exactly when at least one static
+  library has a `link` outcome of `ok` (V13), with one record per such library
+  ordered by target and product, each giving the A25 path relative to the root
+  plan directory, the same SHA-256 digest as `link.artifact`, and the A25 ABI,
+  external symbols, native libraries and compiler helpers.
 - **V30.** An occurrence that states the result of an item, of a launched
   program or of a benchmark — the `TEST`, `TOOL` and `BENCH` rows of [chapter
   17](17-diagnostic-registry.md) that name such a result — is emitted once, by
@@ -364,8 +366,8 @@ diag    code sev targets at span msg related rule fact subject witness
         rule_span because repair exempt path advice fixes id
 item    id kind selected_by target outcome reason entered trap deadline_ms
         stdout stderr occurrences diagnostics
-products target product path digest abi external_symbols native_libraries
-         compiler_helpers
+product target product path digest abi external_symbols native_libraries
+        compiler_helpers
 run     attempted launched exit trap signal timeout stdout stderr
 bench   id target build unit units batch warmup checksum samples_ns stats
         allocation compare host
@@ -382,7 +384,7 @@ end     complete errors reports omitted more
   order of this list: one `plan`, at most one `policy`, the `rule` records, the
   `exempt` records, the `target` records by target and product, the `diag`
   records in the order of `diagnostics`, the evidence records of the command
-  (`products` records in the order of V31), the `time` records and one `end`;
+  (`product` records in the order of V31), the `time` records and one `end`;
   a record is one line ended by LF.
 - **V26.** A record is its tag and then, for each key in the order listed, a
   tab and `key=value`, where `value` is the compact JSON of the same value in

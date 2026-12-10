@@ -82,9 +82,10 @@ their results.
   diagnostic code or of a recorded occurrence; `guide` shows the language guide
   (D15).
 - **X14.** Exit status is 0 for a satisfied request, 1 for a completed negative
-  result (a non-zero program exit and a failing test included), 2 for an
-  invalid invocation or a missing prerequisite, and 3 for an internal tool
-  failure; the envelope distinguishes the causes, and [chapter
+  result (a non-zero program exit and a failing test included), 2 when no
+  verdict could be reached (an invalid invocation, a missing prerequisite, an
+  unsupported construct, a failed launch or an incomplete test run), and 3 for
+  an internal tool failure; the envelope distinguishes the causes, and [chapter
   16](16-result-schemas.md) lists every outcome with its status.
 
 ## Result envelope

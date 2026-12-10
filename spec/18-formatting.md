@@ -150,8 +150,7 @@ retained separator.
   comment on its preceding token's line after one space and putting a
   standalone comment on its own line one indentation level deeper than the
   closer of the innermost parsed delimiter pair enclosing its M22 gap, or at
-  column zero when no pair encloses the gap, subject to M23 for documentation
-  and M30 for marked files.
+  column zero when no pair encloses the gap, subject to M23 for documentation.
 - **M22.** Anchor ordinary comments in the gap between their original
   neighbouring tokens; when an optional comma or unit result is erased, keep
   its adjacent comments in their original order in the corresponding gap
@@ -160,22 +159,21 @@ retained separator.
 - **M23.** Print a consecutive S6 documentation run on separate lines directly
   before the attributes or declaration it documents, and retain a separating
   empty line wherever its deletion would attach a previously detached `///` run
-  or merge it into an attached run; remove blank lines between detached
-  comment runs before the first declaration.
+  or merge it into an attached run; before the first declaration, keep an
+  empty line that the source has between the last detached comment run and
+  that declaration with its documentation and attributes, or between two
+  detached `///` runs, which are therefore never merged, as exactly one empty
+  line, and remove every other empty line between detached comment runs.
 - **M24.** A comment dictates the break before or after it before group
   fitting; at the same gap satisfy both syntax and comment breaks with the
   larger required count of LF characters, and print a standalone comment inside
   delimiters one level deeper than their closer; non-comment tokens forced
   onto a new line by a comment use the indentation of their enclosing
   statement or declaration.
-- **M25.** In a fixture-comparison rendering only (J25), keep a standalone
-  `//~` run immediately after the rendered line containing the last surviving
-  token or comment of its originally marked line, preserving a marked empty
-  line as one empty line and retaining the locator, ordinal, anchor and
-  expected diagnostic text of the marker.
-- **M26.** In that fixture-comparison rendering only, if a marker follows a
-  line whose tokens were all erased, retain one empty marked line at that
-  boundary; a malformed marker remains an ordinary standalone comment for
+- **M25.** Withdrawn; its successor is M30, under which a file that holds a
+  marker is verbatim.
+- **M26.** A malformed marker, a comment that starts with `//~` and does not
+  match the marker grammar (J26), remains an ordinary standalone comment for
   formatting purposes and is diagnosed by fixture verification.
 
 ## Conformance
@@ -198,13 +196,11 @@ retained separator.
   classified before it is parsed for formatting, so that a marked file that
   does not parse is no `syntax_error`; `fmt` never rewrites it, also when it is
   named, reports the status `verbatim` for it and leaves it out of the format
-  status; S5 and M7 do not apply to it, M1 to M28 apply to every other file
-  within their stated scopes, and the marker-placement rules of M25 and M26
-  apply only to fixture comparison; when formatting changes the bytes of
-  another file of a rule fixture, the fixture digest and so the policy identity
-  change (P18), as with any edit of a policy input; a later check against a
-  different expected identity then reports `mismatch` (P22), and S4 has this
-  one exception.
+  status; S5 and M7 do not apply to it, and M1 to M28 apply to every other
+  file; when formatting changes the bytes of another file of a rule fixture,
+  the fixture digest and so the policy identity change (P18), as with any edit
+  of a policy input; a later check against a different expected identity then
+  reports `mismatch` (P22), and S4 has this one exception.
 
 | Probe | Required observation |
 |---|---|

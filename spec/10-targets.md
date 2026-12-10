@@ -44,9 +44,8 @@ and linking.
   holds that package's `build.plan.json`, written with `/` separators and the
   original spelling of every component, with no empty, `.` or `..` component
   and no control character (U+0000 to U+001F, U+007F to U+009F); a logical file
-  is the file that a logical path names; for a fixture file use the owning
-  package and the path relative to the owning plan's directory, with the
-  fixture directory included (J21).
+  is the file that a logical path names; J21 gives the logical path of a
+  fixture file.
 
 ## Typed target variation
 

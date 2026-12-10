@@ -184,10 +184,11 @@ lock := {
 - **J21.** A fixture is a directory of its owning package, outside that
   package's source root, that holds a `build.plan.json` (the fixture plan) and
   its sources; its fixture ID is the logical path (G25) of the directory, such
-  as `app/fixtures/layers/fail`; its files have logical paths relative to the
-  owning plan and prefixed with the owning package's name (G25), including the
-  fixture's own plan and sources; a directory listed twice in `fixtures` and
-  `compile_fixtures` together is an error.
+  as `app/fixtures/layers/fail`; a file of a fixture, its fixture plan and
+  sources included, is a file of the owning package, and its logical path
+  (G25) is relative to the directory of the owning package's plan, such as
+  `app/fixtures/layers/fail/build.plan.json`; a directory listed twice in
+  `fixtures` and `compile_fixtures` together is an error.
 - **J22.** A fixture plan has no `dependencies`, `bindings`, `products`,
   `fixtures`, `compile_fixtures`, `tests` or `benchmarks`; its `toolchain`
   equals the owner's and each of its targets is a target of the owner; it

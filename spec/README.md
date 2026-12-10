@@ -14,8 +14,8 @@ the language.
 These versions are independent of the edition of this specification and of
 one another: the schema of the build plan and the lock file (J2), the schema
 of results (V1, V2), the fact schema of project rules (P2, P15), the version
-of the intrinsic table (chapter 09) and the version of the diagnostic
-registry (D1).
+of the policy evaluator (P18), the version of the intrinsic table (chapter
+09) and the version of the diagnostic registry (D1).
 
 ## How to read it
 

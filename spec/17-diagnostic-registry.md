@@ -214,9 +214,9 @@ contracts of the other chapters.
 | RULE.0009 | error | M | Multiple exemptions of one rule resolve to the same witness. | P17, J34 |
 | RULE.0010 | error | M | A wildcard or malformed exemption site is used. | P17, J32 |
 | RULE.0011 | error | M | A policy file names an unsupported fact schema. | P2, P15, Y25 |
-| RULE.0012 | error | M | A policy file does not parse as the specified tokens and productions. | P3, P4, P5, P6, Y25 |
+| RULE.0012 | error | M | A policy file does not parse as the specified tokens and productions. | P3, P4, P5, P6, P27, Y25 |
 | RULE.0013 | error | M | A package repeats a selector or rule identifier in its policy namespace. | P1 |
-| RULE.0014 | error | M | A policy relation, field, edge, predicate, selector or typed literal is unknown or ill-typed. | P3, P4, P5, P6, P12, P14 |
+| RULE.0014 | error | M | A policy relation, field, edge, predicate, selector or typed literal is unknown or ill-typed. | P3, P4, P5, P6, P12, P14, P27 |
 | RULE.0015 | error | M | Policy selectors form a reference cycle. | P5 |
 | RULE.0016 | error | M | An exemption names no declared rule. | P17 |
 | FIXTURE.0001 | error | N | The expectations of a negative fixture contain a malformed or misplaced marker, a duplicate field, a missing required rule ID, an unknown target, an unknown or retired code, a report or N-class code used as an expected error, or a locator for the wrong kind of primary. | J25, J26, J29, Q19 |
@@ -259,6 +259,7 @@ contracts of the other chapters.
 | TOOL.0012 | error | N | Required result evidence is missing, truncated or undecodable at the consumer. | X10, X16, X21 |
 | TOOL.0013 | error | N | A completed differential fixture found different specified observations or typed results. | I20, I22, I23 |
 | TOOL.0014 | report | N | fmt --check found a noncanonical source with a canonical rendering. | S4, S5 |
+| TOOL.0015 | error | N | A construct the specification defines is not supported by this toolchain. | V4, X14 |
 
 ## Selecting and rendering an occurrence
 

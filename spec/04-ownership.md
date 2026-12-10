@@ -47,9 +47,7 @@ This chapter specifies how values are owned, moved, lent and cleaned up.
   and the borrow diagnostic show the shared loan, and a query exposes a loan
   that a returned view extends.
 - **O37.** A `read` parameter may borrow a fresh temporary argument (O36),
-  with the loan ending at the end of the call unless the result's origin names
-  that parameter, in which case the loan follows the derived uses under O12,
-  O19 and I5.
+  and that loan ends at the end of the call.
 - **O10.** A call site writes `write place` for an exclusive loan and
   `move(place)` for a transfer.
 - **O11.** A loan cannot be bound to a local name, with exactly three
