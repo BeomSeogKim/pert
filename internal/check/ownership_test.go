@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"pert/internal/diag"
-	"pert/internal/syntax"
 )
 
 func TestOwnershipMilestone(t *testing.T) {
@@ -102,86 +101,80 @@ func TestOwnershipUses(t *testing.T) {
 	}
 }
 
-// Bodies does not yet type MoveExpr. These fixtures use nested parentheses
-// as test markers for an explicit move, then attach the already checked
-// place type to the inserted move node.
+// O4, O36: explicit moves written in source.
 func TestOwnershipMoveFlow(t *testing.T) {
 	cases := []struct {
 		name, src string
-		moves     int
 		want      []string
 	}{
-		{"definite move", "fn f(x: [u8; 1]) { _ = ((x)); _ = x; }", 1, []string{"OWN.0002"}},
-		{"mixed if", "fn f(b: bool, x: [u8; 1]) { if b { _ = ((x)); } _ = x; }", 1, []string{"OWN.0003"}},
+		{"definite move", "fn f(x: [u8; 1]) { _ = move(x); _ = x; }", []string{"OWN.0002"}},
+		{"parenthesized place", "fn f(x: [u8; 1]) { _ = move((x)); _ = x; }", []string{"OWN.0002"}},
+		{"mixed if", "fn f(b: bool, x: [u8; 1]) { if b { _ = move(x); } _ = x; }", []string{"OWN.0003"}},
 		{"all arms move",
-			"fn f(b: bool, x: [u8; 1]) { _ = match b { true => ((x)), false => ((x)) }; _ = x; }",
-			2, []string{"OWN.0002"}},
+			"fn f(b: bool, x: [u8; 1]) { _ = match b { true => move(x), false => move(x) }; _ = x; }",
+			[]string{"OWN.0002"}},
 		{"mixed match",
-			"fn f(b: bool, x: [u8; 1]) { _ = match b { true => ((x)), false => x }; _ = x; }",
-			1, []string{"OWN.0003"}},
-		{"whole reinitialization", "fn f() { var x = [1u8]; _ = ((x)); x = [2u8]; _ = x[0]; }", 1, nil},
+			"fn f(b: bool, x: [u8; 1]) { _ = match b { true => move(x), false => x }; _ = x; }",
+			[]string{"OWN.0003"}},
+		{"whole reinitialization", "fn f() { var x = [1u8]; _ = move(x); x = [2u8]; _ = x[0]; }", nil},
 		{"return path excluded",
-			"fn f(b: bool, x: [u8; 1]) -> [u8; 1] { if b { return ((x)); } return ((x)); }",
-			2, nil},
+			"fn f(b: bool, x: [u8; 1]) -> [u8; 1] { if b { return move(x); } return move(x); }",
+			nil},
 		{"left-to-right arguments",
-			"fn take(a: [u8; 1], b: read [u8; 1]) { _ = a; _ = b; } fn f(x: [u8; 1]) { take(((x)), x); }",
-			1, []string{"OWN.0002"}},
+			"fn take(a: [u8; 1], b: read [u8; 1]) { _ = a; _ = b; } fn f(x: [u8; 1]) { take(move(x), x); }",
+			[]string{"OWN.0002"}},
 		{"short circuit joins the skipped path",
-			"fn take(a: [u8; 1]) -> bool { _ = a; return true; } fn f(b: bool, x: [u8; 1]) { _ = b && take(((x))); _ = x; }",
-			1, []string{"OWN.0003"}},
+			"fn take(a: [u8; 1]) -> bool { _ = a; return true; } fn f(b: bool, x: [u8; 1]) { _ = b && take(move(x)); _ = x; }",
+			[]string{"OWN.0003"}},
 		{"known short circuit skips the move",
-			"fn take(a: [u8; 1]) -> bool { _ = a; return true; } fn f(x: [u8; 1]) { _ = false && take(((x))); _ = x; }",
-			1, nil},
+			"fn take(a: [u8; 1]) -> bool { _ = a; return true; } fn f(x: [u8; 1]) { _ = false && take(move(x)); _ = x; }",
+			nil},
 		{"loop back edge",
-			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = ((x)); } _ = x; }",
-			1, []string{"OWN.0003", "OWN.0003"}},
+			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = move(x); } _ = x; }",
+			[]string{"OWN.0003", "OWN.0003"}},
 		{"continue edge",
-			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = ((x)); _ = if true { continue } else { () }; } _ = x; }",
-			1, []string{"OWN.0003", "OWN.0003"}},
+			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = move(x); _ = if true { continue } else { () }; } _ = x; }",
+			[]string{"OWN.0003", "OWN.0003"}},
 		{"break edge",
-			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = ((x)); _ = if true { break } else { () }; } _ = x; }",
-			1, []string{"OWN.0003"}},
+			"fn f(a: View<Bytes>, x: [u8; 1]) { for y in a { _ = y; _ = move(x); _ = if true { break } else { () }; } _ = x; }",
+			[]string{"OWN.0003"}},
 		{"loop reinitialization",
-			"fn f(a: View<Bytes>) { var x = [1u8]; for y in a { _ = ((x)); x = [y]; } _ = x; }",
-			1, nil},
-		{"move out of aggregate", "fn f(a: [[u8; 1]; 1]) { _ = ((a[0])); }", 1, []string{"OWN.0004"}},
-		{"move out of borrowed parameter", "fn f(a: read [u8; 1]) { _ = ((a)); }", 1, []string{"OWN.0008"}},
+			"fn f(a: View<Bytes>) { var x = [1u8]; for y in a { _ = move(x); x = [y]; } _ = x; }",
+			nil},
+		{"move out of aggregate", "fn f(a: [[u8; 1]; 1]) { _ = move(a[0]); }", []string{"OWN.0004"}},
+		{"move out of borrowed parameter", "fn f(a: read [u8; 1]) { _ = move(a); }", []string{"OWN.0008"}},
 		{"move whole match subject",
-			"fn f(a: Option<[u8; 1]>) -> [u8; 1] { return match ((a)) { Some(x) => ((x)), None => [0u8] }; }", 2, nil},
+			"fn f(a: Option<[u8; 1]>) -> [u8; 1] { return match move(a) { Some(x) => move(x), None => [0u8] }; }", nil},
 		{"move payload from a fresh match subject",
-			"fn f() -> [u8; 1] { return match Some([1u8]) { Some(x) => ((x)), None => [0u8] }; }", 1, nil},
+			"fn f() -> [u8; 1] { return match Some([1u8]) { Some(x) => move(x), None => [0u8] }; }", nil},
+		{"moved local restored by assignment",
+			"fn f() { var x = [1u8]; _ = move(x); x = [2u8]; _ = move(x); x = [3u8]; _ = x[0]; }", nil},
+		{"branch move restored by assignment",
+			"fn f(b: bool) { var x = [1u8]; if b { _ = move(x); x = [2u8]; } _ = x[0]; }", nil},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			prog := ownershipSource(t, test.src)
-			count := 0
-			for expr, typ := range prog.Info.Types {
-				if outer, ok := expr.(*syntax.ParenExpr); ok {
-					if marker, ok := outer.X.(*syntax.ParenExpr); ok {
-						move := &syntax.MoveExpr{Place: marker.X, Sp: marker.Sp}
-						outer.X = move
-						prog.Info.Types[move] = typ
-						count++
-					}
-				}
-			}
-			if count != test.moves {
-				t.Fatalf("typed %d move markers, want %d", count, test.moves)
-			}
-			assertOwnershipCodes(t, prog, test.want)
+			assertOwnershipCodes(t, ownershipSource(t, test.src), test.want)
 		})
 	}
 }
 
-func TestOwnershipSkipsRejectedMove(t *testing.T) {
-	prog := program(t, map[string]string{"app::a": "fn f(x: [u8; 1]) { _ = move(x); _ = x; }"})
-	Collect(prog)
-	Resolve(prog)
-	DeclTypes(prog)
-	if ds := Bodies(prog, 64); len(ds) != 1 || ds[0].Code != "TOOL.0011" {
-		t.Fatalf("expected Bodies to reject untyped move, got %+v", ds)
+func TestBodiesMovePlaceForms(t *testing.T) {
+	for _, src := range []string{
+		"const K: [u8; 1] = [1u8]; fn f() { _ = move(K); }",
+		"fn g() {} fn f() { _ = move(g); }",
+		"struct S { a: [u8; 1] } fn f(s: S) { _ = move(s.a); }",
+		"fn f() { var x = [1u8]; _ = move(x[..]); }",
+	} {
+		prog := program(t, map[string]string{"app::a": src})
+		Collect(prog)
+		Resolve(prog)
+		DeclTypes(prog)
+		if ds := Bodies(prog, 64); len(ds) == 0 || ds[0].Code != "TOOL.0011" {
+			t.Errorf("%s: expected TOOL.0011, got %+v", src, ds)
+		}
+		assertOwnershipCodes(t, prog, nil)
 	}
-	assertOwnershipCodes(t, prog, nil)
 }
 
 func ownershipSource(t *testing.T, src string) *Program {

@@ -55,6 +55,8 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 		return result
 	case *syntax.MatchExpr:
 		return c.matchExpr(e, want)
+	case *syntax.MoveExpr:
+		return c.moveExpr(e, want)
 	case *syntax.ArmReturn:
 		c.returnValue(e.Value, e.Sp)
 		return bodyNever
@@ -152,6 +154,30 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 		}
 	}
 	return invalid
+}
+
+// O4, O36: move(place) has the type of its place. Stage 0 accepts a local,
+// a parameter or an element of one; Ownership judges the move itself.
+func (c *bodyChecker) moveExpr(e *syntax.MoveExpr, want types.Type) types.Type {
+	if !c.movePlace(e.Place) {
+		return c.unsupported(e.Sp, "move of this place form")
+	}
+	return c.expr(e.Place, want)
+}
+
+func (c *bodyChecker) movePlace(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.ParenExpr:
+		return c.movePlace(e.X)
+	case *syntax.PathExpr:
+		switch c.use(e.Path).(type) {
+		case *Local, *Param:
+			return true
+		}
+	case *syntax.IndexExpr:
+		return e.Index != nil && c.movePlace(e.X)
+	}
+	return false
 }
 
 // T2: only a minus immediately before a numeric literal belongs to it.
