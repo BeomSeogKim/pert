@@ -218,6 +218,11 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.ExprStmt:
 		w.expr(s.X)
 	case *syntax.AssignStmt:
+		switch s.Op {
+		case "+=", "-=", "*=", "/=", "%=", "<<=", ">>=":
+			// C1, C3, I4: a compound assignment applies the checked operator.
+			w.site(s.Sp, noallocUnknown)
+		}
 		w.expr(s.Target)
 		w.expr(s.Value)
 	}

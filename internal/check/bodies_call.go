@@ -12,11 +12,19 @@ import (
 
 func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 	path := bodyPath(e.Fun)
+	var callee Object
+	if path != nil {
+		callee = c.use(path)
+	}
+	if o, ok := callee.(*TypeObj); ok {
+		return c.structCall(o, e)
+	}
 	if e.Fields != nil {
-		return c.unsupported(e.Sp, "named-field construction")
+		c.constructorForm(e)
+		return invalid
 	}
 	if path != nil {
-		switch o := c.use(path).(type) {
+		switch o := callee.(type) {
 		case *Builtin:
 			if o.Kind == BuiltinFunc {
 				t, result := c.intrinsic(o.Name(), nil, e.Args, want, e.Sp)
@@ -27,8 +35,6 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 			t, result := c.variantCall(o, e, want)
 			c.calleeType(e.Fun, t)
 			return result
-		case *TypeObj:
-			return c.unsupported(e.Sp, "struct construction")
 		}
 	}
 

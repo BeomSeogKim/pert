@@ -105,10 +105,10 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"repeat nonconstant", "fn f(x: usize) { _ = [0u8; x]; }", "CONST.0002"},
 		{"repeat cycle", "const n: usize = n; fn f() { _ = [0u8; n]; }", "CONST.0001"},
 		{"repeat overflow", "fn f() { _ = [0u8; 0 - 1]; }", "CONST.0003"},
-		{"out-of-subset statement", "fn f() { while true {} }", "TOOL.0011"},
-		{"uncertain unsupported completion", "fn f() -> u8 { while true { return 1; } }", "TOOL.0011"},
+		{"out-of-subset statement", "fn f() { for i in 0u8..3 { _ = i; } }", "TOOL.0011"},
+		{"uncertain unsupported completion", "fn f() -> u8 { for i in 0u8..3 { return i; } }", "TOOL.0011"},
 		{"out-of-subset intrinsic", "fn f() { _ = checked_mul(3, 7); }", "TOOL.0011"},
-		{"out-of-subset operator", "fn f() -> u8 { return 2 / 3; }", "TOOL.0011"},
+		{"out-of-subset operand", "fn f() -> usize { return sizeof(u8) / 3; }", "TOOL.0011"},
 		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0011"},
 		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0011"},
 		{"multi-payload declaration", "enum E { A(u8, u16) }", "TOOL.0011"},
@@ -209,7 +209,7 @@ func TestBodiesTargetWidthAndDiagnosticOrder(t *testing.T) {
 }
 
 func TestBodiesRecordsRejectedExpressions(t *testing.T) {
-	prog, codes := declTypeCodes(t, map[string]string{"app::a": "fn f() -> u8 { return (1 / 2); }"})
+	prog, codes := declTypeCodes(t, map[string]string{"app::a": "fn f() -> u8 { return ((1 / 2)?); }"})
 	if codes != "" {
 		t.Fatal(codes)
 	}
@@ -219,8 +219,10 @@ func TestBodiesRecordsRejectedExpressions(t *testing.T) {
 	}
 	fn := prog.Packages[0].Modules[0].File.Decls[0].(*syntax.FnDecl)
 	p := fn.Body.Stmts[0].(*syntax.ReturnStmt).Value.(*syntax.ParenExpr)
-	d := p.X.(*syntax.BinaryExpr)
-	for _, expr := range []syntax.Expr{p, d, d.X, d.Y} {
+	try := p.X.(*syntax.TryExpr)
+	inner := try.X.(*syntax.ParenExpr)
+	d := inner.X.(*syntax.BinaryExpr)
+	for _, expr := range []syntax.Expr{p, try, inner, d, d.X, d.Y} {
 		if got := prog.Info.Types[expr]; got != invalid {
 			t.Errorf("%T has type %v, want invalid", expr, got)
 		}

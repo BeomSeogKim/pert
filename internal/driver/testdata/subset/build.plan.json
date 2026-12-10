@@ -1,0 +1,10 @@
+{
+  "schema": "1.0",
+  "package": "app",
+  "source_root": "src",
+  "products": [
+    { "kind": "static_library", "name": "subset", "entry": "app::subset" }
+  ],
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone"
+}

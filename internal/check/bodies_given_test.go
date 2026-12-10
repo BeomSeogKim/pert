@@ -49,7 +49,7 @@ func TestGivenBodies(t *testing.T) {
 		{"enum E { A, B }\nfn f(e: E) -> u8 { return match e { E::A => 1, _ => 2 }; }", "TYPE.0024"},
 		{"enum E { A, B }\nenum F { C }\nfn f(e: E) -> u8 { return match e { E::A => 1, F::C => 2 }; }", "TYPE.0023"},
 		{"fn f(o: Option<u8>) -> u8 { return match o { Some(v) => 1, None => 0 }; }", "TYPE.0025"},
-		{"fn f(a: u32) -> u32 { return a / 2; }", "TOOL.0011"},
+		{"fn f(a: u32) -> u32 { return a / 2; }", ""},
 	}
 	for _, c := range cases {
 		if got := bodyCodes(t, map[string]string{"app::a": c.src}); got != c.want {

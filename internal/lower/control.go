@@ -1,6 +1,8 @@
 package lower
 
 import (
+	"strings"
+
 	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/lit"
@@ -57,7 +59,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 	case *syntax.ContinueStmt:
 		b.continueLoop(s.Sp)
 	case *syntax.WhileStmt:
-		b.unsupported(s.Sp, "while statement")
+		b.whileStmt(s)
 	case *syntax.SplitStmt:
 		b.unsupported(s.Sp, "split_write statement")
 	case *syntax.SpawnStmt:
@@ -78,17 +80,65 @@ func (b *builder) returnValue(e syntax.Expr) {
 	}
 }
 
-// I3, I6: resolve the destination slot before evaluating the replacement.
+// I3, I6: resolve the destination slot and its field path before
+// evaluating the replacement. I4: a compound assignment reads the old
+// value once before the right-hand side and applies the checked operator.
 func (b *builder) assign(s *syntax.AssignStmt) {
-	slot := b.bindings[b.object(s.Target)].slot
-	if s.Op != "=" || slot == nil {
+	root, fields := b.fieldPath(s.Target)
+	slot := b.bindings[b.object(root)].slot
+	op, compound := binaryOps[strings.TrimSuffix(s.Op, "=")]
+	if slot == nil || s.Op != "=" && (!compound || op >= ir.Eq) {
 		b.unsupported(s.Sp, "assignment %s to a non-local or projected place", s.Op)
 		return
 	}
-	v := b.expr(s.Value)
-	if b.live() {
-		b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{v}}, nil, s.Sp)
+	var old *ir.Value
+	if s.Op != "=" {
+		old = b.emit(ir.Op{Kind: ir.Load, Slot: slot}, slot.Type, s.Sp)
+		if len(fields) > 0 {
+			old = b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{old}, Fields: fields}, b.info.Types[s.Target], s.Sp)
+		}
 	}
+	v := b.expr(s.Value)
+	if !b.live() {
+		return
+	}
+	if old != nil {
+		v = b.emit(ir.Op{Kind: op, Args: []*ir.Value{old, v}}, old.Type, s.Sp)
+	}
+	if len(fields) == 0 {
+		b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{v}}, nil, s.Sp)
+	} else {
+		b.emit(ir.Op{Kind: ir.StoreField, Slot: slot, Fields: fields, Args: []*ir.Value{v}}, nil, s.Sp)
+	}
+}
+
+// fieldPath splits a place into its root and the T15 field indices that
+// select from it, outermost first.
+func (b *builder) fieldPath(e syntax.Expr) (syntax.Expr, []int) {
+	var fields []int
+	for {
+		switch x := e.(type) {
+		case *syntax.ParenExpr:
+			e = x.X
+			continue
+		case *syntax.SelectExpr:
+			fields = append([]int{fieldIndex(b.info.Types[x.X], x.Name.Name)}, fields...)
+			e = x.X
+			continue
+		}
+		return e, fields
+	}
+}
+
+func fieldIndex(t types.Type, name string) int {
+	if named, ok := t.(*types.Named); ok {
+		for i, f := range named.Obj.Fields {
+			if f.Name == name {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func (b *builder) ifExpr(e *syntax.IfExpr, t types.Type) *ir.Value {
@@ -278,6 +328,30 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 		one := b.constant(size, "1", s.Sp)
 		next := b.emit(ir.Op{Kind: ir.Add, Args: []*ir.Value{index, one}}, size, s.Sp)
 		b.end(&ir.Jump{To: head, Args: []*ir.Value{next}})
+	}
+	b.loop = parent
+	b.current = done
+}
+
+// S13, S15: the condition is evaluated at the head of every iteration;
+// continue returns to the head and break leaves the loop.
+func (b *builder) whileStmt(s *syntax.WhileStmt) {
+	head := b.block()
+	b.end(&ir.Jump{To: head})
+	b.current = head
+	cond := b.expr(s.Cond)
+	if !b.live() {
+		return
+	}
+	body, done := b.block(), b.block()
+	b.end(&ir.Branch{Cond: cond, Then: body, Else: done})
+
+	parent := b.loop
+	b.loop = &loop{step: head, done: done}
+	b.current = body
+	b.stmts(s.Body)
+	if b.live() {
+		b.end(&ir.Jump{To: head})
 	}
 	b.loop = parent
 	b.current = done

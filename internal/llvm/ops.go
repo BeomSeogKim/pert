@@ -26,7 +26,11 @@ func (e *emitter) operation(op *ir.Op) {
 	case ir.Add, ir.Sub, ir.Mul, ir.Neg:
 		e.checkedArithmetic(op, result, typ)
 	case ir.Div, ir.Rem:
-		e.division(op, result, typ)
+		if op.Kind == ir.Rem && types.IsSigned(op.Result.Type) {
+			e.signedRemainder(op, result, typ)
+		} else {
+			e.division(op, result, typ)
+		}
 	case ir.Shl, ir.Shr:
 		e.shift(op, result, typ)
 	case ir.BitAnd, ir.BitOr, ir.BitXor:
@@ -74,6 +78,15 @@ func (e *emitter) operation(op *ir.Op) {
 		e.length(op, result)
 	case ir.ViewIndex:
 		e.viewIndex(op, result, typ)
+	case ir.MakeStruct:
+		e.makeAggregate(op, result, typ)
+	case ir.Field:
+		if result != "" {
+			arg := op.Args[0]
+			e.emitValue(result, "extractvalue %s %s, %s", e.storageType(arg.Type), valueName(arg), fieldIndices(op.Fields))
+		}
+	case ir.StoreField:
+		e.storeField(op)
 	default:
 		e.fail("unsupported LLVM operation %d", op.Kind)
 	}
@@ -141,6 +154,17 @@ func (e *emitter) division(op *ir.Op, result, typ string) {
 		inst = "rem"
 	}
 	e.emitValue(result, "%s%s %s %s, %s", sign, inst, typ, lhs, rhs)
+}
+
+// E18: MIN % -1 yields zero. A divisor of -1 always leaves remainder zero,
+// so it is replaced by 1 and srem never sees the overflowing pair.
+func (e *emitter) signedRemainder(op *ir.Op, result, typ string) {
+	lhs, rhs := valueName(op.Args[0]), valueName(op.Args[1])
+	zero := e.temp("icmp eq %s %s, 0", typ, rhs)
+	e.check(zero, "zero_divisor", op.Site)
+	minusOne := e.temp("icmp eq %s %s, -1", typ, rhs)
+	divisor := e.temp("select i1 %s, %s 1, %s %s", minusOne, typ, typ, rhs)
+	e.emitValue(result, "srem %s %s, %s", typ, lhs, divisor)
 }
 
 func (e *emitter) shift(op *ir.Op, result, typ string) {
@@ -234,6 +258,53 @@ func (e *emitter) makeVariant(op *ir.Op, result, typ string) {
 	withTag := e.temp("insertvalue %s undef, i8 %s, 0", typ, tag)
 	arg := op.Args[0]
 	e.emitValue(result, "insertvalue %s %s, %s %s, %d", typ, withTag, e.storageType(arg.Type), valueName(arg), payloadField(op.Result.Type, op.Variant))
+}
+
+func fieldIndices(fields []int) string {
+	parts := make([]string, len(fields))
+	for i, f := range fields {
+		parts[i] = strconv.Itoa(f)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// T15: insert each field with a value; a unit field has none.
+func (e *emitter) makeAggregate(op *ir.Op, result, typ string) {
+	aggregate := "undef"
+	var last int
+	for i, arg := range op.Args {
+		if hasValue(arg) {
+			last = i + 1
+		}
+	}
+	if last == 0 {
+		e.emitValue(result, "freeze %s zeroinitializer", typ)
+		return
+	}
+	for i, arg := range op.Args[:last] {
+		if !hasValue(arg) {
+			continue
+		}
+		insert := fmt.Sprintf("insertvalue %s %s, %s %s, %d", typ, aggregate, e.storageType(arg.Type), valueName(arg), i)
+		if i == last-1 {
+			e.emitValue(result, "%s", insert)
+		} else {
+			aggregate = e.temp("%s", insert)
+		}
+	}
+}
+
+func (e *emitter) storeField(op *ir.Op) {
+	arg := op.Args[0]
+	if !hasValue(arg) {
+		return
+	}
+	indices := make([]string, len(op.Fields))
+	for i, f := range op.Fields {
+		indices[i] = ", i32 " + strconv.Itoa(f)
+	}
+	ptr := e.temp("getelementptr inbounds %s, ptr %s, i32 0%s", e.storageType(op.Slot.Type), slotName(op.Slot), strings.Join(indices, ""))
+	e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), ptr)
 }
 
 func (e *emitter) makeArray(op *ir.Op, result, typ string) {

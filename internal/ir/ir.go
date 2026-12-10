@@ -90,6 +90,9 @@ const (
 	SlotView       // a View of the whole array in Slot (a[..], O18)
 	ViewLen        // the length of a view, usize
 	ViewIndex      // checked element read: traps index_out_of_bounds at Site
+	MakeStruct     // Args are the fields in declaration order (T15)
+	Field          // the field of Args[0] reached by the field indices Fields
+	StoreField     // Args[0] -> the field of Slot reached by Fields
 )
 
 // Op is one operation. Result is nil when the operation has no value.
@@ -101,7 +104,8 @@ type Op struct {
 	Callee   string       // Call: the declaration ID; Intrinsic: its name
 	TypeArgs []types.Type // Intrinsic: the B4 type arguments
 	Variant  int          // MakeVariant, VariantPayload
-	Slot     *Slot        // Load, Store, SlotView
+	Slot     *Slot        // Load, Store, SlotView, StoreField
+	Fields   []int        // Field, StoreField: field indices, outermost first
 	Site     source.Span  // source provenance; for a trapping op its trap site
 }
 

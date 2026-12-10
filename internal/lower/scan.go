@@ -49,6 +49,13 @@ func (b *builder) scan(node any) {
 	case *syntax.ForStmt:
 		b.scan(n.Iter)
 		b.scan(n.Body)
+	case *syntax.WhileStmt:
+		b.scan(n.Cond)
+		b.scan(n.Body)
+	case *syntax.SelectExpr:
+		b.scan(n.X)
+	case *syntax.MoveExpr:
+		b.scan(n.Place)
 	case *syntax.ArmReturn:
 		b.scan(n.Value)
 	case *syntax.IfExpr:
@@ -89,14 +96,15 @@ func (b *builder) scan(node any) {
 			if fn.Name() == "checked_slice" && len(n.Args) > 0 {
 				b.address(n.Args[0].X)
 			}
-		case *check.Func, *check.VariantObj:
-		case *check.TypeObj:
-			b.unsupported(n.Sp, "struct construction")
+		case *check.Func, *check.VariantObj, *check.TypeObj:
 		default:
 			b.unsupported(n.Sp, "indirect call")
 		}
 		for _, arg := range n.Args {
 			b.scan(arg.X)
+		}
+		for _, init := range n.Fields {
+			b.scan(init.Value)
 		}
 	case *syntax.TypedCallExpr:
 		for _, arg := range n.Args {

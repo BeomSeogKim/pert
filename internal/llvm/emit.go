@@ -74,6 +74,7 @@ type emitter struct {
 	label      string
 	temps      int
 	labels     int
+	structs    map[*types.TypeName]bool // structs whose layout is being printed
 	err        error
 }
 
@@ -169,6 +170,9 @@ func (e *emitter) storageType(t types.Type) string {
 	case *types.Result:
 		return fmt.Sprintf("{ i8, %s, %s }", e.storageType(t.Ok), e.storageType(t.Err))
 	case *types.Named:
+		if t.Obj.Kind == types.StructType {
+			return e.structType(t)
+		}
 		if t.Obj.Kind == types.EnumType {
 			if len(t.Obj.Variants) > 256 {
 				e.fail("enum %s has more than 256 variants", t)
@@ -185,6 +189,30 @@ func (e *emitter) storageType(t types.Type) string {
 	}
 	e.fail("unsupported LLVM type %v", t)
 	return ""
+}
+
+// T15: a struct is an LLVM literal struct of its fields in declaration
+// order; the target data layout places each field at its natural
+// alignment and rounds the size to the largest one, and an empty struct
+// has size zero and alignment one.
+func (e *emitter) structType(t *types.Named) string {
+	if e.structs[t.Obj] {
+		e.fail("struct %s contains itself by value", t)
+		return ""
+	}
+	if e.structs == nil {
+		e.structs = map[*types.TypeName]bool{}
+	}
+	e.structs[t.Obj] = true
+	defer delete(e.structs, t.Obj)
+	fields := make([]string, len(t.Obj.Fields))
+	for i, f := range t.Obj.Fields {
+		fields[i] = e.storageType(f.Type)
+	}
+	if len(fields) == 0 {
+		return "{}"
+	}
+	return "{ " + strings.Join(fields, ", ") + " }"
 }
 
 func cABI(fn *ir.Func) bool { return fn.CABI || fn.Extern || fn.Exported != "" }

@@ -43,6 +43,10 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			c.expr(elem, ownershipTake)
 		}
 	case *syntax.CallExpr:
+		// T18, I1: field initializers take their values in written order.
+		for _, init := range e.Fields {
+			c.expr(init.Value, ownershipTake)
+		}
 		c.expr(e.Fun, ownershipRead)
 		if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
 			for i, p := range fn.Params {

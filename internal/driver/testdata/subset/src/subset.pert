@@ -1,0 +1,106 @@
+struct Point {
+    x: i32,
+    y: i32
+}
+
+struct Box {
+    min: Point,
+    max: Point,
+    unit: (),
+    hits: i32
+}
+
+struct Empty {}
+
+fn point(x: i32, y: i32) -> Point {
+    return Point(y: y, x: x);
+}
+
+fn area(b: read Box) -> i32 {
+    return (b.max.x - b.min.x) * (b.max.y - b.min.y);
+}
+
+fn nothing() -> Empty {
+    return Empty();
+}
+
+@export("subset_struct")
+pub fn structs(a: i32, b: i32) -> i32 {
+    var box = Box(min: point(0, 0), max: point(a, b), unit: (), hits: 0);
+    box.min.x = 1;
+    box.max.y += 2;
+    box.hits += 1;
+    let e = nothing();
+    _ = e;
+    let size = area(box);
+    return size + box.min.x * 1000 + box.hits * 100000;
+}
+
+@export("subset_loop")
+pub fn loops(n: u32) -> u32 {
+    var i: u32 = 0;
+    var total: u32 = 0;
+    while i < n {
+        i += 1;
+        if i % 3 == 0 {
+            continue;
+        }
+        if total > 1000 {
+            break;
+        }
+        total += i;
+    }
+    var acc: u32 = total;
+    acc *= 3;
+    acc -= 1;
+    acc /= 2;
+    acc %= 1000;
+    acc <<= 4;
+    acc >>= 2;
+    acc &= 0xfff;
+    acc |= 0x1000;
+    acc ^= 0x3;
+    return acc;
+}
+
+@export("subset_div")
+pub fn div(a: i32, b: i32) -> i32 {
+    return a / b;
+}
+
+@export("subset_rem")
+pub fn rem(a: i32, b: i32) -> i32 {
+    return a % b;
+}
+
+@export("subset_div_assign")
+pub fn div_assign(a: i32, b: i32) -> i32 {
+    var n = a;
+    n /= b;
+    return n;
+}
+
+@export("subset_shl")
+pub fn shl(a: i32, c: i32) -> i32 {
+    return a << c;
+}
+
+@export("subset_shr")
+pub fn shr(a: i32, c: i32) -> i32 {
+    return a >> c;
+}
+
+@export("subset_shr_u")
+pub fn shr_u(a: u32, c: u32) -> u32 {
+    return a >> c;
+}
+
+@export("subset_neg")
+pub fn neg(a: i32) -> i32 {
+    return -a;
+}
+
+@export("subset_bits")
+pub fn bits(a: u8, b: u8) -> u8 {
+    return ~a & b | a ^ b;
+}

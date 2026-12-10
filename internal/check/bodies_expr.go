@@ -44,6 +44,8 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 		return invalid
 	case *syntax.IndexExpr:
 		return c.index(e)
+	case *syntax.SelectExpr:
+		return c.selectExpr(e)
 	case *syntax.ArrayExpr:
 		return c.arrayExpr(e, want)
 	case *syntax.IfExpr:
@@ -183,6 +185,8 @@ func (c *bodyChecker) movePlace(e syntax.Expr) bool {
 }
 
 // T2: only a minus immediately before a numeric literal belongs to it.
+// E16, E21: otherwise unary - negates a signed integer with a check, and
+// ~ complements an integer at its own width.
 func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
 	switch e.Op {
 	case "!":
@@ -194,8 +198,25 @@ func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
 			c.info.Types[x] = t
 			return t
 		}
+	case "~":
+	default:
+		return c.unsupported(e.Sp, "unary "+e.Op)
 	}
-	return c.unsupported(e.Sp, "unary "+e.Op)
+	if !types.IsInteger(want) {
+		want = nil
+	}
+	x := c.expr(e.X, want)
+	if x == invalid || x == bodyNever {
+		return x
+	}
+	if e.Op == "-" && types.IsSigned(x) || e.Op == "~" && types.IsInteger(x) {
+		return x
+	}
+	if e.Op == "-" && (x == types.Typ[types.F32] || x == types.Typ[types.F64]) {
+		return c.unsupported(e.Sp, "float negation") // E23
+	}
+	c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on %s", e.Op, x))
+	return invalid
 }
 
 // T4, T31, E16, E25–E27, S30
@@ -211,7 +232,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 			return bodyNever
 		}
 		return bodyBool
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 		if !types.IsInteger(want) && want != invalid {
 			want = nil
 		}
@@ -238,7 +259,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		return invalid
 	}
 	switch e.Op {
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 		if types.IsInteger(x) {
 			return x
 		}
@@ -285,10 +306,10 @@ func (c *bodyChecker) needsLiteralContext(e syntax.Expr) bool {
 	case *syntax.ParenExpr:
 		return c.needsLiteralContext(e.X)
 	case *syntax.UnaryExpr:
-		return e.Op == "-" && c.needsLiteralContext(e.X)
+		return (e.Op == "-" || e.Op == "~") && c.needsLiteralContext(e.X)
 	case *syntax.BinaryExpr:
 		switch e.Op {
-		case "+", "-", "*":
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 			return c.needsLiteralContext(e.X) && c.needsLiteralContext(e.Y)
 		}
 	}
@@ -349,7 +370,7 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 		switch e.Op {
 		case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
 			return bodyBool
-		case "+", "-", "*":
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 			return c.firstHint([]syntax.Expr{e.X, e.Y})
 		}
 	case *syntax.CallExpr:
@@ -375,6 +396,10 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 						return &types.Option{Elem: elem}
 					}
 				}
+			case *TypeObj:
+				if o.Named != nil && o.Named.Obj.Kind == types.StructType {
+					return o.Named
+				}
 			}
 		}
 		if f, ok := c.hint(e.Fun).(*types.Func); ok {
@@ -391,6 +416,10 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 	case *syntax.IndexExpr:
 		if e.Index != nil {
 			return indexElem(sequence(c.hint(e.X)))
+		}
+	case *syntax.SelectExpr:
+		if field := structField(c.hint(e.X), e.Name.Name); field != nil {
+			return field.Type
 		}
 	case *syntax.ArrayExpr:
 		if elem := c.firstHint(e.Elems); elem != nil && e.Repeat == nil {
@@ -519,6 +548,11 @@ func (c *bodyChecker) index(e *syntax.IndexExpr) types.Type {
 			return x
 		}
 		a, ok := x.(*types.Array)
+		if ok && c.arrayPlace(e.X) && projectsField(e.X) {
+			// Y23: a field is a place, but stage 0 borrows only bindings
+			// and their elements.
+			return c.unsupported(e.Sp, "borrow of an array field")
+		}
 		if !ok || !c.arrayPlace(e.X) {
 			c.report("TYPE.0009", e.Sp, "whole-array borrowing requires an array place")
 			return invalid
@@ -539,6 +573,18 @@ func (c *bodyChecker) index(e *syntax.IndexExpr) types.Type {
 	return invalid
 }
 
+func projectsField(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.SelectExpr:
+		return true
+	case *syntax.ParenExpr:
+		return projectsField(e.X)
+	case *syntax.IndexExpr:
+		return projectsField(e.X)
+	}
+	return false
+}
+
 // Y23: an array borrow projects storage rather than an array temporary.
 func (c *bodyChecker) arrayPlace(e syntax.Expr) bool {
 	switch e := e.(type) {
@@ -551,6 +597,8 @@ func (c *bodyChecker) arrayPlace(e syntax.Expr) bool {
 		return c.arrayPlace(e.X)
 	case *syntax.IndexExpr:
 		return e.Index != nil && c.arrayPlace(e.X)
+	case *syntax.SelectExpr:
+		return c.arrayPlace(e.X)
 	}
 	return false
 }

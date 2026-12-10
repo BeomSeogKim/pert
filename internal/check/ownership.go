@@ -130,15 +130,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			c.bind(s.Name, false)
 		}
 	case *syntax.AssignStmt:
-		// I3, O6: identifying the destination does not read its value.
-		// Only a simple assignment to a whole var is typed by Bodies.
-		obj, ok := c.placeObject(s.Target).(*Local)
-		if s.Op == "=" && ok && obj.Var && c.typed(s.Target) && c.typed(s.Value) {
-			c.expr(s.Value, ownershipTake)
-			if c.state != nil {
-				c.state[obj] = ownershipInitialized
-			}
-		}
+		c.assign(s)
 	case *syntax.ReturnStmt:
 		c.expr(s.Value, ownershipTake)
 		c.state = nil
@@ -169,6 +161,57 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		if _, view := iter.(*types.View); s.End == nil && (view || iter == bodyNever) {
 			c.forStmt(s)
 		}
+	case *syntax.WhileStmt:
+		if c.typed(s.Cond) {
+			c.whileStmt(s)
+		}
+	case *syntax.BreakStmt:
+		c.transfer(true)
+	case *syntax.ContinueStmt:
+		c.transfer(false)
+	}
+}
+
+// S15: a loop exit carries the current state to the loop's join.
+func (c *ownershipChecker) transfer(isBreak bool) {
+	if c.loop != nil {
+		if isBreak {
+			c.loop.breaks = joinOwnership(c.loop.breaks, c.state)
+		} else {
+			c.loop.continues = joinOwnership(c.loop.continues, c.state)
+		}
+	}
+	c.state = nil
+}
+
+// I3, I4, O6: identifying the destination does not read its value, except
+// that a compound assignment reads the old value before the right-hand
+// side, and a field is replaced only inside an initialized aggregate.
+// Only an assignment to a whole var reinitializes it.
+func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
+	if !c.typed(s.Target) || !c.typed(s.Value) {
+		return
+	}
+	target := ungroupOwnership(s.Target)
+	if _, whole := target.(*syntax.PathExpr); whole && s.Op == "=" {
+		obj, ok := c.placeObject(target).(*Local)
+		if !ok || !obj.Var {
+			return
+		}
+		c.expr(s.Value, ownershipTake)
+		if c.state != nil {
+			c.state[obj] = ownershipInitialized
+		}
+		return
+	}
+	if !c.readPlace(target) {
+		c.expr(s.Value, ownershipTake)
+		return
+	}
+	c.expr(s.Value, ownershipTake)
+	if c.state != nil {
+		// I6: the right-hand side cannot invalidate the destination.
+		c.readPlace(target)
 	}
 }
 
@@ -288,6 +331,47 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	c.forIteration(s, head)
 	c.state = joinOwnership(head, c.loop.breaks)
 	c.loop = outer
+}
+
+// S13, O6: the condition is evaluated before every iteration, and the
+// loop ends when it is false or at a break.
+func (c *ownershipChecker) whileStmt(s *syntax.WhileStmt) {
+	entry := c.state
+	if entry == nil {
+		return
+	}
+	outer, wasSolving := c.loop, c.solvingLoop
+	head := entry
+	c.solvingLoop = true
+	for {
+		c.whileIteration(s, head)
+		back := joinOwnership(c.state, c.loop.continues)
+		next := joinOwnership(entry, back)
+		if maps.Equal(head, next) {
+			break
+		}
+		head = next
+	}
+	c.solvingLoop = wasSolving
+	exit := c.whileIteration(s, head)
+	c.state = joinOwnership(exit, c.loop.breaks)
+	c.loop = outer
+}
+
+// whileIteration runs one iteration from head and returns the state in
+// which the condition is false.
+func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipState) ownershipState {
+	c.loop = &ownershipLoop{}
+	c.state = maps.Clone(head)
+	c.expr(s.Cond, ownershipRead)
+	exit := maps.Clone(c.state)
+	if value, known := ownershipBool(s.Cond); known && value {
+		exit = nil
+	}
+	if c.state != nil {
+		c.block(s.Body)
+	}
+	return exit
 }
 
 func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState) {

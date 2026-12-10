@@ -40,13 +40,18 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 		if l, ok := e.X.(*syntax.Lit); e.Op == "-" && ok {
 			return b.literal(l, t, true, e.Sp)
 		}
-		if e.Op != "!" {
+		kind := ir.Not // ! on bool and E21 ~ on an integer
+		switch e.Op {
+		case "!", "~":
+		case "-":
+			kind = ir.Neg // E16: checked signed negation
+		default:
 			b.unsupported(e.Sp, "unary %s", e.Op)
 			return nil
 		}
 		x := b.expr(e.X)
 		if b.live() {
-			return b.emit(ir.Op{Kind: ir.Not, Args: []*ir.Value{x}}, t, e.Sp)
+			return b.emit(ir.Op{Kind: kind, Args: []*ir.Value{x}}, t, e.Sp)
 		}
 	case *syntax.BinaryExpr:
 		return b.binary(e, t)
@@ -78,13 +83,20 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 	case *syntax.ArmContinue:
 		b.continueLoop(e.Sp)
 	case *syntax.SelectExpr:
-		b.unsupported(e.Sp, "field selection")
+		// T15: a field read projects the evaluated aggregate.
+		x := b.expr(e.X)
+		if b.live() {
+			return b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{x},
+				Fields: []int{fieldIndex(x.Type, e.Name.Name)}}, t, e.Sp)
+		}
 	case *syntax.TryExpr:
 		b.unsupported(e.Sp, "try expression")
 	case *syntax.LayoutExpr:
 		b.unsupported(e.Sp, "%s layout expression", e.Op)
 	case *syntax.MoveExpr:
-		b.unsupported(e.Sp, "move expression")
+		// O1, O4: a move transfers the place's current value; the
+		// ownership pass has already ended the source's initialization.
+		return b.expr(e.Place)
 	}
 	return nil
 }
@@ -150,7 +162,8 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 }
 
 var binaryOps = map[string]ir.OpKind{
-	"+": ir.Add, "-": ir.Sub, "*": ir.Mul,
+	"+": ir.Add, "-": ir.Sub, "*": ir.Mul, "/": ir.Div, "%": ir.Rem,
+	"&": ir.BitAnd, "|": ir.BitOr, "^": ir.BitXor, "<<": ir.Shl, ">>": ir.Shr,
 	"==": ir.Eq, "!=": ir.Ne, "<": ir.Lt, "<=": ir.Le, ">": ir.Gt, ">=": ir.Ge,
 }
 
@@ -289,9 +302,8 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 // I1, I5: resolve the direct callee first, then lower arguments in source
 // order. The milestone IR has no first-class or indirect call operation.
 func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
-	if e.Fields != nil {
-		b.unsupported(e.Sp, "named-field construction")
-		return nil
+	if _, ok := b.object(e.Fun).(*check.TypeObj); ok {
+		return b.construct(e, t)
 	}
 	var op ir.Op
 	switch fn := b.object(e.Fun).(type) {
@@ -315,9 +327,6 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 		op = ir.Op{Kind: ir.MakeVariant, Variant: fn.Variant.Index}
 	case *check.Builtin:
 		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
-	case *check.TypeObj:
-		b.unsupported(e.Sp, "struct construction")
-		return nil
 	default:
 		b.unsupported(e.Sp, "indirect call")
 		return nil
@@ -327,6 +336,25 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 		return nil
 	}
 	return b.emit(op, t, e.Sp)
+}
+
+// T18, I1: field initializers are evaluated in written order and placed
+// in declaration order (T15).
+func (b *builder) construct(e *syntax.CallExpr, t types.Type) *ir.Value {
+	named, ok := t.(*types.Named)
+	if !ok {
+		b.unsupported(e.Sp, "construction of %s", t)
+		return nil
+	}
+	fields := make([]*ir.Value, len(named.Obj.Fields))
+	for _, init := range e.Fields {
+		v := b.expr(init.Value)
+		if !b.live() {
+			return nil
+		}
+		fields[fieldIndex(named, init.Name.Name)] = v
+	}
+	return b.emit(ir.Op{Kind: ir.MakeStruct, Args: fields}, t, e.Sp)
 }
 
 func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t types.Type, site source.Span) *ir.Value {

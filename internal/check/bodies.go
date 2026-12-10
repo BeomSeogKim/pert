@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"pert/internal/diag"
 	"pert/internal/source"
@@ -179,13 +180,19 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 	case *syntax.AssignStmt:
 		return c.assign(s)
 	case *syntax.BreakStmt:
-		c.unsupported(s.Sp, "break statement")
+		c.loopTransfer(s.Sp)
 		return true
 	case *syntax.ContinueStmt:
-		c.unsupported(s.Sp, "continue statement")
+		c.loopTransfer(s.Sp)
 		return true
 	case *syntax.WhileStmt:
-		c.unsupported(s.Sp, "while statement")
+		// S13, S15: the body may run zero times, so the loop completes
+		// normally unless its condition diverges.
+		cond := c.expect(s.Cond, bodyBool, "TYPE.0001")
+		c.loops++
+		c.block(s.Body)
+		c.loops--
+		return cond == bodyNever
 	case *syntax.SplitStmt:
 		c.unsupported(s.Sp, "split_write statement")
 	case *syntax.SpawnStmt:
@@ -194,10 +201,31 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 	return false
 }
 
-// S8, S18: this subset supports simple assignment to a var binding.
+// S15
+func (c *bodyChecker) loopTransfer(sp source.Span) {
+	if c.loops == 0 {
+		c.report("FLOW.0002", sp, "control transfer requires an enclosing loop")
+	}
+}
+
+// S8, S18, I4: this subset assigns to a var binding or to a field path
+// of one; a compound assignment applies its integer operator (E16-E21).
 func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
-	path := bodyPath(s.Target)
-	if s.Op != "=" || path == nil {
+	root := s.Target
+	for {
+		if sel, ok := root.(*syntax.SelectExpr); ok {
+			root = sel.X
+			continue
+		}
+		if paren, ok := root.(*syntax.ParenExpr); ok {
+			root = paren.X
+			continue
+		}
+		break
+	}
+	path := bodyPath(root)
+	op := strings.TrimSuffix(s.Op, "=")
+	if path == nil || op != "" && !compoundOps[op] {
 		c.unsupported(s.Sp, "assignment form")
 		return false
 	}
@@ -207,7 +235,25 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		return false
 	}
 	t := c.expr(s.Target, nil)
+	if op == "" {
+		return c.expect(s.Value, t, "TYPE.0001") == bodyNever
+	}
+	if t == invalid || t == bodyNever {
+		c.expr(s.Value, nil)
+		return false
+	}
+	if !types.IsInteger(t) {
+		c.expr(s.Value, nil)
+		c.report("TYPE.0004", s.Sp, fmt.Sprintf("operator %s is undefined on %s", s.Op, t))
+		return false
+	}
 	return c.expect(s.Value, t, "TYPE.0001") == bodyNever
+}
+
+// S18: the compound assignment operators, by their binary operator.
+var compoundOps = map[string]bool{
+	"+": true, "-": true, "*": true, "/": true, "%": true,
+	"<<": true, ">>": true, "&": true, "^": true, "|": true,
 }
 
 // S14: the milestone iteration form traverses a view of an array or slice.
