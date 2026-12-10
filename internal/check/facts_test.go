@@ -108,9 +108,16 @@ fn g() { }
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("decls %q", got)
 	}
-	for _, id := range []string{"app::m::f", "app::m::g"} {
-		if !set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: id}] {
-			t.Errorf("%s contract not incomplete", id)
+	contracts := []facts.Contract{
+		{Owner: "app::m::f", Status: "unknown"},
+		{Owner: "app::m::g", Status: "verified"},
+	}
+	if !reflect.DeepEqual(set.Contracts, contracts) {
+		t.Errorf("contracts %+v, want %+v", set.Contracts, contracts)
+	}
+	for _, c := range contracts {
+		if set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: c.Owner}] {
+			t.Errorf("%s contract is incomplete", c.Owner)
 		}
 	}
 	if set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: "app::m::S"}] {

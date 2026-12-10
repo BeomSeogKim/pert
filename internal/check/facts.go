@@ -20,9 +20,7 @@ var trustedIntrinsics = map[string]bool{
 }
 
 // Facts returns the fact rows of the root package (prog.Packages[0]) for
-// target, after Collect and Resolve (P11-P14, P26). Contract rows are
-// left to the allocation analysis: every function's contract edge set is
-// marked incomplete (P24).
+// target, after Collect and Resolve (P11-P14, P26).
 func Facts(prog *Program, target string) *facts.Set {
 	set := &facts.Set{Target: target, Incomplete: map[facts.EdgeKey]bool{}}
 	if len(prog.Packages) == 0 {
@@ -31,6 +29,12 @@ func Facts(prog *Program, target string) *facts.Set {
 	for _, mod := range prog.Packages[0].Modules {
 		b := &factBuilder{prog: prog, set: set, mod: mod}
 		b.module()
+	}
+	contracts, _ := Noalloc(prog)
+	for _, result := range contracts {
+		set.Contracts = append(set.Contracts, facts.Contract{
+			Owner: noallocID(result.Func), Declared: result.Declared, Status: result.Status,
+		})
 	}
 	sort.SliceStable(set.Params, func(i, j int) bool {
 		a, b := set.Params[i], set.Params[j]
@@ -80,7 +84,6 @@ func (b *factBuilder) module() {
 		case *syntax.FnDecl:
 			id := b.decl(d.Name, "fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)
-			b.set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: id}] = true
 			if hasAttr(d.Attrs, "trusted") {
 				b.set.Trusts = append(b.set.Trusts, facts.Trust{
 					Site: d.Sp, Owner: id, Kind: "trusted_fn", Assumptions: assumptions(nil, ""),
@@ -91,7 +94,6 @@ func (b *factBuilder) module() {
 		case *syntax.ExternDecl:
 			id := b.decl(d.Name, "extern_fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)
-			b.set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: id}] = true
 		case *syntax.StructDecl:
 			b.decl(d.Name, "struct", d.Vis, d.Attrs, d.Sp)
 		case *syntax.EnumDecl:

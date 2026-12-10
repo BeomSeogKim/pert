@@ -74,7 +74,18 @@ func TestGivenFactsMilestone(t *testing.T) {
 	if !called {
 		t.Errorf("calls %+v", set.Calls)
 	}
-	if len(set.Contracts) != 0 || !set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: "app::codec::hot::decode"}] {
-		t.Error("contract edges must be incomplete without rows")
+	contracts := map[string]facts.Contract{}
+	for _, c := range set.Contracts {
+		contracts[c.Owner] = c
+		if set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: c.Owner}] {
+			t.Errorf("%s contract is incomplete", c.Owner)
+		}
+	}
+	for owner, status := range map[string]string{
+		"app::codec::hot::decode": "verified", "app::os::decoder_abi::decode_c": "trust_dependent",
+	} {
+		if c := contracts[owner]; !c.Declared || c.Status != status {
+			t.Errorf("contract %+v, want declared %s", c, status)
+		}
 	}
 }
