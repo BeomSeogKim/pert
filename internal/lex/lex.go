@@ -23,6 +23,7 @@ const (
 	Text            // text literal, quotes included
 	Punct           // punctuation of chapter 02
 	Doc             // one documentation line (Y2): from "///" to the line end, LF/CRLF excluded
+	Comment         // one ordinary line comment, from "//" to the line end; only Scan returns it
 )
 
 type Token struct {
@@ -32,16 +33,24 @@ type Token struct {
 }
 
 type lexer struct {
-	file   *source.File
-	text   string
-	pos    int
-	tokens []Token
-	diags  []diag.Occurrence
+	file     *source.File
+	text     string
+	pos      int
+	tokens   []Token
+	comments []Token
+	diags    []diag.Occurrence
 }
 
 // Lex returns the tokens of f, always ending with one EOF token whose span
 // is [len, len], and the lexical diagnostics in increasing offset order.
 func Lex(f *source.File) ([]Token, []diag.Occurrence) {
+	tokens, _, diags := Scan(f)
+	return tokens, diags
+}
+
+// Scan is Lex that also returns the ordinary comments, in source order, for
+// the formatter (M21, M22). A comment containing a source error is dropped.
+func Scan(f *source.File) (tokens, comments []Token, diags []diag.Occurrence) {
 	l := lexer{file: f, text: string(f.Bytes)}
 	indent := true
 	for l.pos < len(l.text) {
@@ -79,7 +88,7 @@ func Lex(f *source.File) ([]Token, []diag.Occurrence) {
 	sort.SliceStable(l.diags, func(i, j int) bool {
 		return l.diags[i].Span.(diag.Span).Start < l.diags[j].Span.(diag.Span).Start
 	})
-	return l.tokens, l.diags
+	return l.tokens, l.comments, l.diags
 }
 
 func (l *lexer) byteAt(pos int) byte {
@@ -160,9 +169,14 @@ func (l *lexer) comment(doc bool) {
 			l.pos += l.scalarWidth()
 		}
 	}
-	if doc && len(l.diags) == before {
-		l.emit(Doc, start)
+	if len(l.diags) != before {
+		return
 	}
+	if doc {
+		l.emit(Doc, start)
+		return
+	}
+	l.comments = append(l.comments, Token{Kind: Comment, Text: l.text[start:l.pos], Span: l.span(start)})
 }
 
 func identStart(b byte) bool {

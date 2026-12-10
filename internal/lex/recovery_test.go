@@ -1,6 +1,7 @@
 package lex
 
 import (
+	"fmt"
 	"testing"
 
 	"pert/internal/source"
@@ -80,5 +81,20 @@ func TestIsIdent(t *testing.T) {
 		if got := IsIdent(s); got != want {
 			t.Errorf("IsIdent(%q) = %v, want %v", s, got, want)
 		}
+	}
+}
+
+func TestScanComments(t *testing.T) {
+	f := &source.File{Path: "c.pert", Bytes: []byte("// a\nfn x() {} // b\r\n  /// d\nx /// e\n// \x00bad\n")}
+	tokens, comments, diags := Scan(f)
+	var got []string
+	for _, c := range comments {
+		got = append(got, fmt.Sprintf("%s@%d-%d", c.Text, c.Span.Start, c.Span.End))
+	}
+	if want := "[// a@0-4 // b@15-19 /// e@31-36]"; fmt.Sprint(got) != want {
+		t.Errorf("comments %v, want %s", got, want)
+	}
+	if len(diags) != 1 || tokens[len(tokens)-1].Kind != EOF {
+		t.Errorf("tokens %v diags %v", tokens, diags)
 	}
 }
