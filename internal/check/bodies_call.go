@@ -630,10 +630,16 @@ func mapBodyOrigins(t types.Type, mapOrigin func(types.Origin) types.Origin) typ
 	return t
 }
 
+// mergeBodyOrigins joins the origins of two compatible types. An invalid
+// part, already reported, is compatible with any type and merges as x.
 func mergeBodyOrigins(x, y types.Type) types.Type {
 	switch x := x.(type) {
 	case *types.View:
-		origin, other := x.Origin, y.(*types.View).Origin
+		v, ok := y.(*types.View)
+		if !ok {
+			return x
+		}
+		origin, other := x.Origin, v.Origin
 		switch {
 		case origin == other || other.Kind == types.StaticOrigin:
 		case origin.Kind == types.StaticOrigin:
@@ -643,12 +649,17 @@ func mergeBodyOrigins(x, y types.Type) types.Type {
 		}
 		return &types.View{Seq: x.Seq, Origin: origin}
 	case *types.Option:
-		return &types.Option{Elem: mergeBodyOrigins(x.Elem, y.(*types.Option).Elem)}
+		if o, ok := y.(*types.Option); ok {
+			return &types.Option{Elem: mergeBodyOrigins(x.Elem, o.Elem)}
+		}
 	case *types.Result:
-		r := y.(*types.Result)
-		return &types.Result{Ok: mergeBodyOrigins(x.Ok, r.Ok), Err: mergeBodyOrigins(x.Err, r.Err)}
+		if r, ok := y.(*types.Result); ok {
+			return &types.Result{Ok: mergeBodyOrigins(x.Ok, r.Ok), Err: mergeBodyOrigins(x.Err, r.Err)}
+		}
 	case *types.Array:
-		return &types.Array{Elem: mergeBodyOrigins(x.Elem, y.(*types.Array).Elem), Len: x.Len}
+		if a, ok := y.(*types.Array); ok {
+			return &types.Array{Elem: mergeBodyOrigins(x.Elem, a.Elem), Len: x.Len}
+		}
 	}
 	return x
 }

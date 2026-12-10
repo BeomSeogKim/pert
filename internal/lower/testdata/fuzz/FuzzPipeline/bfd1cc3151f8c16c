@@ -1,0 +1,2 @@
+go test fuzz v1
+string("enum A0000000000{A00000000}fn A(src:Bytes)->Result<A,A>{let n=match load_be<u32>(src,0){Ok(v)=>v,Err(A)=>return};let end=match checked_add(0,convert<usize>(n)){Some(v)=>v,None=>return};return match checked_slice(src,0,end){Some(v)=>Ok(v),None=>Err(A)};}fn A(){}")
