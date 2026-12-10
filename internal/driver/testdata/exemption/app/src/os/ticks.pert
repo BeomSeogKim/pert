@@ -1,0 +1,4 @@
+@trusted("The tick counter is always readable.")
+pub fn ticks() -> u64 {
+    return 0u64;
+}

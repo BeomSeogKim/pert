@@ -1,0 +1,19 @@
+result 1.0 check satisfied
+plan	id="sha256:8ba27b024260c019a8a9279312769c01a75abbd4199ffcf2a39f7780f9c1827a"	inputs="sha256:15cd27490a73650937d1cb2f9ef7d9c7aac8ff25d29cd5efc51df04130e78237"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:927af147ece97442e1b768cfcad333a852f65fbbe2b2d9705e8b207ad183f83f"	format="canonical"
+policy	identity="sha256:927af147ece97442e1b768cfcad333a852f65fbbe2b2d9705e8b207ad183f83f"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=1
+rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=1
+exempt	rule="app::trust"	target="aarch64-apple-darwin"	witness="trust app::codec::clock::now trusted_fn"	spans=[["app/src/codec/clock.pert",0,88]]	because="The clock read is reviewed in place"
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["ok",{"unavailable":"not_observable"}]	emit=["not_requested",{"unavailable":"not_requested"}]	link=["not_requested",{"unavailable":"not_requested"}]	exec=["not_requested",{"unavailable":"not_requested"}]
+item	id="app/fixtures/trust/fail"	kind="rule_fixture"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=10000	stdout={"unavailable":"not_requested"}	stderr={"unavailable":"not_requested"}	diagnostics=[{"id":"occ:sha256:61a21230346eca97c1eeddc549c77ec5adbfa0037225ed0fa46ce50384eb4151","code":"RULE.0001","sev":"error","target":"aarch64-apple-darwin","at":"app/fixtures/trust/fail/src/codec/trust.pert:1:1","span":["app/fixtures/trust/fail/src/codec/trust.pert",0,100],"msg":"*","rule":"app::trust","fact":["sites","app::codec::trust::trusted","trusted_fn","{}","[null,null,null]"],"subject":"app::codec::trust","witness":"trust app::codec::trust::trusted trusted_fn","rule_span":["app/rules/app.rules",64,180],"because":"Keep trusted sites in the OS adapter","exempt":"exemptible"}]
+item	id="app/fixtures/trust/pass"	kind="rule_fixture"	selected_by="discovered"	target="aarch64-apple-darwin"	outcome="pass"	entered=true	deadline_ms=10000	stdout={"unavailable":"not_requested"}	stderr={"unavailable":"not_requested"}
+time	stage="check"	ms=*
+time	stage="fixtures"	ms=*
+time	stage="format"	ms=*
+time	stage="lex"	ms=*
+time	stage="load"	ms=*
+time	stage="lock"	ms=*
+time	stage="parse"	ms=*
+time	stage="plan"	ms=*
+time	stage="policy"	ms=*
+time	stage="verify"	ms=*
+end	complete=true	errors=0	reports=0	omitted=0

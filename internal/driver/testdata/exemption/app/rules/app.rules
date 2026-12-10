@@ -1,0 +1,9 @@
+schema 1.0;
+
+select outside = Module where not under(app::os);
+
+rule trust exemptible every outside must not exists(sites, true)
+    because "Keep trusted sites in the OS adapter";
+
+exempt trust at trust app::codec::clock::now trusted_fn
+    because "The clock read is reviewed in place";

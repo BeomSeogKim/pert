@@ -1,0 +1,12 @@
+{
+  "schema": "1.0",
+  "package": "app",
+  "source_root": "src",
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone",
+  "policy": ["rules/app.rules"],
+  "fixtures": {
+    "trust": { "pass": "fixtures/trust/pass",
+               "fail": "fixtures/trust/fail", "witness": "trusted_site" }
+  }
+}
