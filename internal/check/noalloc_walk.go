@@ -118,6 +118,17 @@ func (w *noallocWalk) call(obj Object, span source.Span) {
 	w.site(span, noallocUnknown)
 }
 
+// Trapping operations are allocation-free. C1 counts trap reporting before
+// termination, and E11 and E12 fix what a trap does: it makes its kind and
+// span available and ends the process without unwinding or cleanup. The
+// backend lowers every trap site to a call of its one helper, pert.trap in
+// internal/llvm, with a pointer to a constant record linked into the build;
+// the helper performs one write of that record to file descriptor 2 and then
+// abort, so no path through a trap requests fresh dynamic storage (C27), and
+// E13 observes only that record and the termination. The checks compare
+// scalars, so checked arithmetic, shifts, negation and indexing contribute no
+// site, like the scalar built-ins of B8, and assert, assert_eq and
+// unreachable (E10) are verified.
 func intrinsicNoalloc(name string) noallocStatus {
 	if trustedIntrinsics[name] {
 		return noallocTrustDependent
@@ -131,7 +142,10 @@ func intrinsicNoalloc(name string) noallocStatus {
 		"equal_text", "fill", "copy", "sizeof", "alignof", "offsetof", "load_le", "load_be", "store_le",
 		"store_be", "atomic_u32", "atomic_load", "atomic_store", "atomic_fetch_add", "split_write":
 		return noallocVerified
-	case "drop", "assert", "assert_eq", "unreachable", "thread::join": // proof: implementation unavailable
+	case "assert", "assert_eq", "unreachable":
+		// E10: they only compare and trap; see the note above.
+		return noallocVerified
+	case "drop", "thread::join": // proof: implementation unavailable
 		return noallocUnknown
 	case "alloc_bytes", "copy_bytes", "thread::spawn": // alloc: outside the stage-0 subset
 		return noallocUnknown
@@ -218,11 +232,8 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.ExprStmt:
 		w.expr(s.X)
 	case *syntax.AssignStmt:
-		switch s.Op {
-		case "+=", "-=", "*=", "/=", "%=", "<<=", ">>=":
-			// C1, C3, I4: a compound assignment applies the checked operator.
-			w.site(s.Sp, noallocUnknown)
-		}
+		// I4: a compound assignment applies the checked operator, whose
+		// trap is allocation-free (see intrinsicNoalloc).
 		w.expr(s.Target)
 		w.expr(s.Value)
 	}
@@ -246,17 +257,12 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 			}
 		}
 	case *syntax.BinaryExpr:
-		switch e.Op {
-		case "+", "-", "*", "/", "%", "<<", ">>":
-			// C1, C3: the typed checks and their trap reporting need a proof.
-			w.site(e.Sp, noallocUnknown)
-		}
+		// B8: checked arithmetic and shifts; their traps are allocation-free
+		// (see intrinsicNoalloc).
 		w.expr(e.X)
 		w.expr(e.Y)
 	case *syntax.UnaryExpr:
-		if e.Op == "-" {
-			w.site(e.Sp, noallocUnknown)
-		}
+		// B8: checked negation; its trap is allocation-free (see intrinsicNoalloc).
 		w.expr(e.X)
 	case *syntax.CallExpr:
 		if e.Fields == nil {
@@ -269,8 +275,7 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 			w.expr(field.Value)
 		}
 	case *syntax.IndexExpr:
-		// C1, C3: the bounds check can reach trap reporting.
-		w.site(e.Sp, noallocUnknown)
+		// B8: the bounds check's trap is allocation-free (see intrinsicNoalloc).
 		w.expr(e.X)
 		w.expr(e.Index)
 	case *syntax.SelectExpr:

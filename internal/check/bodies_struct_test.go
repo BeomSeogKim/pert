@@ -152,16 +152,12 @@ func TestOwnershipWhileFlow(t *testing.T) {
 	}
 }
 
-// C1, C3, I4: a compound assignment applies a checked operator, so a
-// no-allocation proof needs it as a possible trap site.
+// C1, I4: a compound assignment applies a checked operator, whose trap
+// writes a constant record and aborts without allocating.
 func TestNoallocCompoundAssignment(t *testing.T) {
 	rs, codes := noallocOf(t, map[string]string{"app::a": "fn f(x: u8) -> u8 { var n = x; n += 1; return n; }"})
 	got := rs["app::a::f"]
-	if got.Status != "unknown" || codes != "" || len(got.Witness) != 1 {
+	if got.Status != "verified" || codes != "" || len(got.Witness) != 0 {
 		t.Fatalf("status %q, diagnostics %q, witness %+v", got.Status, codes, got.Witness)
-	}
-	span := got.Witness[0].Span
-	if text := string(span.File.Bytes[span.Start:span.End]); text != "n += 1;" {
-		t.Errorf("witness site %q", text)
 	}
 }

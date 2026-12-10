@@ -203,7 +203,7 @@ fn trap() { unreachable(); }
 		t.Fatalf("free rows: %s", got)
 	}
 	rs, codes := noallocOf(t, map[string]string{"app::a": src})
-	if rs["app::a::free"].Status != "verified" || rs["app::a::trap"].Status != "unknown" || codes != "COST.0002" {
+	if rs["app::a::free"].Status != "verified" || rs["app::a::trap"].Status != "verified" || codes != "" {
 		t.Errorf("got %s, %s, %q", rs["app::a::free"].Status, rs["app::a::trap"].Status, codes)
 	}
 }

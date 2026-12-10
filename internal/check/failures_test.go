@@ -55,7 +55,7 @@ func TestNoallocFailedPremise(t *testing.T) {
 		"app::a": `
 @noalloc pub fn failed() -> u8 { return false; }
 @noalloc fn via() -> u8 { return failed(); }
-@noalloc fn independent() -> u8 { assert(true); return failed(); }
+@noalloc fn independent() -> u8 { let cb = via; _ = cb; return failed(); }
 `,
 		"app::b": `import app::a;
 @noalloc fn cross() -> u8 { return a::failed(); }
@@ -75,7 +75,7 @@ func TestNoallocFailedPremise(t *testing.T) {
 		t.Fatalf("allocation diagnostics: %+v", ds)
 	}
 	witness := contracts[2].Witness
-	if len(witness) != 1 || spanText(prog, 0, witness[0].Span.Start, witness[0].Span.End) != "assert(true)" {
+	if len(witness) != 1 || spanText(prog, 0, witness[0].Span.Start, witness[0].Span.End) != "via" {
 		t.Errorf("independent allocation witness: %+v", witness)
 	}
 }

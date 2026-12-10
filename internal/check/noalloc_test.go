@@ -59,12 +59,12 @@ func TestNoallocDependencyContracts(t *testing.T) {
 	prog := program(t, map[string]string{"app::a": `
 import dep::lib;
 @noalloc
-fn promised() -> u8 { return lib::broken(); }
+fn promised() -> u8 { return lib::broken(1); }
 fn run() -> u8 { return lib::assumed(); }
 `})
 	dep := program(t, map[string]string{"dep::lib": `
 @noalloc
-pub fn broken() -> u8 { assert(false); return 1; }
+pub fn broken(x: u8) -> u8 { drop(x); return 1; }
 @assume_noalloc("foreign summary")
 @unsafe_call("foreign")
 @authority(none)
@@ -132,7 +132,7 @@ func TestNoallocStageZeroSites(t *testing.T) {
 		{"typed intrinsic and constructor", `fn f() -> Option<u8> { return Some(convert<u8>(1)); }`, "verified", ""},
 		{"trusted body alone", `@trusted("local obligation") fn f() {}`, "verified", ""},
 		{"trusted intrinsic", `@trusted("local obligation") fn f(p: RawPtr<u8>) { raw_store(p, 1); }`, "trust_dependent", "raw_store(p, 1)"},
-		{"unknown takes precedence over trust", `@trusted("local obligation") fn f(p: RawPtr<u8>) { raw_store(p, 1); assert(true); }`, "unknown", "assert(true)"},
+		{"unknown takes precedence over trust", `@trusted("local obligation") fn f(p: RawPtr<u8>, x: u8) { raw_store(p, 1); drop(x); }`, "unknown", "drop(x)"},
 		{"proof needs cleanup", `fn f(x: u8) { drop(x); }`, "unknown", "drop(x)"},
 		{"allocation intrinsic", `fn f(a: Allocator) { _ = alloc_bytes(a, 10, 0); }`, "unknown", "alloc_bytes(a, 10, 0)"},
 		{"allocation intrinsic empty", `fn f(a: Allocator) { _ = alloc_bytes(a, 0, 0); }`, "unknown", "alloc_bytes(a, 0, 0)"},
@@ -142,8 +142,7 @@ func TestNoallocStageZeroSites(t *testing.T) {
 		{"function value", `fn g() {} fn f() { let cb = g; cb(); }`, "unknown", "g"},
 		{"indirect call", `fn g() {} fn callback() -> fn() { return g; } fn f() { callback()(); }`, "unknown", "callback()()"},
 		{"spawn", `fn worker() {} fn f(t: Threads) { thread::spawn(t, worker()) as task { _ = task; } else (err) { _ = err; } }`, "unknown", "thread::spawn(t, worker()) as task { _ = task; } else (err) { _ = err; }"},
-		{"possible trap", `fn f(x: u8, y: u8) -> u8 { return x + y; }`, "unknown", "x + y"},
-		{"both branches", `fn f() { if false { unreachable(); } }`, "unknown", "unreachable()"},
+		{"both branches", `fn f(x: u8) { if false { drop(x); } }`, "unknown", "drop(x)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -166,5 +165,50 @@ func TestNoallocStageZeroSites(t *testing.T) {
 				t.Errorf("witness site %q, want %q", text, tc.site)
 			}
 		})
+	}
+}
+
+// C1, C27, E10-E13: a trap writes a constant record and aborts without
+// allocating, so each trapping operation leaves a promise verified.
+func TestNoallocTrapsAreAllocationFree(t *testing.T) {
+	bodies := map[string]string{
+		"add":          `fn f(x: u8, y: u8) -> u8 { return x + y; }`,
+		"sub":          `fn f(x: u8, y: u8) -> u8 { return x - y; }`,
+		"mul":          `fn f(x: u8, y: u8) -> u8 { return x * y; }`,
+		"div":          `fn f(x: u8, y: u8) -> u8 { return x / y; }`,
+		"rem":          `fn f(x: u8, y: u8) -> u8 { return x % y; }`,
+		"shl":          `fn f(x: u8, y: u8) -> u8 { return x << y; }`,
+		"shr":          `fn f(x: u8, y: u8) -> u8 { return x >> y; }`,
+		"compound":     `fn f(x: u8) -> u8 { var y = x; y += x; y <<= 1; return y; }`,
+		"negate":       `fn f(x: i8) -> i8 { return -x; }`,
+		"index":        `fn f(a: [u8; 4], i: usize) -> u8 { return a[i]; }`,
+		"assert":       `fn f(x: u8) { assert(x == 1); }`,
+		"assert_eq":    `fn f(x: u8) { assert_eq(x, 1); }`,
+		"unreachable":  `fn f() { unreachable(); }`,
+		"local callee": `fn f(x: u8) -> u8 { return g(x); } fn g(x: u8) -> u8 { return x + 1; }`,
+	}
+	for name, body := range bodies {
+		t.Run(name, func(t *testing.T) {
+			rs, codes := noallocOf(t, map[string]string{"app::a": "@noalloc\n" + body})
+			if got := rs["app::a::f"]; !got.Declared || got.Status != "verified" || len(got.Witness) != 0 || codes != "" {
+				t.Errorf("%+v with diagnostics %q, want verified", got, codes)
+			}
+		})
+	}
+}
+
+// C7: a trap-free callee of another module without @noalloc stays unknown.
+func TestNoallocForeignModuleCalleeStaysUnknown(t *testing.T) {
+	rs, codes := noallocOf(t, map[string]string{
+		"app::codec": `pub fn decode(x: u8) -> u8 { return x + 1; }`,
+		"app::hot":   "import app::codec;\n@noalloc\npub fn hot(x: u8) -> u8 { return codec::decode(x); }",
+	})
+	got := rs["app::hot::hot"]
+	if got.Status != "unknown" || codes != "COST.0002" || len(got.Witness) != 1 ||
+		got.Witness[0].Kind != "unavailable" || got.Witness[0].Callee != "app::codec::decode" {
+		t.Errorf("%+v with diagnostics %q", got, codes)
+	}
+	if decode := rs["app::codec::decode"]; decode.Status != "verified" {
+		t.Errorf("decode %+v", decode)
 	}
 }
