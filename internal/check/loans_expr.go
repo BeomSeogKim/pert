@@ -1,0 +1,484 @@
+package check
+
+import (
+	"maps"
+	"strconv"
+	"strings"
+
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+func (c *loanWalk) take(e syntax.Expr) loanSlot {
+	v := c.expr(e, false)
+	if v != 0 && !bodyCopies(c.info.Types[e]) {
+		c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, escape: v})
+	}
+	return v
+}
+
+// I1, I2, O36: emit expression events in evaluation order and retain
+// the places of value-producing arms. placeOnly defers the final access
+// to the enclosing projection or call argument.
+func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
+	if len(c.tails) == 0 || !c.typed(e) {
+		return 0
+	}
+	at, out := bodySpan(e), c.slot()
+	switch e := e.(type) {
+	case *syntax.ParenExpr:
+		return c.expr(e.X, placeOnly)
+	case *syntax.PathExpr:
+		c.path(e, out, placeOnly)
+	case *syntax.Lit:
+		if e.Kind == "text" {
+			c.define(out, at, nil, func(loanState) loanRefs {
+				return loanRefs{{root: loanStatic, kind: loanView}: {}}
+			})
+		} else {
+			c.temporary(out, at)
+		}
+	case *syntax.UnitExpr:
+		c.temporary(out, at)
+	case *syntax.IndexExpr:
+		c.index(e, out, placeOnly)
+	case *syntax.MoveExpr:
+		c.move(e, out)
+	case *syntax.UnaryExpr:
+		c.expr(e.X, false)
+		c.temporary(out, at)
+	case *syntax.BinaryExpr:
+		c.binary(e)
+		c.temporary(out, at)
+	case *syntax.ArrayExpr:
+		c.array(e, out)
+	case *syntax.CallExpr:
+		fun := c.expr(e.Fun, false)
+		f, _ := c.info.Types[e.Fun].(*types.Func)
+		c.call(e.Sp, e.Args, f, c.object(e.Fun), fun, c.info.Types[e], out)
+	case *syntax.TypedCallExpr:
+		if b, ok := c.info.Uses[e.Head].(*Builtin); ok {
+			params := make([]types.Param, len(e.Args))
+			if len(params) != 0 && b.Name() == "load_be" {
+				params[0].Mode = syntax.Read
+			}
+			c.call(e.Sp, e.Args, &types.Func{Params: params}, b, 0, c.info.Types[e], out)
+		}
+	case *syntax.IfExpr:
+		c.branch(e.Cond,
+			func() { c.copyExpr(out, e.Then, placeOnly) },
+			func() { c.copyExpr(out, e.Else, placeOnly) })
+	case *syntax.MatchExpr:
+		c.match(e.Subject, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, subject loanSlot) {
+			arm := e.Arms[i]
+			c.arm(arm.Pats, subject, arm.Sp, func() { c.copyExpr(out, arm.Value, placeOnly) })
+		})
+	case *syntax.ArmReturn:
+		c.returnValue(e.Value)
+	case *syntax.ArmBreak:
+		c.loopExit(e.Sp, false)
+	case *syntax.ArmContinue:
+		c.loopExit(e.Sp, true)
+	}
+	return out
+}
+
+func (c *loanWalk) temporary(out loanSlot, at source.Span) {
+	c.define(out, at, nil, func(loanState) loanRefs { return loanRefs{{kind: loanTemporary}: {}} })
+}
+
+func (c *loanWalk) matchKey(e syntax.Expr) string {
+	if value, known := ownershipBool(e); known {
+		return strconv.FormatBool(value)
+	}
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.CallExpr:
+		if v, ok := c.object(e.Fun).(*VariantObj); ok {
+			return v.Name()
+		}
+	case *syntax.PathExpr:
+		if v, ok := c.object(e).(*VariantObj); ok {
+			return v.Name()
+		}
+	}
+	return loanIntegerKey(e)
+}
+
+func loanIntegerKey(e syntax.Expr) string {
+	neg := false
+	if u, ok := ungroupOwnership(e).(*syntax.UnaryExpr); ok && u.Op == "-" {
+		e, neg = u.X, true
+	}
+	if l, ok := ungroupOwnership(e).(*syntax.Lit); ok && l.Kind == "int" {
+		return loanLiteralKey(l, neg)
+	}
+	return ""
+}
+
+func loanLiteralKey(l *syntax.Lit, neg bool) string {
+	if l.Kind == "int" {
+		n, _ := lit.Int(l.Text)
+		if n == nil {
+			return ""
+		}
+		if neg {
+			n.Neg(n)
+		}
+		return n.String()
+	}
+	return l.Text
+}
+
+func loanPatternMatches(pats []syntax.Pattern, key string) bool {
+	if len(pats) != 1 {
+		return false
+	}
+	switch p := pats[0].(type) {
+	case *syntax.WildPat:
+		return true
+	case *syntax.LitPat:
+		return loanLiteralKey(p.Lit, p.Neg) == key
+	case *syntax.VariantPat:
+		return p.Head.Segs[len(p.Head.Segs)-1].Name == key
+	}
+	return false
+}
+
+func (c *loanWalk) copyExpr(out loanSlot, e syntax.Expr, placeOnly bool) {
+	slot := c.expr(e, placeOnly)
+	c.define(out, bodySpan(e), []loanSlot{slot}, func(in loanState) loanRefs { return in[slot] })
+}
+
+func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
+	obj := c.object(e)
+	switch obj := obj.(type) {
+	case *Const:
+		c.define(out, e.Sp, nil, func(loanState) loanRefs {
+			refs := loanTypedRefs(obj.Type, loanStatic)
+			if refs == nil {
+				refs = make(loanRefs)
+			}
+			refs[loanRef{root: loanStatic}] = struct{}{}
+			return refs
+		})
+	case *Local, *Param:
+		slot := c.objectSlot(obj)
+		places := func(in loanState) loanRefs {
+			if borrowed := loanPlace(in[slot]); len(borrowed) != 0 {
+				return borrowed
+			}
+			kind := loanStorage
+			if param, ok := obj.(*Param); ok && param.Mode != syntax.NoMode {
+				kind = loanBorrowed
+			}
+			return loanRefs{{root: obj, kind: kind}: {}}
+		}
+		event := loanEvent{
+			at: e.Sp, uses: []loanSlot{slot}, def: out, access: loanShared,
+			value: func(in loanState) loanRefs {
+				refs := loanComponents(in[slot])
+				maps.Copy(refs, places(in))
+				return refs
+			},
+		}
+		if !placeOnly {
+			event.places = places
+		}
+		c.emit(event)
+	}
+}
+
+func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
+	base := c.expr(e.X, true)
+	c.expr(e.Index, false)
+	places := func(in loanState) loanRefs { return loanBacking(in[base]) }
+	event := loanEvent{at: e.Sp, uses: []loanSlot{base}, def: out, access: loanShared}
+	if !placeOnly {
+		event.places = places
+	}
+	if e.Index == nil {
+		event.value = func(in loanState) loanRefs {
+			refs := loanRetag(places(in), loanView)
+			maps.Copy(refs, loanWrap(in[base], "@"))
+			return refs
+		}
+	} else {
+		part := "*"
+		if index, ok := ungroupOwnership(e.Index).(*syntax.Lit); ok && index.Kind == "int" {
+			if n, _ := lit.Int(index.Text); n != nil {
+				part = n.String()
+			}
+		}
+		event.value = func(in loanState) loanRefs {
+			refs := loanProject(in[base], part)
+			if _, view := c.info.Types[e.X].(*types.View); view {
+				refs = loanViewElement(in[base], part, c.info.Types[e])
+			}
+			for ref := range places(in) {
+				if ref.kind == loanView {
+					ref.kind = loanBorrowed
+				}
+				refs[ref] = struct{}{}
+			}
+			if _, temp := in[base][loanRef{kind: loanTemporary}]; temp {
+				refs[loanRef{kind: loanTemporary}] = struct{}{}
+			}
+			return refs
+		}
+	}
+	c.emit(event)
+}
+
+// O21: an explicit transfer invalidates the old storage place, even
+// when the pointers or views in the transferred value keep their origins.
+func (c *loanWalk) move(e *syntax.MoveExpr, out loanSlot) {
+	slot := c.expr(e.Place, true)
+	obj := c.object(e.Place)
+	event := loanEvent{
+		at: e.Sp, uses: []loanSlot{slot}, def: out,
+		value: func(in loanState) loanRefs {
+			refs := loanComponents(in[slot])
+			refs[loanRef{kind: loanTemporary}] = struct{}{}
+			return refs
+		},
+	}
+	if !bodyCopies(c.info.Types[e]) {
+		event.escape = slot
+	}
+	switch obj := obj.(type) {
+	case *Local:
+		event.kill = obj
+	case *Param:
+		if obj.Mode == syntax.NoMode {
+			event.kill = obj
+		}
+	}
+	c.emit(event)
+}
+
+func (c *loanWalk) binary(e *syntax.BinaryExpr) {
+	c.expr(e.X, false)
+	if e.Op != "&&" && e.Op != "||" {
+		c.expr(e.Y, false)
+		return
+	}
+	if value, known := ownershipBool(e.X); known {
+		if value == (e.Op == "&&") {
+			c.expr(e.Y, false)
+		}
+		return
+	}
+	skip := c.tails
+	c.expr(e.Y, false)
+	c.tails = append(c.tails, skip...)
+}
+
+func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
+	elems := make([]loanSlot, 0, len(e.Elems))
+	for _, elem := range e.Elems {
+		elems = append(elems, c.take(elem))
+	}
+	c.define(out, e.Sp, elems, func(in loanState) loanRefs {
+		refs := loanRefs{{kind: loanTemporary}: {}}
+		if e.Repeat != nil {
+			if a, ok := c.info.Types[e].(*types.Array); ok && a.Len != 0 {
+				maps.Copy(refs, loanWrap(in[elems[0]], "*"))
+			}
+			return refs
+		}
+		for i, v := range elems {
+			maps.Copy(refs, loanWrap(in[v], strconv.Itoa(i)))
+		}
+		return refs
+	})
+}
+
+// I5, O8, O17: acquire each argument's loan before evaluating the next
+// argument. The call itself uses every argument and every acquired loan.
+func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, target Object, fun loanSlot, result types.Type, out loanSlot) {
+	if f == nil || len(f.Params) != len(args) {
+		return
+	}
+	values := make([]loanSlot, len(args))
+	uses := []loanSlot{fun}
+	for i, arg := range args {
+		mode := f.Params[i].Mode
+		switch {
+		case mode == syntax.NoMode && !arg.Write:
+			values[i] = c.take(arg.X)
+		case mode == syntax.Read && !arg.Write:
+			values[i] = c.expr(arg.X, true)
+			uses = append(uses, c.borrow(arg, values[i], loanShared))
+		case mode == syntax.Write && arg.Write:
+			owner := ownershipChecker{info: c.info}
+			values[i] = c.expr(arg.X, true)
+			if owner.mutable(arg.X) {
+				uses = append(uses, c.borrow(arg, values[i], loanExclusive))
+			}
+		default:
+			values[i] = c.expr(arg.X, false)
+		}
+		uses = append(uses, values[i])
+	}
+	event := loanEvent{at: at, uses: uses, def: out}
+	switch target := target.(type) {
+	case *VariantObj:
+		if len(values) == 1 {
+			event.value = func(in loanState) loanRefs { return loanWrap(in[values[0]], target.Name()) }
+		}
+	case *Builtin:
+		event = c.intrinsic(event, target.Name(), args, values)
+	default:
+		contract := c.byFn[f]
+		if contract.valid {
+			event.value = func(in loanState) loanRefs {
+				if contract.static {
+					return loanTypedRefs(result, loanStatic)
+				}
+				refs := make(loanRefs)
+				i := contract.param
+				for place := range loanResultOrigins(in[values[i]], args[i].X, f.Params[i]) {
+					maps.Copy(refs, loanTypedRefs(result, place.root))
+				}
+				return refs
+			}
+		}
+	}
+	if _, view := result.(*types.View); !view {
+		value := event.value
+		event.value = func(in loanState) loanRefs {
+			refs := loanRefs{{kind: loanTemporary}: {}}
+			if value != nil {
+				maps.Copy(refs, value(in))
+			}
+			return refs
+		}
+	}
+	c.emit(event)
+}
+
+func loanArgumentBacking(refs loanRefs, expr syntax.Expr) loanRefs {
+	backing := loanBacking(refs)
+	// Q-R: a read parameter can lend a temporary on any reaching arm.
+	if _, temp := refs[loanRef{kind: loanTemporary}]; temp {
+		backing[loanRef{root: expr}] = struct{}{}
+	}
+	return backing
+}
+
+// O19: borrowing an aggregate permits a result to derive from its
+// storage, or from a view already held in the incoming value. A plain
+// parameter contributes the latter only.
+func loanResultOrigins(refs loanRefs, expr syntax.Expr, param types.Param) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind == loanView && !loanViewContents(ref.path) {
+			out[ref] = struct{}{}
+		}
+	}
+	if _, view := param.Type.(*types.View); !view && param.Mode != syntax.NoMode &&
+		(!loanContainsView(param.Type) || loanContainsSequence(param.Type, make(map[*types.TypeName]bool))) {
+		maps.Copy(out, loanArgumentBacking(refs, expr))
+	}
+	return out
+}
+
+func loanContainsSequence(t types.Type, active map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Array, *types.Slice:
+		return true
+	case *types.Option:
+		return loanContainsSequence(t.Elem, active)
+	case *types.Result:
+		return loanContainsSequence(t.Ok, active) || loanContainsSequence(t.Err, active)
+	case *types.Named:
+		if !active[t.Obj] {
+			active[t.Obj] = true
+			defer delete(active, t.Obj)
+			for _, v := range t.Obj.Variants {
+				if loanContainsSequence(v.Payload, active) {
+					return true
+				}
+			}
+		}
+	}
+	return t == types.Typ[types.Text]
+}
+
+func loanViewElement(refs loanRefs, part string, t types.Type) loanRefs {
+	if contents := loanProject(refs, "@"); len(contents) != 0 {
+		return loanProject(contents, part)
+	}
+	out := make(loanRefs)
+	for ref := range loanBacking(refs) {
+		maps.Copy(out, loanTypedRefs(t, ref.root))
+	}
+	return out
+}
+
+func (c *loanWalk) borrow(arg *syntax.Arg, v loanSlot, mode loanKind) loanSlot {
+	if mode == loanShared {
+		c.temps = append(c.temps, arg.X)
+	}
+	out := c.slot()
+	places := func(in loanState) loanRefs { return loanArgumentBacking(in[v], arg.X) }
+	c.emit(loanEvent{
+		at: arg.Sp, uses: []loanSlot{v}, def: out, places: places, access: mode,
+		value: func(in loanState) loanRefs { return loanRetag(places(in), mode) },
+	})
+	return out
+}
+
+func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, values []loanSlot) loanEvent {
+	switch name {
+	case "checked_slice":
+		e.value = func(in loanState) loanRefs {
+			backing := loanArgumentBacking(in[values[0]], args[0].X)
+			refs := loanRetag(backing, loanView)
+			contents := in[values[0]]
+			if _, view := c.info.Types[args[0].X].(*types.View); view {
+				contents = loanProject(contents, "@")
+			}
+			for ref := range contents {
+				// A checked slice can shift the logical index.
+				if _, rest, ok := strings.Cut(ref.path, "/"); ok {
+					ref.path = "@/*/" + rest
+					refs[ref] = struct{}{}
+				}
+			}
+			return loanWrap(refs, "Some")
+		}
+	case "raw_data":
+		// A30: keep origin metadata in the pointer without keeping the
+		// source view live through the pointer's uses.
+		e.value = func(in loanState) loanRefs {
+			return loanRetag(loanBacking(in[values[0]]), loanPointer)
+		}
+	case "raw_read_bytes":
+		// A29: an unproven pointer grants a view limited to this
+		// invocation. In-language pointer provenance survives copies.
+		e.value = func(in loanState) loanRefs {
+			refs := loanPointerOrigins(in[values[0]])
+			if len(refs) == 0 {
+				return loanRefs{{root: loanInvocation, kind: loanView}: {}}
+			}
+			return loanRetag(refs, loanView)
+		}
+	case "raw_store":
+		e.access = loanExclusive
+		e.places = func(in loanState) loanRefs { return loanPointerOrigins(in[values[0]]) }
+	}
+	return e
+}
+
+func loanPointerOrigins(refs loanRefs) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.path == "" && ref.kind == loanPointer {
+			out[ref] = struct{}{}
+		}
+	}
+	return out
+}

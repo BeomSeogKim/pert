@@ -1,0 +1,388 @@
+package check
+
+import (
+	"maps"
+
+	"pert/internal/diag"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+type loanWalk struct {
+	*loanContracts
+	contract loanContract
+	result   types.Type
+	origin   Object
+	objects  map[Object]loanSlot
+	nextSlot loanSlot
+	events   []loanEvent
+	tails    []int
+	locals   []Object
+	temps    []syntax.Expr
+	loop     *loanLoop
+	ds       []diag.Occurrence
+	reported map[struct {
+		code string
+		span source.Span
+	}]bool
+}
+
+type loanLoop struct {
+	head, depth int
+	breaks      []int
+}
+
+func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl) *loanWalk {
+	fn, _ := contracts.info.Defs[f.Name].(*Func)
+	if fn == nil || fn.Type == nil {
+		return nil
+	}
+	c := &loanWalk{
+		loanContracts: contracts, contract: contracts.byFn[fn.Type], result: fn.Type.Result,
+		objects: make(map[Object]loanSlot),
+		reported: make(map[struct {
+			code string
+			span source.Span
+		}]bool),
+	}
+	c.events = append(c.events, loanEvent{})
+	c.tails = []int{0}
+	for i, p := range f.Params {
+		obj, ok := c.info.Defs[p.Name].(*Param)
+		if !ok || obj.Type == nil || obj.Type == invalid {
+			continue
+		}
+		if c.contract.valid && c.contract.param == i {
+			c.origin = obj
+		}
+		c.define(c.objectSlot(obj), p.Sp, nil, func(loanState) loanRefs {
+			return loanTypedRefs(obj.Type, obj)
+		})
+	}
+	c.block(f.Body)
+	return c
+}
+
+func (c *loanWalk) slot() loanSlot {
+	c.nextSlot++
+	return c.nextSlot
+}
+
+func (c *loanWalk) objectSlot(obj Object) loanSlot {
+	if c.objects[obj] == 0 {
+		c.objects[obj] = c.slot()
+	}
+	return c.objects[obj]
+}
+
+func (c *loanWalk) edge(from, to int) {
+	c.events[from].next = append(c.events[from].next, to)
+	c.events[to].prev = append(c.events[to].prev, from)
+}
+
+func (c *loanWalk) emit(e loanEvent) int {
+	if len(c.tails) == 0 {
+		return -1
+	}
+	i := len(c.events)
+	c.events = append(c.events, e)
+	for _, prev := range c.tails {
+		c.edge(prev, i)
+	}
+	c.tails = []int{i}
+	return i
+}
+
+func (c *loanWalk) define(def loanSlot, at source.Span, uses []loanSlot, value func(loanState) loanRefs) {
+	c.emit(loanEvent{at: at, uses: uses, def: def, value: value})
+}
+
+func (c *loanWalk) typed(e syntax.Expr) bool {
+	t := c.info.Types[e]
+	return t != nil && t != invalid
+}
+
+func (c *loanWalk) block(b *syntax.Block) {
+	if b == nil {
+		return
+	}
+	depth := len(c.locals)
+	for _, s := range b.Stmts {
+		c.stmt(s)
+	}
+	c.dropLocals(depth, loanEnd(b.Sp))
+	c.locals = c.locals[:depth]
+}
+
+func loanEnd(at source.Span) source.Span {
+	at.Start = at.End - 1
+	return at
+}
+
+func (c *loanWalk) dropLocals(depth int, at source.Span) {
+	for i := len(c.locals) - 1; i >= depth; i-- {
+		obj := c.locals[i]
+		c.emit(loanEvent{at: at, kill: obj, def: c.objectSlot(obj)})
+	}
+}
+
+func (c *loanWalk) dropTemps(depth int, at source.Span) {
+	for i := len(c.temps) - 1; i >= depth; i-- {
+		c.emit(loanEvent{at: at, kill: c.temps[i]})
+	}
+	c.temps = c.temps[:depth]
+}
+
+func (c *loanWalk) stmt(s syntax.Stmt) {
+	if len(c.tails) == 0 {
+		return
+	}
+	depth := len(c.temps)
+	var at source.Span
+	switch s := s.(type) {
+	case *syntax.Block:
+		c.block(s)
+	case *syntax.LetStmt:
+		obj, _ := c.info.Defs[s.Name].(*Local)
+		if obj != nil && obj.Type != invalid && c.typed(s.Value) {
+			v := c.take(s.Value)
+			c.locals = append(c.locals, obj)
+			c.store(c.objectSlot(obj), bodySpan(s.Value), v, nil, 0)
+		}
+		at = s.Sp
+	case *syntax.AssignStmt:
+		c.assign(s)
+		at = s.Sp
+	case *syntax.ReturnStmt:
+		c.returnValue(s.Value)
+	case *syntax.DiscardStmt:
+		c.expr(s.Value, false)
+		at = s.Sp
+	case *syntax.ExprStmt:
+		c.expr(s.X, false)
+		at = s.Sp
+	case *syntax.IfStmt:
+		c.branch(s.Cond, func() { c.block(s.Then) }, func() { c.stmt(s.Else) })
+		at = s.Sp
+	case *syntax.MatchStmt:
+		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, subject loanSlot) {
+			arm := s.Arms[i]
+			c.arm(arm.Pats, subject, arm.Sp, func() { c.block(arm.Body) })
+		})
+		at = s.Sp
+	case *syntax.ForStmt:
+		c.forStmt(s)
+		at = s.Sp
+	}
+	if at.File != nil {
+		c.dropTemps(depth, loanEnd(at))
+	} else {
+		c.temps = c.temps[:depth]
+	}
+}
+
+func (c *loanWalk) store(def loanSlot, at source.Span, value loanSlot, kill Object, hold loanSlot) {
+	c.emit(loanEvent{
+		at: at, uses: []loanSlot{value, hold}, def: def, kill: kill,
+		value: func(in loanState) loanRefs { return loanComponents(in[value]) },
+	})
+}
+
+// I3, I6: reserve the whole variable while evaluating the RHS. The old
+// value remains in place until the replacement is installed.
+func (c *loanWalk) assign(s *syntax.AssignStmt) {
+	obj, ok := c.object(s.Target).(*Local)
+	if s.Op != "=" || !ok || !obj.Var || !c.typed(s.Target) || !c.typed(s.Value) {
+		return
+	}
+	at := bodySpan(s.Target)
+	hold := c.slot()
+	c.emit(loanEvent{
+		at: at, def: hold, access: loanReserved,
+		value:  func(loanState) loanRefs { return loanRefs{{root: obj, kind: loanReserved}: {}} },
+		places: func(loanState) loanRefs { return loanRefs{{root: obj}: {}} },
+	})
+	value := c.take(s.Value)
+	c.store(c.objectSlot(obj), at, value, obj, hold)
+}
+
+func (c *loanWalk) returnValue(e syntax.Expr) {
+	if c.typed(e) {
+		v := c.take(e)
+		if bodyCompatible(c.result, c.info.Types[e]) {
+			c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, result: v})
+		}
+	}
+	c.tails = nil
+}
+
+func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
+	if t := c.info.Types[cond]; t != bodyBool && t != bodyNever {
+		return
+	}
+	c.expr(cond, false)
+	if value, known := ownershipBool(cond); known {
+		if value {
+			yes()
+		} else {
+			no()
+		}
+		return
+	}
+	branch := c.tails
+	yes()
+	first := c.tails
+	c.tails = branch
+	no()
+	c.tails = append(first, c.tails...)
+}
+
+func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.Pattern, arm func(int, loanSlot)) {
+	if !c.typed(e) {
+		return
+	}
+	v := c.expr(e, false)
+	entry := c.tails
+	key := c.matchKey(e)
+	var joined []int
+	for i := 0; i < count; i++ {
+		if key != "" && !loanPatternMatches(patterns(i), key) {
+			continue
+		}
+		c.tails = entry
+		arm(i, v)
+		joined = append(joined, c.tails...)
+		if key != "" {
+			break
+		}
+	}
+	c.tails = joined
+}
+
+// F1, O12: a non-copy payload of a place borrows the scrutinee; a
+// payload of a fresh temporary owns its value in the arm.
+func (c *loanWalk) arm(pats []syntax.Pattern, subject loanSlot, at source.Span, body func()) {
+	if len(pats) != 1 {
+		return
+	}
+	depth := len(c.locals)
+	if pat, ok := pats[0].(*syntax.VariantPat); ok {
+		for _, id := range pat.Bindings {
+			obj, ok := c.info.Defs[id].(*Local)
+			if !ok || obj.Type == nil || obj.Type == invalid {
+				continue
+			}
+			key := pat.Head.Segs[len(pat.Head.Segs)-1].Name
+			c.locals = append(c.locals, obj)
+			c.define(c.objectSlot(obj), id.Sp, []loanSlot{subject}, func(in loanState) loanRefs {
+				refs := loanProject(in[subject], key)
+				if !bodyCopies(obj.Type) {
+					maps.Copy(refs, loanRetag(loanPlace(in[subject]), loanBinder))
+				}
+				return refs
+			})
+		}
+	}
+	body()
+	c.dropLocals(depth, loanEnd(at))
+	c.locals = c.locals[:depth]
+}
+
+// S14: keep the iteration view through each next-element access. Break
+// leaves the loop and continue re-enters through the same head.
+func (c *loanWalk) forStmt(s *syntax.ForStmt) {
+	_, view := c.info.Types[s.Iter].(*types.View)
+	if s.End != nil || !view {
+		return
+	}
+	iter := c.expr(s.Iter, false)
+	head := c.emit(loanEvent{at: bodySpan(s.Iter), uses: []loanSlot{iter}})
+	if head < 0 {
+		return
+	}
+	outer, depth := c.loop, len(c.locals)
+	loop := &loanLoop{head: head, depth: depth}
+	c.loop = loop
+	if obj, ok := c.info.Defs[s.Binding].(*Local); ok && obj.Type != nil && obj.Type != invalid {
+		c.locals = append(c.locals, obj)
+		c.define(c.objectSlot(obj), s.Binding.Sp, []loanSlot{iter}, func(in loanState) loanRefs {
+			refs := loanViewElement(in[iter], "*", obj.Type)
+			if !bodyCopies(obj.Type) {
+				maps.Copy(refs, loanRetag(loanBacking(in[iter]), loanBinder))
+			}
+			return refs
+		})
+	}
+	c.block(s.Body)
+	c.dropLocals(depth, loanEnd(s.Body.Sp))
+	for _, tail := range c.tails {
+		c.edge(tail, head)
+	}
+	c.locals = c.locals[:depth]
+	c.tails = append([]int{head}, loop.breaks...)
+	c.loop = outer
+}
+
+func (c *loanWalk) loopExit(at source.Span, repeat bool) {
+	if c.loop != nil {
+		c.dropLocals(c.loop.depth, at)
+		if repeat {
+			for _, tail := range c.tails {
+				c.edge(tail, c.loop.head)
+			}
+		} else {
+			c.loop.breaks = append(c.loop.breaks, c.tails...)
+		}
+	}
+	c.tails = nil
+}
+
+func (c *loanWalk) object(e syntax.Expr) Object {
+	if path := bodyPath(e); path != nil {
+		return c.info.Uses[path.Segs[len(path.Segs)-1]]
+	}
+	return nil
+}
+
+func loanTypedRefs(t types.Type, root any) loanRefs {
+	return loanTypeRefs(t, root, make(map[*types.TypeName]bool))
+}
+
+func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanRefs {
+	switch t := t.(type) {
+	case *types.View:
+		return loanRefs{{root: root, kind: loanView}: {}}
+	case *types.Array:
+		return loanWrap(loanTypeRefs(t.Elem, root, active), "*")
+	case *types.Option:
+		return loanWrap(loanTypeRefs(t.Elem, root, active), "Some")
+	case *types.Result:
+		out := loanWrap(loanTypeRefs(t.Ok, root, active), "Ok")
+		maps.Copy(out, loanWrap(loanTypeRefs(t.Err, root, active), "Err"))
+		return out
+	case *types.Named:
+		out := make(loanRefs)
+		if !active[t.Obj] {
+			active[t.Obj] = true
+			for _, v := range t.Obj.Variants {
+				maps.Copy(out, loanWrap(loanTypeRefs(v.Payload, root, active), v.Name))
+			}
+			for _, f := range t.Obj.Fields {
+				maps.Copy(out, loanWrap(loanTypeRefs(f.Type, root, active), f.Name))
+			}
+			delete(active, t.Obj)
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func loanRetag(refs loanRefs, kind loanKind) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		out[loanRef{root: ref.root, kind: kind}] = struct{}{}
+	}
+	return out
+}

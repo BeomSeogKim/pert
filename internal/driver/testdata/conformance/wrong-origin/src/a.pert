@@ -1,0 +1,3 @@
+fn wrong_origin(src: read Bytes, other: read Bytes) -> Option<View<Bytes> from src> {
+    return checked_slice(other, 0, len(other));
+}

@@ -1,0 +1,160 @@
+package check
+
+import (
+	"os"
+	"slices"
+	"testing"
+
+	"pert/internal/diag"
+	"pert/internal/syntax"
+)
+
+func TestLoansMilestone(t *testing.T) {
+	mods := make(map[string]string)
+	for name, path := range map[string]string{
+		"app::codec::hot":      "../syntax/testdata/hot.pert",
+		"app::os::decoder_abi": "../syntax/testdata/abi.pert",
+	} {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mods[name] = string(src)
+	}
+	if ds := Loans(ownershipProgram(t, mods)); len(ds) != 0 {
+		t.Fatalf("milestone loans: %+v", ds)
+	}
+}
+
+func TestLoans(t *testing.T) {
+	const writer = "fn w(x: write u8) { _ = x; } "
+	const pair = "fn ws(x: write u8, y: read u8) { _ = x; _ = y; } "
+	const tempView = "fn from_array(x: read [u8; 1]) -> View<Bytes> from x { return x[..]; } "
+	const view = "fn sub(x: read Bytes) -> Option<View<Bytes>> from x { return checked_slice(x, 0, len(x)); } "
+	cases := []struct {
+		name, src string
+		want      []string
+	}{
+		{"missing origin", "fn f(v: View<Bytes>) -> View<Bytes> { return v; }", []string{"LOAN.0005"}},
+		{"origin names callee storage", "fn f(v: [u8; 1]) -> View<Bytes> from v { return v[..]; }", []string{"LOAN.0005"}},
+		{"misplaced origin", "fn f(v: View<Bytes> from static) { _ = v; }", []string{"LOAN.0005"}},
+		{"duplicate origin", "fn f(v: View<Bytes>) -> Option<View<Bytes> from v> from v { return Some(v); }", []string{"LOAN.0005"}},
+		{"wrong origin through a local",
+			"fn f(x: read Bytes, y: read Bytes) -> Option<View<Bytes> from x> { _ = x; let v = checked_slice(y, 0, len(y)); return match v { Some(s) => Some(s), None => None }; }",
+			[]string{"LOAN.0006"}},
+		{"wrong origin after a join",
+			"fn f(b: bool, x: View<Text>, y: View<Text>) -> View<Text> from x { var z = x; if b { z = y; } return z; }",
+			[]string{"LOAN.0006"}},
+		{"constant match only checks the reached arm",
+			"fn f(y: View<Text>) -> View<Text> from static { return match true { true => \"static\", false => y }; }", nil},
+		{"static or named origin", "fn f(b: bool, x: View<Text>) -> View<Text> from x { return if b { x } else { \"text\" }; }", nil},
+		{"aggregate from annotation", view + "fn f(x: read Bytes) -> Option<View<Bytes> from x> { return sub(x); }", nil},
+		{"indirect call origin",
+			"fn f(cb: fn(x: read Bytes) -> Option<View<Bytes>> from x, y: read Bytes) -> Option<View<Bytes>> from y { return cb(y); }", nil},
+		{"nominal result",
+			"enum E { V(View<Text>), Empty } fn f(x: View<Text>) -> E from x { return E::V(x); }", nil},
+		{"nominal payload projects its own variant",
+			"enum E { A(View<Text>), B(View<Text>) } fn f(c: bool, x: View<Text>, y: View<Text>) -> View<Text> from x { let e = if c { E::A(x) } else { E::B(y) }; return match e { E::A(a) => a, E::B(_) => \"static\" }; }", nil},
+		{"result borrowed from an aggregate's contained view",
+			writer + "fn unwrap(o: read Option<View<Bytes>>) -> View<Bytes> from o { return match o { Some(v) => v, None => return unwrap(o) }; } fn f() { var a = [0u8]; let o = Some(a[..]); let v = unwrap(o); w(write a[0]); _ = len(v); }",
+			[]string{"LOAN.0001"}},
+		{"indexing a view of views preserves the element origin",
+			"fn f(x: View<Text>) -> View<Text> from x { let a = [x]; let v = a[..]; return v[0]; }", nil},
+		{"valid raw pointer provenance",
+			"@trusted(\"test\") fn f(v: View<Bytes>) -> View<Bytes> from v { let p = raw_data(v); return raw_read_bytes(p, len(v)); }", nil},
+		{"trusted invocation escape",
+			"@trusted(\"test\") fn f(p: RawPtr<u8>) -> View<Bytes> from static { return raw_read_bytes(p, 1); }", []string{"LOAN.0006"}},
+		{"view buffered through an array",
+			writer + "fn f() { var a = [0u8]; let v = [a[..]]; w(write a[0]); _ = len(v[0]); }",
+			[]string{"LOAN.0001"}},
+		{"unused copy ends before the write",
+			writer + "fn f() { var a = [0u8]; let v = a[..]; let copy_v = v; _ = len(copy_v); w(write a[0]); }", nil},
+		{"branch without surviving use",
+			writer + "fn f(b: bool) { var a = [0u8]; let v = a[..]; if b { w(write a[0]); } else { _ = len(v); } }", nil},
+		{"loop keeps iteration view live",
+			writer + "fn f() { var a = [0u8]; let v = a[..]; for x in v { w(write a[0]); _ = x; } }",
+			[]string{"LOAN.0001"}},
+		{"replacement invalidates a live view",
+			"fn f() { var a = [0u8]; let v = a[..]; a = [1u8]; _ = len(v); }", []string{"LOAN.0007"}},
+		{"block origin expires",
+			"fn f() { let a = [0u8]; var v = a[..]; if true { let b = [1u8]; v = b[..]; } _ = len(v); }", []string{"LOAN.0007"}},
+		{"killed local view is dead",
+			"fn f() { var a = [0u8]; let b = [1u8]; var v = a[..]; v = b[..]; a = [2u8]; _ = len(v); }", nil},
+		{"temporary read loan ends at the call",
+			"fn f() { _ = len([0u8]); }", nil},
+		{"derived temporary view used in the expression",
+			tempView + "fn f() { _ = len(from_array([0u8])); }", nil},
+		{"derived temporary view outlives its expression",
+			tempView + "fn f() { let v = from_array([0u8]); _ = len(v); }", []string{"LOAN.0007"}},
+		{"only one arm borrows a temporary",
+			tempView + "fn f(b: bool) { let a = [1u8]; let v = from_array(if b { a } else { [0u8] }); _ = len(v); }",
+			[]string{"LOAN.0007"}},
+		{"borrowed payload stored",
+			"fn f(o: read Option<[u8; 1]>) { match o { Some(x) => { let y = x; _ = y; }, None => {} } }",
+			[]string{"LOAN.0004"}},
+		{"incompatible call loans", pair + "fn f() { var x = 0u8; ws(write x, x); }", []string{"LOAN.0010"}},
+		{"read loans terminate between calls", writer + "fn f() { var x = [0u8]; _ = len(x); w(write x[0]); }", nil},
+		{"reservation rejects an overlapping RHS mutation",
+			"fn w(x: write u8) -> u8 { return x; } fn f() { var x = 0u8; x = w(write x); }",
+			[]string{"LOAN.0010"}},
+		{"incompatible call indices",
+			pair + "fn f() { var x = [0u8, 1u8]; ws(write x[0], x[1]); }", []string{"LOAN.0010"}},
+		{"recursive input keeps loop analysis finite",
+			"enum E { Leaf(View<Text>), Nest(E) } fn f(it: View<Bytes>) { var e = E::Leaf(\"x\"); for b in it { _ = b; e = E::Nest(e); } _ = e; }", nil},
+		{"shared RHS read is compatible", "fn f() { var x = 0u8; x = x + 1; _ = x; }", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ds := Loans(ownershipSource(t, c.src))
+			var got []string
+			for _, d := range ds {
+				got = append(got, d.Code)
+				if (d.Code == "LOAN.0001" || d.Code == "LOAN.0007" || d.Code == "LOAN.0010") &&
+					(len(d.Related) != 1 || d.Related[0].Role != "surviving_use" || d.Related[0].Span == (diag.Span{})) {
+					t.Errorf("missing surviving use on %+v", d)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("codes %v, want %v: %+v", got, c.want, ds)
+			}
+		})
+	}
+}
+
+// Bodies does not accept explicit move syntax in T23. Exercise a typed
+// move the same way the ownership pass does, without enlarging the subset.
+func TestLoansTypedMove(t *testing.T) {
+	prog := ownershipSource(t, "fn f() { let a = [0u8]; let v = a[..]; _ = ((a)); _ = len(v); }")
+	for e, typ := range prog.Info.Types {
+		outer, ok := e.(*syntax.ParenExpr)
+		if !ok {
+			continue
+		}
+		if inner, ok := outer.X.(*syntax.ParenExpr); ok {
+			move := &syntax.MoveExpr{Place: inner.X, Sp: inner.Sp}
+			outer.X = move
+			prog.Info.Types[move] = typ
+			break
+		}
+	}
+	if ds := Loans(prog); len(ds) != 1 || ds[0].Code != "LOAN.0007" {
+		t.Fatalf("typed move: %+v", ds)
+	}
+}
+
+func TestLoansSkipUnsupportedBodies(t *testing.T) {
+	prog := program(t, map[string]string{
+		"app::a": "fn f() { var a = [0u8]; let v = a[..]; a[0] = 1u8; _ = len(v); }",
+	})
+	for _, stage := range []func(*Program) []diag.Occurrence{Collect, Resolve, DeclTypes} {
+		if ds := stage(prog); len(ds) != 0 {
+			t.Fatalf("checking premises: %+v", ds)
+		}
+	}
+	if ds := Bodies(prog, 64); len(ds) != 1 || ds[0].Code != "TOOL.0011" {
+		t.Fatalf("subset diagnostics: %+v", ds)
+	}
+	if ds := Loans(prog); len(ds) != 0 {
+		t.Fatalf("loan checker repeated subset diagnostics: %+v", ds)
+	}
+}

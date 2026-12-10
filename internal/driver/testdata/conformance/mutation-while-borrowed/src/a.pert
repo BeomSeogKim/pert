@@ -1,0 +1,10 @@
+fn mutate(byte: write u8) {
+    _ = byte;
+}
+
+fn mutation_while_borrowed() {
+    var bytes: [u8; 1] = [0];
+    let view = bytes[..];
+    mutate(write bytes[0usize]);
+    _ = len(view);
+}

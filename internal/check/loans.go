@@ -1,0 +1,417 @@
+package check
+
+import (
+	"maps"
+	"sort"
+	"strings"
+
+	"pert/internal/diag"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// Loans checks origin contracts and live loans after body type checking.
+func Loans(prog *Program) []diag.Occurrence {
+	contracts := loanContracts{
+		info: prog.Info, byFn: make(map[*types.Func]loanContract), seen: make(map[syntax.Type]bool),
+	}
+	var functions []*syntax.FnDecl
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			for _, decl := range mod.File.Decls {
+				contracts.decl(decl)
+				if f, ok := decl.(*syntax.FnDecl); ok && f.Body != nil {
+					functions = append(functions, f)
+				}
+			}
+		}
+	}
+	// Register function result contexts before checking annotations that
+	// remain outside signatures, including those in unreachable bodies.
+	for t := range prog.Info.TypeOf {
+		if _, ok := t.(*syntax.FnType); ok {
+			contracts.annotation(t)
+		}
+	}
+	for t := range prog.Info.TypeOf {
+		contracts.annotation(t)
+	}
+	ds := contracts.ds
+	for _, f := range functions {
+		c := newLoanWalk(&contracts, f)
+		if c != nil {
+			ds = append(ds, c.check()...)
+		}
+	}
+	sort.SliceStable(ds, func(i, j int) bool {
+		a, b := ds[i].Span.(diag.Span), ds[j].Span.(diag.Span)
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		if a.Start != b.Start {
+			return a.Start < b.Start
+		}
+		if a.End != b.End {
+			return a.End < b.End
+		}
+		return ds[i].Code < ds[j].Code
+	})
+	return ds
+}
+
+type loanSlot int
+
+type loanKind uint8
+
+const (
+	loanStorage   loanKind = iota // a place, without an active loan
+	loanTemporary                 // a fresh value, borrowable for a full expression
+	loanBorrowed                  // a read/write parameter's place
+	loanBinder                    // a shared match or iteration binding
+	loanView
+	loanPointer // A30: carries provenance without a loan
+	loanShared
+	loanExclusive
+	loanReserved // I6: compatible with reads
+)
+
+// A root is a resolved storage binding, temporary expression, or the
+// distinguished static/invocation origin. A path selects a component within
+// a value, separately from the storage region covered by its loan.
+type loanRef struct {
+	root any
+	kind loanKind
+	path string
+}
+
+type loanOrigin uint8
+
+const (
+	loanStatic loanOrigin = iota
+	loanInvocation
+)
+
+type loanRefs map[loanRef]struct{}
+type loanState map[loanSlot]loanRefs
+type loanLive map[loanSlot]source.Span
+
+type loanEvent struct {
+	prev, next []int
+	at         source.Span
+	uses       []loanSlot
+	def        loanSlot
+	value      func(loanState) loanRefs
+	access     loanKind
+	places     func(loanState) loanRefs
+	kill       any
+	escape     loanSlot
+	result     loanSlot
+}
+
+// O3, O12, I2, I5: solve reachable uses backwards first, then propagate
+// the origins of those values forwards. Both equations join branch edges
+// and revisit loop edges until stable. Each definition kills the old slot.
+func (c *loanWalk) check() []diag.Occurrence {
+	events := c.events
+	liveIn := make([]loanLive, len(events))
+	liveOut := make([]loanLive, len(events))
+	loanWorklist(len(events), true, func(i int) []int {
+		e := events[i]
+		out := make(loanLive)
+		for _, next := range e.next {
+			for slot, at := range liveIn[next] {
+				loanUse(out, slot, at)
+			}
+		}
+		liveOut[i] = out
+		in := maps.Clone(out)
+		delete(in, e.def)
+		for _, slot := range e.uses {
+			loanUse(in, slot, e.at)
+		}
+		if maps.Equal(liveIn[i], in) {
+			return nil
+		}
+		liveIn[i] = in
+		return e.prev
+	})
+
+	// A projected component path can grow around a loop in a recursive
+	// aggregate. An acyclic path fits in the syntactic type and expression
+	// nodes. Widen a recursive suffix to keep the loop domain finite.
+	pathDepth := len(events) + len(c.info.TypeOf)
+	before := make([]loanState, len(events))
+	after := make([]loanState, len(events))
+	loanWorklist(len(events), false, func(i int) []int {
+		e := events[i]
+		in := make(loanState)
+		for _, prev := range e.prev {
+			for slot := range liveIn[i] {
+				if refs := after[prev][slot]; len(refs) != 0 {
+					if in[slot] == nil {
+						in[slot] = make(loanRefs)
+					}
+					maps.Copy(in[slot], refs)
+				}
+			}
+		}
+		before[i] = in
+		out := make(loanState)
+		for slot := range liveOut[i] {
+			if slot != e.def {
+				out[slot] = in[slot]
+			} else if e.value != nil {
+				out[slot] = loanBoundPaths(e.value(in), pathDepth)
+			}
+		}
+		if maps.EqualFunc(after[i], out, maps.Equal[loanRefs]) {
+			return nil
+		}
+		after[i] = out
+		return e.next
+	})
+
+	for i, event := range events {
+		c.checkEvent(event, before[i], liveIn[i])
+	}
+	return c.ds
+}
+
+func loanWorklist(n int, reverse bool, update func(int) []int) {
+	queue := make([]int, n)
+	pending := make([]bool, n)
+	for i := range queue {
+		queue[i], pending[i] = i, true
+		if reverse {
+			queue[i] = n - 1 - i
+		}
+	}
+	for len(queue) != 0 {
+		i := queue[0]
+		queue = queue[1:]
+		pending[i] = false
+		for _, j := range update(i) {
+			if !pending[j] {
+				queue = append(queue, j)
+				pending[j] = true
+			}
+		}
+	}
+}
+
+func loanUse(live loanLive, slot loanSlot, at source.Span) {
+	if slot != 0 {
+		if previous, ok := live[slot]; !ok || at.Start < previous.Start || at.Start == previous.Start && at.End < previous.End {
+			live[slot] = at
+		}
+	}
+}
+
+// Q4, Q6, O33: find the most specific conflict, then attach a surviving
+// use. Choose deterministically when several origins or uses overlap.
+func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
+	if e.escape != 0 {
+		for ref := range in[e.escape] {
+			if ref.kind == loanBinder || ref.kind == loanBorrowed {
+				c.report("LOAN.0004", e.at, "a loan cannot be stored, returned, or passed by value", source.Span{})
+				break
+			}
+		}
+	}
+	if e.result != 0 {
+		c.checkResult(e.at, in[e.result])
+	}
+	places := loanRefs(nil)
+	if e.places != nil {
+		places = e.places(in)
+	}
+	if e.kill == nil && len(places) == 0 {
+		return
+	}
+	var best struct {
+		priority int
+		code     string
+		root     string
+		use      source.Span
+	}
+	record := func(priority int, code string, root any, use source.Span) {
+		name := loanRootName(root)
+		if best.priority == 0 || priority < best.priority || priority == best.priority &&
+			(use.Start < best.use.Start || use.Start == best.use.Start && name < best.root) {
+			best.priority, best.code, best.root, best.use = priority, code, name, use
+		}
+	}
+	for slot, refs := range in {
+		for ref := range refs {
+			switch ref.kind {
+			case loanView, loanBinder, loanShared, loanExclusive, loanReserved:
+			default:
+				continue
+			}
+			if e.kill != nil && ref.root == e.kill && ref.kind != loanReserved {
+				record(1, "LOAN.0007", ref.root, live[slot])
+				continue
+			}
+			for place := range places {
+				if place.root != ref.root {
+					continue
+				}
+				switch {
+				case e.access == loanExclusive && ref.kind == loanView:
+					record(2, "LOAN.0001", ref.root, live[slot])
+				case e.access == loanExclusive || ref.kind == loanExclusive:
+					record(3, "LOAN.0010", ref.root, live[slot])
+				}
+			}
+		}
+	}
+	switch best.code {
+	case "LOAN.0001":
+		c.report(best.code, e.at, "exclusive access overlaps a live view of "+best.root, best.use)
+	case "LOAN.0007":
+		c.report(best.code, e.at, "invalidation of "+best.root+" while a derived loan is live", best.use)
+	case "LOAN.0010":
+		c.report(best.code, e.at, "incompatible overlapping accesses to "+best.root, best.use)
+	}
+}
+
+func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
+	if !c.contract.valid {
+		return
+	}
+	wrong := false
+	for ref := range refs {
+		if ref.kind != loanView || loanViewContents(ref.path) || ref.root == loanStatic {
+			continue
+		}
+		if ref.root == loanInvocation {
+			c.report("LOAN.0006", at, "a trusted-invocation view escapes through the result", source.Span{})
+			return
+		}
+		wrong = wrong || c.contract.static || ref.root != c.origin
+	}
+	if wrong {
+		c.report("LOAN.0006", at, "returned view does not derive from the declared origin", source.Span{})
+	}
+}
+
+func (c *loanWalk) report(code string, at source.Span, msg string, related source.Span) {
+	key := struct {
+		code string
+		span source.Span
+	}{code, at}
+	if c.reported[key] {
+		return
+	}
+	c.reported[key] = true
+	d := diag.At(code, diag.Error, at, msg)
+	if related.File != nil {
+		d.Related = []diag.Related{{Role: "surviving_use", Span: diag.FromSource(related)}}
+	}
+	c.ds = append(c.ds, d)
+}
+
+func loanRootName(root any) string {
+	if obj, ok := root.(Object); ok {
+		return obj.Name()
+	}
+	switch root {
+	case loanStatic:
+		return "static storage"
+	case loanInvocation:
+		return "trusted invocation storage"
+	default:
+		return "temporary storage"
+	}
+}
+
+func loanComponents(refs loanRefs) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind == loanView || ref.kind == loanPointer {
+			out[ref] = struct{}{}
+		}
+	}
+	return out
+}
+
+// A view can be indexed to recover views already present in its sequence.
+// The @ component marks referents of that sequence, outside the view value
+// itself for O19.
+func loanViewContents(path string) bool {
+	return strings.Contains("/"+path, "/@/")
+}
+
+func loanWrap(refs loanRefs, part string) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind != loanView && ref.kind != loanPointer {
+			continue
+		}
+		ref.path = part + "/" + ref.path
+		out[ref] = struct{}{}
+	}
+	return out
+}
+
+func loanBoundPaths(refs loanRefs, depth int) loanRefs {
+	var out loanRefs
+	for ref := range refs {
+		if strings.Count(ref.path, "/") > depth {
+			if out == nil {
+				out = maps.Clone(refs)
+			}
+			delete(out, ref)
+			parts := strings.SplitN(ref.path, "/", depth+1)
+			parts[depth] = "?"
+			ref.path = strings.Join(parts, "/")
+			out[ref] = struct{}{}
+		}
+	}
+	if out == nil {
+		return refs
+	}
+	return out
+}
+
+func loanProject(refs loanRefs, part string) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind != loanView && ref.kind != loanPointer {
+			continue
+		}
+		first, rest, ok := strings.Cut(ref.path, "/")
+		if ref.path == "?" {
+			out[ref] = struct{}{}
+		}
+		if ok && (part == first || part == "*" || first == "*") {
+			ref.path = rest
+			out[ref] = struct{}{}
+		}
+	}
+	return out
+}
+
+func loanPlace(refs loanRefs) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind == loanStorage || ref.kind == loanBorrowed || ref.kind == loanBinder {
+			out[ref] = struct{}{}
+		}
+	}
+	return out
+}
+
+func loanBacking(refs loanRefs) loanRefs {
+	out := make(loanRefs)
+	for ref := range refs {
+		if ref.kind == loanView && ref.path == "" {
+			out[ref] = struct{}{}
+		}
+	}
+	if len(out) == 0 {
+		return loanPlace(refs)
+	}
+	return out
+}
