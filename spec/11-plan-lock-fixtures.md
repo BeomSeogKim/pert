@@ -1,0 +1,309 @@
+# 11. Build plan, lock file and fixtures
+
+This chapter gives the schemas of the build plan and the lock file, and the
+form of fixtures and exemptions.
+
+## Notation
+
+`{ "k": T }` is a JSON object, `[T]` an array, `{ K: T }` an object with
+arbitrary keys of form `K`. After each key: `required`, or its default.
+
+```
+version   := DIGITS "." DIGITS                      e.g. "1.0"
+ident     := identifier of S2
+name      := [a-z][a-z0-9_-]*
+mpath     := ident ("::" ident)*                    module path (S19)
+dpath     := mpath "::" ident                       declaration path
+path      := component ("/" component)*             relative, constraints of G25
+dep-path  := ("../")* path
+target-id := one of the three IDs of G1
+dotted    := DIGITS ("." DIGITS)*
+digest    := "sha256:" 64 lowercase hex digits      (X28)
+code      := DOMAIN "." 4 DIGITS                    (D1)
+int       := JSON integer from 1 to 2147483647
+u64       := decimal text of 0 to 18446744073709551615, no leading zero
+```
+
+## `build.plan.json`
+
+```
+plan := {
+  "schema":           version                      required
+  "package":          ident                        required
+  "source_root":      path                         "src"
+  "products":         [product]                    []
+  "targets":          [target]                     required, 1 or more
+  "dependencies":     { ident: { "path": dep-path } }   {}
+  "toolchain":        name                         required
+  "bindings":         [path]                       []
+  "policy":           [path]                       []
+  "fixtures":         { ident: rule-fixture }      {}
+  "compile_fixtures": [compile-fixture]            []
+  "tests":            tests                        {}
+  "benchmarks":       [benchmark]                  []
+}
+product  := { "kind": "executable" | "static_library",
+              "name": name, "entry": mpath }       all required
+target   := { "id": target-id                      required
+              "min_os": dotted                     floor of J7
+              "min_libc": dotted                   Linux only, floor of J7
+              "features": [name] }                 []
+rule-fixture    := { "pass": path, "fail": path, "witness": anchor }  required
+compile-fixture := { "path": path                  required
+                     "spanless": [spanless] }      []
+spanless := { "code": code                         required
+              "rule": ident, "target": target-id } both optional
+tests    := { "max_parallel": int                  1
+              "deadline_ms": int                   10000
+              "deadlines": { ID: int }             {}
+              "inputs": [path] }                   []
+benchmark := { "id": name, "function": dpath, "fixture": path,
+               "fixture_digest": digest, "checksum": u64,
+               "unit": name, "units": int          all seven required
+               "warmup": int                       10
+               "samples": int                      100
+               "batch": int                        1
+               "margin": NUMBER }                  absent (C28)
+```
+
+- **J1.** The plan and the lock are UTF-8 JSON (RFC 8259) without a byte-order
+  mark whose top-level value is an object; a duplicate key at any depth, a key
+  the schema does not name, a value of another type and `null` are errors, in
+  the lock as in the plan (G4).
+- **J2.** `"schema": "1.0"` names the schema of this document; a toolchain
+  rejects a major it does not implement, and a minor above the one it
+  implements, before it reads another key.
+- **J3.** A `path` is relative to the directory of its plan and names an
+  existing file or directory with exactly that spelling; only a `dep-path` may
+  leave that directory; a path listed twice in one array is an error.
+- **J4.** `package` is the package's local name (S20), and each key of
+  `dependencies` is the local name of the package whose plan lies at `path` and
+  equals that plan's `package`; over the resolved plan one name denotes one
+  directory and conversely, and a dependency cycle is an error (G7).
+- **J5.** A dependency's plan is validated whole under J1 and J2; of it only
+  `schema`, `package`, `source_root`, `dependencies`, `bindings` and its
+  targets are used; the root plan's targets, floors, features and toolchain
+  govern every package; a dependency that does not list a root target, declares
+  a higher floor for it or names a feature that the root target does not enable
+  is an error.
+- **J6.** Product names are unique in a plan; the `entry` of an `executable` is
+  a module of the plan's own package that declares `fn main` (S32); a
+  `static_library` holds the `@export` functions of its entry module and
+  everything they reach.
+- **J7.** The default `min_os` is `13.0` on `aarch64-apple-darwin`, `5.15` on
+  `x86_64-unknown-linux-gnu` and `10.0.19041` on `x86_64-pc-windows-msvc`;
+  `min_libc` exists only on the Linux target and defaults to `2.35`; a value
+  below its default is an error, dotted versions being compared component by
+  component as integers with a missing component read as zero; the floors keep
+  the provisional status of G2.
+- **J8.** Each `features` entry is a CPU feature that the pinned target
+  descriptor lists beyond the baseline of G24; an unknown or repeated name is
+  an error.
+- **J9.** `toolchain` is a key of `toolchains` in the lock (B12); `bindings`
+  lists the package binding files of G11.
+- **J10.** The keys of `fixtures` are exactly the rule IDs that the listed
+  policy files declare, written without the package qualifier; a rule without
+  an entry and an entry without a rule are errors (P16); a plan is free of this
+  requirement only while it is checked as a fixture through its owner's
+  `fixtures` or `compile_fixtures` mapping.
+- **J11.** `max_parallel` bounds the concurrently running test processes (X11);
+  the deadline of a test or fixture is `deadlines[ID]` when present and
+  `deadline_ms` otherwise, in milliseconds of monotonic time; a key that is no
+  discovered test ID (X2) or fixture ID (J21) is an error.
+- **J12.** `tests.inputs` lists declared data files, each entering the resolved
+  plan by logical path and digest (X3); the list confers no authority by
+  itself; a `FilesRead` grant supplied to a test opens no file outside this
+  list; [chapter 09](09-intrinsics-and-attributes.md) gives `FilesRead` no
+  standard operation yet (K21).
+- **J13.** `benchmarks[].id` is unique; `function` names a `@bench` function of
+  the plan's own package (C18); `fixture_digest` equals the digest of the file
+  `fixture`, and a difference is an invalid protocol (C25); `checksum` is the
+  expected return value; one call of the function processes `units` workload
+  units of the kind `unit`.
+- **J14.** `warmup` is the number of unmeasured calls per arm, `samples` the
+  number of measured samples and `batch` the calls per sample (C20, C21);
+  `margin` is the `m` of C28, a JSON number greater than zero, and no
+  command-line option supplies or replaces it.
+
+## `build.lock.json`
+
+```
+lock := {
+  "schema":       version                                     required
+  "toolchains":   { name: { "version": TEXT,
+                            "components": { name: digest } } }  required
+  "targets":      { target-id: { "descriptor": digest } }     required
+  "dependencies": { ident: { "path": dep-path, "digest": digest } }   {}
+  "bindings":     { path: digest }                            {}
+}
+```
+
+- **J15.** Only the `build.lock.json` beside the root plan is read; the lock of
+  a dependency or of a fixture is never read.
+- **J16.** The lock holds exactly one `toolchains` entry, the one the plan
+  names; one `targets` entry per declared target; one `dependencies` entry per
+  package of the resolved plan other than the root, transitive ones included,
+  with `path` relative to the root plan; and one `bindings` entry per binding
+  file of every package, keyed by logical path (G25); a missing or an extra
+  entry is an error.
+- **J17.** Before any other stage `check`, `build`, `run`, `test` and `bench`
+  recompute every pinned digest from local inputs; a digest that differs or an
+  input that is absent is a missing prerequisite: it prevents every stage that
+  depends on it and the command exits with status 2 (X14), while the checks of
+  unaffected targets and the unavailable stages are recorded separately (G13,
+  G14); none of these commands writes the lock (G6).
+- **J18.** `components` names every component in the manifest of the pinned
+  toolchain, `compiler` among them, each with the tree digest (J20) of that
+  component; `version` is informational and never selects or accepts a
+  component (B12).
+- **J19.** `descriptor` is the tree digest of `targets/<id>/` in the pinned
+  toolchain (G12); a dependency's `digest` is the tree digest over its
+  `build.plan.json`, every `.pert` file under its source root and its binding
+  files.
+
+## Digests
+
+- **J20.** The digest of a file is the SHA-256 of its bytes; a tree digest is
+  the SHA-256 of the lines `file DIGEST PATH`, each ended by LF and sorted
+  bytewise, one per file of the tree, where `PATH` is the logical path (G25) of
+  a package file and otherwise the `/`-separated path relative to the tree's
+  root (X28, and the fixture digest of P18).
+
+## Fixtures
+
+- **J21.** A fixture is a directory of its owning package, outside that
+  package's source root, that holds a `build.plan.json` (the fixture plan) and
+  its sources; its fixture ID is the logical path (G25) of the directory, such
+  as `app/fixtures/layers/fail`; a directory listed twice in `fixtures` and
+  `compile_fixtures` together is an error.
+- **J22.** A fixture plan has no `dependencies`, `bindings`, `products`,
+  `fixtures`, `compile_fixtures`, `tests` or `benchmarks`; its `toolchain`
+  equals the owner's and each of its targets is a target of the owner; it
+  inherits the owner's pinned toolchain, target settings and bindings and
+  resolves against the owner's lock, whose entry set is validated against the
+  owner's plan alone (J16); nothing under a fixture directory is a module, a
+  test or a policy file of the owner.
+- **J23.** The fixture plan of a rule fixture has the owner's `package` and no
+  `policy`; during the fixture check, the checker evaluates the owner's listed
+  policy files on the fixture's facts for the one rule under test and the
+  selectors it uses, without exemptions, and evaluates no other rule; an error
+  whose primary span would lie in the owner's policy file, such as a
+  zero-subject error (P7) or an indeterminate rule (P22), is expected in a
+  compile fixture with its own policy instead.
+- **J24.** A `pass` fixture passes exactly when, on every target of the fixture
+  plan, checking completes without an error and the rule under test is
+  satisfied with at least one certain member (P16, P25).
+- **J25.** A negative fixture — the `fail` fixture of a rule, or a
+  `compile_fixtures` entry — expects at least one error, and passes exactly
+  when, on every target of the fixture plan, checking completes and the
+  multiset of its error occurrences, each taken as code, rule ID where one
+  applies and primary span, equals the multiset that its markers and its
+  `spanless` entries expect (X8), a marker with `..` constraining only the
+  start of the span and that it ends beyond the marked line (J28); a `spanless`
+  entry expects one error that has no primary span, or whose primary span lies
+  in a JSON file or in bytes that a marker cannot quote (Q17), and gives its
+  code, its rule ID where one applies and optionally one target, with the
+  meanings of J29; reports are not compared, and no fixture code is executed.
+
+Marker syntax, in a `.pert` file or a policy file of a negative fixture:
+
+```
+marker  := "//~" SP code { SP field } SP locator
+field   := "rule=" ident | "target=" target-id | "as=" anchor
+locator := quoted [ "#" N ] [ ".." ]
+         | "^" quoted [ "#" N ]
+         | quoted [ "#" N ] "^"
+quoted  := '"' { CHAR except '"' and '\' | '\"' | '\\' } '"'
+anchor  := [a-z][a-z0-9_]*
+```
+
+- **J26.** A marker is a comment (S6) in a `.pert` file or in a policy file of
+  the fixture, preceded on its line only by spaces or tabs and followed by
+  nothing; it expects one error on the marked line, the nearest earlier line of
+  the file that is not itself a marker; a comment that starts with `//~` and
+  does not match the grammar is a fixture error.
+- **J27.** `quoted` denotes its `N`-th occurrence in the marked line, counted
+  from 1 over non-overlapping matches from the left; its decoded text is not
+  empty and `N` is a positive decimal integer; without `#N` the text must occur
+  exactly once; no occurrence or an ambiguous one is a fixture error; the
+  quoted text and the marked line are compared token by token under [chapter
+  02](02-grammar.md), or under Y25 in a policy file, when both tokenize and the
+  occurrence begins and ends at token boundaries, and byte by byte otherwise;
+  tokens match by kind and exact spelling, and a quoted text that holds no
+  token is compared byte by byte.
+- **J28.** The expected primary span is the occurrence itself; with `..` it
+  starts at the occurrence and must end beyond the marked line, at an offset
+  that is not compared; with a leading `^` it is the empty span before the
+  occurrence, and with a trailing `^` the empty span after it.
+- **J29.** `rule=` gives the rule ID without the package qualifier and is
+  required exactly when the expected occurrence carries a rule ID, a
+  zero-subject error (P7) and an indeterminate rule (P22) included; `target=`
+  restricts the expectation to one target of the fixture plan, and without it
+  the error is expected on every target; each field appears at most once.
+- **J30.** `as=NAME` labels the violation a marker expects; the `witness` of a
+  `fixtures` entry equals the label of exactly one marker of its `fail`
+  fixture, and that marker's `rule=` is the rule under test; a `fail` fixture
+  whose labelled violation does not occur fails, whatever else it reports.
+
+## Exemption site
+
+`exempt RULE at SITE because STRING;` (P17), with
+
+```
+SITE := "import" mpath "->" mpath
+      | "call" dpath "->" ( dpath | "unknown" )
+      | "param" dpath INDEX
+      | "trust" dpath kind [ authority ]
+      | "contract" dpath
+      | "decl" dpath
+      | "module" mpath
+kind := "trusted_fn" | "unchecked_op" | "foreign_call"
+authority := "{" [ ident { "," ident } ] "}"     kinds of A1, in that order
+INDEX := a decimal integer from 0   (P11)
+```
+
+- **J31.** A violation has one witness per distinct edge (J33) with a row that
+  makes at least one top-level conjunct `not exists(edge, p)` of the rule's
+  predicate false; a false conjunct that no row explains has the subject as its
+  witness; each witness is one violation (P9, P20); the zero-subject error of
+  P7 has no witness and is an occurrence of the rule itself.
+- **J32.** A `SITE` names a witness by the fields that its rows share: `import
+  OWNER -> TO`, `call OWNER -> TO`, `param OWNER INDEX` with `Param.index`,
+  `trust OWNER KIND` with an optional authority set, `contract OWNER`, or the
+  subject as `decl` or `module`; the canonical `SITE` text, single spaces
+  between its parts, is the stable witness ID of P9 and D7; two edges share
+  that text only when they are `trust` edges that differ in `assumptions`, and
+  the witness ID of each is then the text followed by a space and its
+  assumptions as one JSON string, while no exemption can name either (J33).
+- **J33.** Rows of one table that agree in every field other than `site` are
+  one witness, the edge, which lists every site span, each site counted once
+  over all declared targets; an exemption covers the edge; a `trust` `SITE`
+  gives the authority set, `{Kind, ...}` in the order of A1, exactly when edges
+  of its owner and kind differ in it; edges that differ only in `assumptions`
+  cannot be told apart by a `SITE`, and a `SITE` that matches two of them is
+  ambiguous (P17); the primary span of the occurrence of an edge is its first
+  site in the order of logical path and start offset, and its other sites are
+  related spans; the site of an `Import` row is its import declaration, from
+  the `import` keyword through its semicolon.
+- **J34.** An exemption is valid only when its `SITE` resolves to one witness
+  that, on at least one declared target, violates `RULE`, and `RULE` is
+  `exemptible`; a `SITE` that resolves to nothing or to a non-violating row is
+  stale, two exemptions of one rule with the same resolved witness are a
+  duplicate, and each fails verification (P17).
+
+For an exemption of an edge, changing the locations of its sites does not by
+itself make the exemption stale. While the exemption still resolves under
+J34, a further identical site is covered by it and appears among its spans
+(V12).
+
+## What P18 takes from the plan
+
+- **J35.** The "listed policy files" of P18 are the `policy` entries of the
+  plan being checked, never those of a dependency or of a fixture plan; `RULE`
+  is `package`, `::` and a key of `fixtures`; `ANCHOR` is the `witness` text;
+  the input paths of a rule fixture are its `build.plan.json`, the `.pert`
+  files under its source root, and the inherited inputs it is checked with: the
+  owner's `build.lock.json`, listed policy files and binding files;
+  `compile_fixtures` do not enter the identity.
+- **J36.** `pert plan --write-lock` writes `build.lock.json` from the resolved
+  inputs, and no other command writes it.

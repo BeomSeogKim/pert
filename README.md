@@ -7,8 +7,10 @@ agents write most production code. It is free and open source.
 
 ## Status
 
-Pre-implementation. There is no compiler, and no specification has been
-published here yet. Nothing in this repository can be used today.
+Pre-implementation. There is no compiler. The specification in
+[`spec/`](spec/README.md) is a draft: its chapters are written and checked
+against one another, and the points that are still open are listed there.
+The draft can be checked with `python3 tools/check-spec.py`.
 
 Work starts on arm64 macOS. Linux and Windows follow.
 

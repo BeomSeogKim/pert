@@ -1,0 +1,120 @@
+# 15. Diagnostics and queries
+
+This chapter specifies diagnostics, mechanical fixes, their rendering, and
+queries.
+
+## Codes and occurrences
+
+- **D1.** A built-in code has the form `DOMAIN.NNNN` with an immutable
+  documented meaning and is never reused after retirement; the offline registry
+  keeps retired codes and their successors, and [chapter
+  17](17-diagnostic-registry.md) is registry 1.0.
+- **D2.** An occurrence records code, severity, plan, target and configuration,
+  source snapshot, message, a primary span or the reason it is absent, related
+  spans each labelled with a role, typed facts, an ordered witness, the rule ID
+  if one applies, advice and fixes.
+- **D3.** A span is a logical file (G25) plus half-open original byte offsets;
+  a display may add one-based lines and columns, which never replace byte
+  coordinates in an edit.
+- **D4.** Every advice or fix declares its cost impact as unchanged, changed
+  (naming the affected resource) or unknown, and never turns an estimate into
+  measured evidence.
+- **D5.** Severity is `error` or `report`; a completed semantic check succeeds
+  exactly when it has no error; a project rule produces its own error under its
+  own rule ID, and nothing else promotes a report to an error.
+
+## Cascades, order, limits
+
+- **D6.** A failed premise is marked unknown, and a message whose only evidence
+  is a failed premise is suppressed; independent errors are kept, and related
+  evidence links to its root.
+- **D7.** Diagnostic families are grouped in the fixed registry order of
+  [chapter 17](17-diagnostic-registry.md) and sorted within a family by target,
+  primary path, offset, code and stable witness ID (J32); policy violations
+  follow P9.
+- **D8.** A display limit applies only after full evaluation; the result states
+  total, shown and omitted counts and a reference for retrieving the omitted
+  items; interrupted analysis is reported separately as incomplete coverage.
+
+## Fixes
+
+- **D9.** A mechanical fix is a set of non-overlapping replacements with the
+  original file digests and byte ranges; it applies atomically and only to
+  matching snapshots, and a preview recheck must show that it removes the cited
+  cause without a new error in the checked plan; the verified preview records
+  the plan and target coverage it checked, and a stale snapshot invalidates the
+  fix before it is applied.
+- **D10.** A mechanical fix is offered only where exactly one specified,
+  context-preserving rewrite exists and cost is unchanged; every other repair
+  is advice and may need the author's intent; no fix is applied automatically.
+
+## Text rendering
+
+- **D11.** The text of X17 begins with `result MAJOR.MINOR COMMAND OUTCOME`;
+  each following record is a tag followed by tab-separated `key=JSON-value`
+  fields on one physical line, with control characters escaped, unique ASCII
+  keys and a fixed field order per tag, which [chapter
+  16](16-result-schemas.md) gives.
+- **D12.** The text ends with an `end` record that carries evidence
+  completeness and counts; a field shared with the JSON decodes to the
+  identical value; a compact span is `[path, start, end]` against the result
+  snapshot.
+- **D13.** A primary span is also rendered as `at`, the logical path (G25) with
+  a one-based line and a one-based column counted in Unicode scalars, a tab
+  counting as one; an occurrence without a span omits `at` and gives its D2
+  reason; byte offsets stay authoritative.
+
+## Lookup
+
+- **D14.** `explain CODE` reads the pinned offline registry and returns the
+  meaning, the trigger, a minimal failing and a minimal passing example, and
+  the relevant specification rules; `explain OCCURRENCE` adds the recorded
+  evidence under its original identity.
+- **D15.** `guide` shows the short language guide shipped with and matched to
+  the toolchain version; each release publishes an upper bound on the guide's
+  size in a reproducible unit (total UTF-8 bytes of the canonical text across
+  all sections), and a conformance test enforces it.
+- **D16.** `query std` takes a qualified name and returns declarations,
+  signatures, contracts, documentation and examples from the pinned standard
+  library, offline.
+- **D17.** Wrong-analogy advice for habits such as `x.len()`, `&x`, `let mut`
+  or a missing `move` requires an unambiguous recognized context, a tested
+  counterexample that prevents a misleading suggestion, an existing semantic or
+  syntax code to attach to, and a recorded instance of that analogy in a trial
+  in which a fresh agent uses Pert; until then the ordinary syntax and semantic
+  diagnostics apply.
+
+## Queries
+
+- **D18.** `query` takes a resolved plan, target and configuration and either
+  an exact declaration ID or a logical path with source digest and UTF-8 byte
+  offset; selectors are specific to the query kind (`test-ids` enumerates a
+  plan, `std` takes a qualified name without a position); a stale or ambiguous
+  selector is rejected.
+- **D19.** The query kinds are exactly `symbol-at`, `definition`, `references`,
+  `callers`, `type-at`, `callee-at`, `view-loans`, `releases`, `trusted-sites`,
+  `test-ids`, `facts`, `noalloc-witness`, `parameter-authority`, `std`, `ir`
+  and `asm`.
+- **F5.** The query kind `references` returns every reference to a declaration
+  — function, type, variant, field or constant — and each row carries its role:
+  call, construction, pattern, comparison, type use, `read`, `write` or
+  `read_write`; a named function in direct callee position is a call; the final
+  field of the destination of a simple assignment is `write`, and that of a
+  compound assignment or of a place lent with `write` is `read_write`; a field
+  selected directly as a comparison operand is a comparison, a field label in a
+  construction is a construction, and every other selection of a field,
+  constant or function value is `read`.
+- **D20.** A query response uses the standard envelope and typed rows with
+  identities, spans, evidence scope and explicit completeness; direct callers
+  exclude unproven indirect edges and report that uncertainty separately.
+- **D21.** An exact singleton lookup distinguishes found, absent and
+  unavailable (the outcomes `answered`, `absent` and `unavailable`, [chapter
+  16](16-result-schemas.md)); a complete collection may be empty; a fact from
+  an ill-typed region carries its uncertainty.
+
+## Tool failures
+
+- **D22.** An internal failure exits with status 3 (X14) and reports the stage,
+  a stable failure fingerprint, tool and input identities, target, effective
+  flags and a replay invocation when known; partial results are labelled
+  incomplete, and replay never uploads source silently.

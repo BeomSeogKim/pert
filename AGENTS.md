@@ -5,11 +5,18 @@ to this file; edit `AGENTS.md` only.
 
 ## Status
 
-Pre-implementation: no compiler and no specification text yet. `README.md`
-says what Pert is. The agreed language rules are kept in a design record
-outside this repository, and the formal specification is written from it.
-`LOCAL.md`, which is never committed, says where the design record is on this
-machine; read it before any work on the specification.
+Pre-implementation: no compiler. `README.md` says what Pert is. `spec/`
+holds the specification, with the status Draft; `spec/README.md` says how to
+read it and what is still open. The agreed language rules are kept in a
+design record outside this repository, and the specification is written from
+it. `LOCAL.md`, which is never committed, says where the design record is on
+this machine; read it before any work on the specification.
+
+Until the owner declares this repository the source of truth, the chapters
+`spec/01-*.md` to `spec/18-*.md` are generated from the design record and
+`spec/00-terms.md` is assembled from it: change the design record and
+regenerate, and do not edit those files here. `spec/README.md` is written
+here.
 
 ## Commits
 
@@ -41,4 +48,8 @@ English throughout. Official documents are formal:
 
 ## Checks
 
-None yet: there is no code. Add the check command here with the first code.
+- `python3 tools/check-spec.py` after any change under `spec/`: every rule
+  identifier and diagnostic code defined once, every reference and link
+  resolved, no drafting mark and no local path. It must exit 0.
+
+There is no compiler yet. Add its check command here with the first code.
