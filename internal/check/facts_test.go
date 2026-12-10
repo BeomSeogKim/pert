@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"pert/internal/facts"
+	"pert/internal/syntax"
 )
 
 func factsOf(t *testing.T, mods map[string]string) (*Program, *facts.Set) {
@@ -195,5 +196,53 @@ fn a() { b(); b(); }
 	}
 	if len(set.Imports) != 0 || len(set.Trusts) != 0 {
 		t.Errorf("rows %+v %+v", set.Imports, set.Trusts)
+	}
+}
+
+// X26, X29, P9, P24: the ordinary view has no row from a test function, a
+// test-only import or what their bodies reach, and a failed one leaves no
+// ordinary edge set incomplete.
+func TestFactsOrdinaryViewOmitsTests(t *testing.T) {
+	prog := program(t, map[string]string{
+		"app::a": `pub fn f() {}`,
+		"app::m": `@test
+import app::a;
+@test
+import app::missing;
+extern(C, "c") fn puts(x: u32) -> u32;
+pub fn g() -> u32 { return puts(1); }
+@test
+fn uses() { a::f(); let x = puts(2); }
+@test(trap = index_out_of_bounds)
+fn traps() -> u8 { return false; }
+`,
+	})
+	recordFailures(prog)
+	var traps syntax.Decl
+	for _, d := range prog.Packages[0].Modules[1].File.Decls {
+		if fn, ok := d.(*syntax.FnDecl); ok && fn.Name.Name == "traps" {
+			traps = fn
+		}
+	}
+	if !prog.declFailed("t", traps) {
+		t.Fatal("traps did not fail checking")
+	}
+	set := Facts(prog, "t")
+	var decls, contracts []string
+	for _, d := range set.Decls {
+		decls = append(decls, d.ID)
+	}
+	for _, c := range set.Contracts {
+		contracts = append(contracts, c.Owner)
+	}
+	want := []string{"app::a::f", "app::m::puts", "app::m::g"}
+	if !reflect.DeepEqual(decls, want) || !reflect.DeepEqual(contracts, want) {
+		t.Errorf("decls %q, contracts %q", decls, contracts)
+	}
+	if len(set.Params) != 1 || set.Params[0].Owner != "app::m::puts" ||
+		len(set.Calls) != 1 || set.Calls[0].Owner != "app::m::g" ||
+		len(set.Trusts) != 1 || set.Trusts[0].Owner != "app::m::g" ||
+		len(set.Imports) != 0 || len(set.Incomplete) != 0 {
+		t.Errorf("rows %+v", set)
 	}
 }

@@ -32,6 +32,10 @@ func Facts(prog *Program, target string) *facts.Set {
 	}
 	contracts, _ := noallocFor(prog, target)
 	for _, result := range contracts {
+		// X29, P9: the ordinary view has no facts for test declarations.
+		if fn, ok := result.Func.Decl.(*syntax.FnDecl); ok && hasAttr(fn.Attrs, "test") {
+			continue
+		}
 		set.Contracts = append(set.Contracts, facts.Contract{
 			Owner: noallocID(result.Func), Declared: result.Declared, Status: result.Status,
 		})
@@ -78,6 +82,11 @@ func (b *factBuilder) module() {
 	for _, decl := range b.mod.File.Decls {
 		switch d := decl.(type) {
 		case *syntax.ImportDecl:
+			if hasAttr(d.Attrs, "test") {
+				// X26, X29: a test-only import is an Import fact only in test
+				// plans, and its failure leaves no ordinary row unknown.
+				continue
+			}
 			if imp := imports[d]; imp != nil && imp.Target != nil {
 				b.set.Imports = append(b.set.Imports, facts.Import{
 					Owner: b.mod.Path, To: imp.Target.Path, Site: b.importSite(d),
@@ -87,6 +96,12 @@ func (b *factBuilder) module() {
 				b.set.Incomplete[facts.EdgeKey{Edge: "imports", Owner: b.mod.Path}] = true
 			}
 		case *syntax.FnDecl:
+			if hasAttr(d.Attrs, "test") {
+				// X1, X29, P9: a test function is compiled only in the test
+				// plan; the ordinary view has no row from it or its body,
+				// and its failure leaves no ordinary row unknown (P24).
+				continue
+			}
 			id := b.decl(d, d.Name, "fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)
 			if hasAttr(d.Attrs, "trusted") {
