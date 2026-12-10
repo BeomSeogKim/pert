@@ -1,0 +1,188 @@
+// Package check resolves names and checks one resolved plan (chapters 01
+// and 03 to 07). This file is the object model the checker stages share:
+// modules, scopes, the objects names resolve to, and the per-node results.
+package check
+
+import (
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// Program is every package of a resolved plan, root first.
+type Program struct {
+	Packages []*Package
+	Info     *Info
+}
+
+// Package is one package: its unique local name (S20) and its modules in
+// bytewise order of logical path.
+type Package struct {
+	Name    string
+	Modules []*Module
+}
+
+// Module is one module (S19).
+type Module struct {
+	Path    string // e.g. "app::codec::hot"
+	Package *Package
+	Src     *source.File // File.Path is the G25 logical path
+	File    *syntax.File
+	Scope   *Scope             // the module's own declarations
+	Imports map[string]*Import // by bound name: last component or alias (S21)
+}
+
+// Import is one import declaration and what it binds.
+type Import struct {
+	Decl   *syntax.ImportDecl
+	Target *Module // nil when the path names no module
+	Used   bool    // S27: a resolved use exists
+}
+
+// Object is what a name resolves to.
+type Object interface {
+	Name() string
+	Span() source.Span // the declaring name; zero for a built-in
+}
+
+// Func is a function declaration, plain, noalloc or extern.
+type Func struct {
+	Ident  *syntax.Ident
+	Module *Module
+	Decl   syntax.Decl // *syntax.FnDecl, or the *syntax.ExternDecl holding it
+	Fn     *syntax.FnDecl
+	Vis    syntax.Vis
+	Type   *types.Func // nil until signatures are checked
+}
+
+// Const is a const declaration.
+type Const struct {
+	Ident  *syntax.Ident
+	Module *Module
+	Decl   *syntax.ConstDecl
+	Vis    syntax.Vis
+	Type   types.Type // nil until checked
+}
+
+// TypeObj is a struct or enum declaration.
+type TypeObj struct {
+	Ident  *syntax.Ident
+	Module *Module
+	Vis    syntax.Vis
+	Named  *types.Named
+}
+
+// VariantObj is an enum variant, reached as Enum::Variant or, for the
+// built-in Option and Result, as a bare Some, None, Ok or Err (K26).
+type VariantObj struct {
+	Ident   *syntax.Ident // nil for a built-in variant
+	Enum    *types.TypeName
+	Variant *types.Variant
+}
+
+// Local is a let/var binding, a for binding, a match or split/spawn
+// binding.
+type Local struct {
+	Ident *syntax.Ident
+	Var   bool // declared with var (S8)
+	Type  types.Type
+	Used  bool // S27
+}
+
+// Param is a function parameter.
+type Param struct {
+	Ident *syntax.Ident
+	Mode  syntax.Mode
+	Type  types.Type
+	Used  bool
+}
+
+// ModuleObj is a module bound by an import, or a built-in module
+// (`target`, `thread`, B3).
+type ModuleObj struct {
+	Bound   string
+	Module  *Module // nil for a built-in module
+	Builtin string  // "target" or "thread" for a built-in module
+}
+
+// BuiltinKind classifies a prelude name (B3).
+type BuiltinKind int
+
+const (
+	BuiltinType BuiltinKind = iota // u8, Bytes, View, Option, ... (B3, T28)
+	BuiltinFunc                    // an intrinsic function (chapter 09)
+)
+
+// Builtin is a prelude name that is not a variant.
+type Builtin struct {
+	Ident string
+	Kind  BuiltinKind
+}
+
+func (o *Func) Name() string       { return o.Ident.Name }
+func (o *Const) Name() string      { return o.Ident.Name }
+func (o *TypeObj) Name() string    { return o.Ident.Name }
+func (o *VariantObj) Name() string { return o.Variant.Name }
+func (o *Local) Name() string      { return o.Ident.Name }
+func (o *Param) Name() string      { return o.Ident.Name }
+func (o *ModuleObj) Name() string  { return o.Bound }
+func (o *Builtin) Name() string    { return o.Ident }
+
+func (o *Func) Span() source.Span    { return o.Ident.Sp }
+func (o *Const) Span() source.Span   { return o.Ident.Sp }
+func (o *TypeObj) Span() source.Span { return o.Ident.Sp }
+func (o *VariantObj) Span() source.Span {
+	if o.Ident == nil {
+		return source.Span{}
+	}
+	return o.Ident.Sp
+}
+func (o *Local) Span() source.Span     { return o.Ident.Sp }
+func (o *Param) Span() source.Span     { return o.Ident.Sp }
+func (o *ModuleObj) Span() source.Span { return source.Span{} }
+func (o *Builtin) Span() source.Span   { return source.Span{} }
+
+// Scope maps names to objects; lookup walks to the parent.
+type Scope struct {
+	Parent *Scope
+	Names  map[string]Object
+}
+
+// NewScope returns an empty scope under parent.
+func NewScope(parent *Scope) *Scope {
+	return &Scope{Parent: parent, Names: map[string]Object{}}
+}
+
+// Lookup finds name in s or an enclosing scope.
+func (s *Scope) Lookup(name string) Object {
+	for ; s != nil; s = s.Parent {
+		if o, ok := s.Names[name]; ok {
+			return o
+		}
+	}
+	return nil
+}
+
+// Info is what checking records per syntax node.
+type Info struct {
+	// Uses maps each resolved name use to its object: an unqualified
+	// PathExpr or NamedType records its one segment; a qualified one
+	// records the whole path's last segment.
+	Uses map[*syntax.Ident]Object
+	// Defs maps each declaring identifier to its object.
+	Defs map[*syntax.Ident]Object
+	// Types gives the type of each checked expression.
+	Types map[syntax.Expr]types.Type
+	// TypeOf gives the type each syntax type denotes.
+	TypeOf map[syntax.Type]types.Type
+}
+
+// NewInfo returns an empty Info.
+func NewInfo() *Info {
+	return &Info{
+		Uses:   map[*syntax.Ident]Object{},
+		Defs:   map[*syntax.Ident]Object{},
+		Types:  map[syntax.Expr]types.Type{},
+		TypeOf: map[syntax.Type]types.Type{},
+	}
+}
