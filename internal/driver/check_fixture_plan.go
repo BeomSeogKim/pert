@@ -18,7 +18,6 @@ import (
 type ruleFixture struct {
 	rule, path, witness string // witness is set on the failing fixture
 	plan                *plan.Plan
-	fs                  fs.FS
 }
 
 // J21, J22: discover the declared IDs without opening fixture plans, so
@@ -149,18 +148,15 @@ func (c *checkRun) ownerPath(path string) string {
 
 func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence {
 	const name = "build.plan.json"
-	if !exactFixturePath(c.fs, f.path+"/"+name, false) {
+	planPath := f.path + "/" + name
+	if !exactFixturePath(c.fs, planPath, false) {
 		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Fixture "+f.path+" needs a local "+name+".")}
 	}
-	fixtureFS, err := fs.Sub(c.fs, f.path)
-	if err != nil {
-		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Cannot open fixture "+f.path+".")}
-	}
-	data, err := fs.ReadFile(fixtureFS, name)
+	data, err := fs.ReadFile(c.fs, planPath)
 	if err != nil {
 		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Cannot read the plan of fixture "+f.path+".")}
 	}
-	file := &source.File{Path: c.plan.Package + "/" + f.path + "/" + name, Bytes: data}
+	file := &source.File{Path: c.plan.Package + "/" + planPath, Bytes: data}
 	p, ds := plan.Parse(file)
 	if p == nil {
 		return ds
@@ -188,7 +184,6 @@ func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence
 		}
 		p.Targets[i] = c.plan.Targets[index]
 	}
-	// G25: keep the source root relative to the fixture plan for checking.
 	ownerSourceRoot := f.path + "/" + p.SourceRoot
 	if !exactFixturePath(c.fs, ownerSourceRoot, true) {
 		return []diag.Occurrence{planFinding("PLAN.0024", file, "The fixture source root must be a local directory under the fixture.")}
@@ -199,8 +194,11 @@ func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence
 		}
 	}
 
+	// J21, G25, D12: load from the owner to give fixture files unique logical paths.
+	// S19: module paths still start at the fixture's declared source root.
+	p.SourceRoot = ownerSourceRoot
 	p.Bindings = c.plan.Bindings
-	f.plan, f.fs = p, fixtureFS
+	f.plan = p
 	return nil
 }
 
