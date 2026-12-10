@@ -2,6 +2,7 @@ package check
 
 import (
 	"maps"
+	"strings"
 
 	"pert/internal/diag"
 	"pert/internal/source"
@@ -67,7 +68,7 @@ func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl, excluded map[any]bo
 			c.origin = obj
 		}
 		c.define(c.objectSlot(obj), p.Sp, nil, func(loanState) loanRefs {
-			return loanTypedRefs(obj.Type, obj)
+			return loanTypedRefs(obj.Type, loanCaller{obj})
 		})
 	}
 	c.block(f.Body)
@@ -195,21 +196,11 @@ func (c *loanWalk) store(def loanSlot, at source.Span, value loanSlot, kill Obje
 	})
 }
 
-// I3, I6: reserve the whole variable while evaluating the RHS. The old
+// I3, I4, I6: reserve the destination while evaluating the RHS. The old
 // value remains in place until the replacement is installed.
 func (c *loanWalk) assign(s *syntax.AssignStmt) {
 	if _, field := ungroupOwnership(s.Target).(*syntax.SelectExpr); field {
-		// O13, O14, O21: storing into a field is an exclusive access to
-		// that field, after the RHS (I3, I6).
-		if !c.typed(s.Target) || !c.typed(s.Value) {
-			return
-		}
-		place := c.expr(s.Target, true)
-		value := c.take(s.Value)
-		c.emit(loanEvent{
-			at: bodySpan(s.Target), uses: []loanSlot{place, value}, access: loanExclusive,
-			places: func(in loanState) loanRefs { return loanPlace(in[place]) },
-		})
+		c.assignField(s)
 		return
 	}
 	var obj Object
@@ -225,18 +216,84 @@ func (c *loanWalk) assign(s *syntax.AssignStmt) {
 			obj = o
 		}
 	}
-	if s.Op != "=" || obj == nil || !c.typed(s.Target) || !c.typed(s.Value) {
+	if obj == nil || !c.typed(s.Target) || !c.typed(s.Value) {
 		return
 	}
 	at := bodySpan(s.Target)
+	hold := c.reserve(at, func(loanState) loanRefs { return loanRefs{{root: obj}: {}} })
+	value := c.take(s.Value)
+	if s.Op != "=" {
+		// I4: a compound assignment updates a scalar in place; it
+		// replaces no origin, and its RHS was checked against the
+		// reservation.
+		c.emit(loanEvent{at: at, uses: []loanSlot{value, hold}})
+		return
+	}
+	c.store(c.objectSlot(obj), at, value, obj, hold)
+}
+
+// I3, I6: reserve the identity of a destination before its RHS. The
+// reservation is compatible with shared reads; it lasts through the RHS
+// and ends where its slot is last used.
+func (c *loanWalk) reserve(at source.Span, places func(loanState) loanRefs) loanSlot {
 	hold := c.slot()
 	c.emit(loanEvent{
-		at: at, def: hold, access: loanReserved,
-		value:  func(loanState) loanRefs { return loanRefs{{root: obj, kind: loanReserved}: {}} },
-		places: func(loanState) loanRefs { return loanRefs{{root: obj}: {}} },
+		at: at, def: hold, access: loanReserved, places: places,
+		value: func(in loanState) loanRefs { return loanRetag(places(in), loanReserved) },
 	})
+	return hold
+}
+
+// O13, O14, O21, I3, I4, I6: a field destination is reserved before its
+// RHS; storing is then an exclusive access to that field, and the stored
+// value replaces the views the aggregate held in that field (O20).
+func (c *loanWalk) assignField(s *syntax.AssignStmt) {
+	if !c.typed(s.Target) || !c.typed(s.Value) {
+		return
+	}
+	at := bodySpan(s.Target)
+	place := c.expr(s.Target, true)
+	hold := c.reserve(at, func(in loanState) loanRefs { return loanPlace(in[place]) })
 	value := c.take(s.Value)
-	c.store(c.objectSlot(obj), at, value, obj, hold)
+	c.emit(loanEvent{at: at, uses: []loanSlot{value, hold}})
+	store := loanEvent{
+		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
+		places: func(in loanState) loanRefs { return loanPlace(in[place]) },
+	}
+	if root, fields := c.fieldPath(s.Target); root != nil && s.Op == "=" {
+		slot, prefix := c.objectSlot(root), strings.Join(fields, "/")+"/"
+		store.def = slot
+		store.uses = append(store.uses, slot)
+		store.value = func(in loanState) loanRefs {
+			refs := make(loanRefs)
+			for ref := range in[slot] {
+				if (ref.kind == loanView || ref.kind == loanPointer) && strings.HasPrefix(ref.path, prefix) {
+					continue
+				}
+				refs[ref] = struct{}{}
+			}
+			maps.Copy(refs, loanWrap(in[value], strings.TrimSuffix(prefix, "/")))
+			return refs
+		}
+	}
+	c.emit(store)
+}
+
+// fieldPath returns the root object of a field destination and the field
+// names that select the destination within it.
+func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string) {
+	var fields []string
+	for {
+		switch x := ungroupOwnership(e).(type) {
+		case *syntax.SelectExpr:
+			fields = append([]string{x.Name.Name}, fields...)
+			e = x.X
+			continue
+		case *syntax.PathExpr:
+			return c.object(x), fields
+		}
+		return nil, nil
+	}
 }
 
 func (c *loanWalk) returnValue(e syntax.Expr) {

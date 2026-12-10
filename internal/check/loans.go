@@ -97,6 +97,12 @@ func loanFieldsOverlap(a, b string) bool {
 		strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
 }
 
+// O4, O8, O21: a view held in a parameter's incoming value points into
+// caller storage, which outlives the invocation: moving or destroying the
+// parameter does not invalidate it. The parameter remains its origin for
+// O19.
+type loanCaller struct{ param *Param }
+
 type loanOrigin uint8
 
 const (
@@ -301,7 +307,11 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 			c.report("LOAN.0006", at, "a trusted-invocation view escapes through the result", source.Span{})
 			return
 		}
-		wrong = wrong || c.contract.static || ref.root != c.origin
+		root := ref.root
+		if caller, ok := root.(loanCaller); ok {
+			root = caller.param
+		}
+		wrong = wrong || c.contract.static || root != c.origin
 	}
 	if wrong {
 		c.report("LOAN.0006", at, "returned view does not derive from the declared origin", source.Span{})
@@ -327,6 +337,9 @@ func (c *loanWalk) report(code string, at source.Span, msg string, related sourc
 func loanRootName(root any) string {
 	if obj, ok := root.(Object); ok {
 		return obj.Name()
+	}
+	if caller, ok := root.(loanCaller); ok {
+		return caller.param.Name()
 	}
 	switch root {
 	case loanStatic:

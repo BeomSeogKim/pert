@@ -57,6 +57,10 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 	case *syntax.ArrayExpr:
 		c.array(e, out)
 	case *syntax.CallExpr:
+		if _, ok := c.object(e.Fun).(*TypeObj); ok {
+			c.construct(e, out)
+			break
+		}
 		fun := c.expr(e.Fun, false)
 		f, _ := c.info.Types[e.Fun].(*types.Func)
 		c.call(e.Sp, e.Args, f, c.object(e.Fun), fun, c.info.Types[e], out)
@@ -338,6 +342,22 @@ func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
 	})
 }
 
+// I1, O12, O20: struct field initializers are taken in written order, and
+// the struct holds the views of each initializer under its field.
+func (c *loanWalk) construct(e *syntax.CallExpr, out loanSlot) {
+	fields := make([]loanSlot, 0, len(e.Fields))
+	for _, init := range e.Fields {
+		fields = append(fields, c.take(init.Value))
+	}
+	c.define(out, e.Sp, fields, func(in loanState) loanRefs {
+		refs := loanRefs{{kind: loanTemporary}: {}}
+		for i, v := range fields {
+			maps.Copy(refs, loanWrap(in[v], e.Fields[i].Name.Name))
+		}
+		return refs
+	})
+}
+
 // I5, O8, O17: acquire each argument's loan before evaluating the next
 // argument. The call itself uses every argument and every acquired loan.
 // O37: a read loan of a temporary argument ends at the end of the call,
@@ -392,8 +412,12 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 				}
 				refs := make(loanRefs)
 				i := contract.param
+				// O14: a view derived from a field place covers that field only.
 				for place := range loanResultOrigins(in[values[i]], args[i].X, f.Params[i]) {
-					maps.Copy(refs, loanTypedRefs(result, place.root))
+					for ref := range loanTypedRefs(result, place.root) {
+						ref.field = place.field
+						refs[ref] = struct{}{}
+					}
 				}
 				return refs
 			}
