@@ -23,6 +23,13 @@ This chapter specifies how values are owned, moved, lent and cleaned up.
 - **O4.** Passing or assigning a named non-copy value by value is written
   `move(place)`; a fresh temporary transfers directly; reading a moved place is
   an error until it is wholly reinitialized.
+- **O36.** After stripping grouping parentheses and classifying each
+  value-producing arm of `if` or `match` by the same rule, a reference to a
+  named value or a projection of storage retains its place or borrowing
+  restrictions, `move(place)` yields an explicit transfer, and every other
+  expression producing an owned value yields a fresh temporary directly
+  transferable under O4 and F1, including a construction, a call returning by
+  value and the `Ok` payload yielded by `?` on an owned `Result`.
 - **O5.** Moving a field or an indexed element out of its owner is an error;
   matching a whole moved enum transfers its payload exactly once.
 - **O6.** A read requires initialization on every incoming path, loop

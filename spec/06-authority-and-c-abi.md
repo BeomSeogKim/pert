@@ -138,3 +138,22 @@ operations and the boundary with C.
 - **A26.** The project-rule schema exposes, per target: the authority kinds
   reachable through each parameter, trusted sites, declared foreign authority
   and trusted `noalloc` assumptions.
+
+## Example (informative)
+
+The C caller supplies a pointer and a byte count. A zero count returns before
+the pointer is used. For a positive count the caller establishes the stated
+storage obligation.
+
+```
+@trusted("reads the first byte only for a positive count")
+@unsafe_call("if count > 0, src designates count live initialized readable bytes with no writers")
+@export("first_byte_or_zero")
+fn first_byte_or_zero(src: RawPtr<u8>, count: usize) -> u8 {
+    if count == 0 {
+        return 0;
+    }
+    let bytes = raw_read_bytes(src, count);
+    return bytes[0];
+}
+```

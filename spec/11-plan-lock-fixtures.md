@@ -156,6 +156,11 @@ lock := {
   toolchain, `compiler` among them, each with the tree digest (J20) of that
   component; `version` is informational and never selects or accepts a
   component (B12).
+- **J37.** At the root of the locally selected toolchain, `components.json` is
+  a UTF-8 JSON object mapping each component name of the lock schema, including
+  `compiler`, to its root directory relative to that toolchain root in the
+  chapter 11 `path` form, with unique keys and exactly the component names in
+  the lock, and J17 verifies each named tree against its locked J20 digest.
 - **J19.** `descriptor` is the tree digest of `targets/<id>/` in the pinned
   toolchain (G12); a dependency's `digest` is the tree digest over its
   `build.plan.json`, every `.pert` file under its source root and its binding
@@ -307,3 +312,33 @@ J34, a further identical site is covered by it and appears among its spans
   `compile_fixtures` do not enter the identity.
 - **J36.** `pert plan --write-lock` writes `build.lock.json` from the resolved
   inputs, and no other command writes it.
+
+## Example (informative)
+
+Suppose package `app` has target `aarch64-apple-darwin`, a verified lock for
+toolchain `stable`, and the entry `{"path":"fixtures/wrong-type"}` in
+`compile_fixtures`. The fixture ID is `app/fixtures/wrong-type`. The
+following are its two files.
+
+`fixtures/wrong-type/build.plan.json`
+
+```
+{
+  "schema": "1.0",
+  "package": "app",
+  "targets": [{"id": "aarch64-apple-darwin"}],
+  "toolchain": "stable"
+}
+```
+
+`fixtures/wrong-type/src/check.pert`
+
+```
+const bad_type: usize = false;
+//~ TYPE.0001 "false"
+```
+
+The marker expects `TYPE.0001` at bytes 24 through 28, the five bytes
+spelling `false`. The fixture uses the owning plan's lock and passes when
+checking yields exactly the expected error on its target (J22, J25 to J29).
+No fixture program is executed.

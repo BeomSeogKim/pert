@@ -121,10 +121,9 @@ chapter, and assumed vocabulary.
 - **Indeterminate rule** — Unknown facts can leave a rule undecided, for
   example when its predicate is unknown for its only certain subject, and the
   checker reports an error under the rule's ID. (P8, P22, P23, P24, P25)
-- **Mechanical fix** — A mechanical fix is the unique specified
-  context-preserving rewrite with unchanged cost, offered after its preview
-  removes the cited cause without a new error and applied atomically to
-  matching snapshots. (D9, D10, V18)
+- **Mechanical fix** — A unique specified rewrite satisfying D10 is offered
+  after its D9 preview removes the cited cause without a new error and is
+  applied atomically to matching snapshots (V18).
 - **Canonical source** — A parseable source file subject to formatting is
   canonical when formatting it produces identical bytes, with marked fixture
   files handled separately as verbatim. (S5, M27, M28, M30)
@@ -295,6 +294,13 @@ chapter, and assumed vocabulary.
   expression where the rules demand a compile-time value, such as an array
   length, under the target's widths and layout, and diagnoses an invalid
   evaluated operation at that operation. (T9, T29, I19, B10, Q5)
+- **Sized type** — A type with a finite size and alignment for a declared
+  target under T32.
+- **Scalar** — A language scalar is an integer, float, Boolean, character or
+  unit value; A31 and the intrinsic signatures give their own operand sets
+  (T33).
+- **C-compatible field type** — A type permitted in a target's C-layout struct
+  by T16.
 
 ## Ownership
 
@@ -361,6 +367,8 @@ chapter, and assumed vocabulary.
   of an already borrowed place, keeping the original loan live through the
   derived uses and preventing an exclusive parent from touching the reborrowed
   part while the reborrow is live. (O12–O15)
+- **Fresh temporary** — An owned result created during expression evaluation
+  that can transfer directly under O4 and O36.
 
 ## Errors and arithmetic
 
@@ -601,6 +609,8 @@ chapter, and assumed vocabulary.
   hash, toolchain identity, policy identity or `policy none`, and an ordered
   line for each declared target with its floors, features and descriptor. (V7,
   V11)
+- **Toolchain manifest** — The installed component-name-to-directory mapping in
+  `components.json` verified under J18 and J37.
 
 ## Project rules
 
@@ -654,6 +664,16 @@ chapter, and assumed vocabulary.
   ratio `m > 0` for which the two builds count as equivalent when the entire
   95% paired bootstrap interval for time ratio A/B lies in `[1/(1+m), 1+m]`.
   (J14, C21, C28)
+- **Effective flags and checking options** — The resolved ordered phase options
+  and the settings relevant to checking, respectively (C29, P16, V9).
+- **Measured pair** — One timed batch from each build at the same index of the
+  two sample arrays after warm-up (C20, C30, V22).
+- **Benchmark protocol** — The resolved workload and measurement settings that
+  must match under C20, with the paired procedure of C30.
+- **Cost-witness site order** — The lexicographic source-site order selecting
+  among equal-length cost witnesses (C10).
+- **Performance-claim limit** — A preregistered acceptance condition for the
+  specified measured throughput or allocation quantity (C26).
 
 ## Tests, commands and results
 
@@ -668,6 +688,8 @@ chapter, and assumed vocabulary.
   recorded separately for each product and target. (G14, X23)
 - **artifact** — A product/target stage's artifact is the file it produces,
   identified by its file digest when that evidence is available. (G14, V13)
+- **Discovered suite** — The runtime tests and listed compile fixtures of the
+  plan's own package selectable under X9.
 
 ## Diagnostics
 
@@ -684,6 +706,11 @@ chapter, and assumed vocabulary.
 - **advice** — Diagnostic advice is guidance attached to an occurrence,
   including a repair that does not qualify as a mechanical fix, with its cost
   impact identified. (D4, D10, D17)
+- **Declaration ID and function identity** — The qualified,
+  source-location-independent names assigned by D23, with a function identified
+  by its declaration ID.
+- **Failure fingerprint** — The within-build identifier of an internal failure
+  class at a stage (D22).
 
 ## Formatting
 
@@ -695,15 +722,6 @@ chapter, and assumed vocabulary.
 Each entry says what is open. None is defined here: a definition would
 decide what the rules leave undecided.
 
-- **Fresh temporary** — The rules specify direct transfer and cleanup of
-  temporaries but do not enumerate all expressions that yield a fresh
-  temporary. (O4, F1, I5)
-- **Sized type** — Layout queries require a sized type and slices are
-  dynamically sized, but the rules do not give a complete classification for
-  all types and aggregate fields. (T10, T17, K12)
-- **Scalar** — The copy rules, C interface, intrinsic table and differential
-  comparison use scalar categories in their own contexts without defining a
-  single common set. (O1, A19, A31, K3, I22)
 - **Validity of foreign value representations** — Trusted operations must
   preserve value validity, but the rules do not give a universal test for
   arbitrary foreign bit patterns as values of every type. (A19, A20, I10, I13)
@@ -716,50 +734,13 @@ decide what the rules leave undecided.
 - **Foreign-operation test double** — A differential fixture needs a declared
   double for an unsupported foreign operation or an unavailable result, but the
   declaration form and behaviour of such a double are unspecified. (I20)
-- **C-compatible field type** — T16 requires C-compatible fields and target C
-  layout but gives no exhaustive field-type test, and A19 enumerates types
-  admitted at the signature boundary; the rules do not say that the two sets
-  coincide. (T16, A19)
 - **assumptions of a `Trust` row** — J32 gives their written form as one JSON
   string; what they contain and how they are formed from a declaration or a
   site is not specified. (P11, J32, J33)
 - **binding file** — The plan names such files and the lock pins them; their
   contents are not specified. (G11, J9, J16, J19)
-- **context-preserving rewrite** — D9 checks the cited cause, the snapshot and
-  new errors; what else a rewrite must preserve for D10 is not bounded. (D10)
-- **declaration ID**, **function identity** — X2 gives the declaration path of
-  a test; the identifier of any other declaration, of a module, a field or a
-  variant, and of a function in `query ir` and `query asm`, is not specified.
-  (P5, P11, D18, C15)
-- **effective flags**, **effective checking options** — Which flags and options
-  exist, and how equivalent spellings, implied settings and target defaults
-  enter an identity or a cache key, is not specified. (P16, C17, V9, D22)
-- **failure fingerprint** — D22 requires it to be stable; how it is built and
-  what it is stable against are not specified. (D22)
-- **manifest of a toolchain** — J18 says what its component list covers, not
-  where the manifest is or how it is read. (J18)
-- **measured pair** — One sample of each build in a seed-randomized order is
-  fixed; how the pairing is recovered from a result and which paired statistic
-  C21 uses are not. (C20, C21, V22)
-- **benchmark protocol** — J13 and J14 give the parameters in the plan; what
-  makes two runs compatible, and what a reproduction needs beyond equal plan
-  entries, is not specified. (J13, C20, C25, X12)
-- **semantic identity** — X19 names the principle without listing the
-  identities it covers. (X19)
-- **order of sites for ties** — C10 breaks ties by a stable site identity; G25
-  and D3 give byte coordinates, not an identity that survives an edit. (C10,
-  A17)
-- **discovered suite** — G26 fixes the modules searched for tests; whether
-  every declared compile fixture is selected by default is not said. (X9, G26,
-  P16)
-- **syntax region** — M24 fixes indentation inside delimiters; M21 does not say
-  which indentation governs every standalone comment between continuation
-  groups. (M21, M24)
 - **test plan** — X1, X26 and P9 say what holds in a test plan; how one is
   formed and which commands use it is not specified. (X1, X26, P9)
-- **throughput and allocation margins** — C26 names these separately, but the
-  rules specify neither their inputs and units nor how they affect a comparison
-  verdict. (C26, C28, J14)
 - **trusted external ABI assumption** — G11 requires a project C symbol to be
   marked as one where no binding is pinned; no spelling for the mark is given.
   (G11)

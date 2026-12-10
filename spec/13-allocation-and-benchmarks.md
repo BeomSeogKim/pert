@@ -43,8 +43,13 @@ build configurations and benchmarks.
   promise passes only under the first two, with every reachable assumption
   listed.
 - **C10.** A failure reports the promised function, target, build identity and
-  the shortest witness of call and cleanup edges to an allocation or to an
-  unavailable guarantee, with ties broken by stable site identity.
+  a shortest witness of call and cleanup edges to an allocation or unavailable
+  guarantee, choosing among equal lengths by the lexicographically least
+  sequence from the promise to the terminal site of tuples (logical path, start
+  offset, end offset, kind, owner declaration ID, callee declaration ID or
+  empty), using source origins for implicit operations, the labels `call` and
+  `cleanup` for edges and `allocation` and `unavailable` for terminal sites,
+  numeric order for offsets and UTF-8 byte order for text.
 - **C27.** A function's proof status is the first that applies over its
   reachable call and cleanup edges (C4): `may_allocate` if a path reaches a
   request for fresh dynamic storage within C1, the paths that C2 permits
@@ -84,6 +89,13 @@ build configurations and benchmarks.
 - **C17.** The resolved identity includes the configuration, effective flags,
   CPU features, target, SDK, toolchain, instrumentation and the digest of any
   profile data.
+- **C29.** Effective flags are the phase's actual ordered option vector after
+  the pinned toolchain has resolved aliases, explicit settings, implied
+  settings and defaults, with defaults already fixed by other identity
+  components needing no duplicate flag, and effective checking options for P16
+  are the settings of that invocation that can affect checking, its coverage or
+  its facts, whose equality must be established before reusing a fixture
+  result.
 
 ## Benchmarks and measurement
 
@@ -93,17 +105,29 @@ build configurations and benchmarks.
 - **C19.** `bench` measures only the declared body through an opaque harness
   boundary, consumes and verifies every returned checksum, and records setup,
   teardown and instrumentation separately.
-- **C20.** A comparison of two builds requires matching protocol, fixtures,
-  workload units and runnable target; it records both build identities and
-  their configuration differences, and uses a recorded seed to randomize the
-  order within each measured pair after a fixed warm-up per arm; A is the build
-  of the record and B the other build (V22).
+- **C20.** Two builds may be compared for the same benchmark ID and runnable
+  target when their resolved fixture digest, expected checksum, workload unit
+  and units per call, warm-up count, sample count, batch size, measurement and
+  instrumentation mode, and C28 margin including its absence match, with both
+  build identities and their differences recorded, a recorded seed randomizing
+  order within each measured pair after fixed warm-up per arm, and reproduction
+  using the same settings, seed and C30 procedure including resample count, A
+  being the build of the record and B the other build (V22).
 - **C21.** A single-build run reports its raw samples, units, batch size,
   warm-up count and the minimum, median and maximum of the samples (V22);
   paired ratios and a seeded 95% paired bootstrap interval, with quantile
   method and resample count recorded, require two valid, non-empty, matched
   arms and a defined ratio, and are otherwise reported as unavailable with the
   reason.
+- **C30.** After warm-up, measured pair i contains one timed batch from each
+  arm in the seed-randomized order of C20, recorded at index i of `samples_ns`
+  and `samples_b_ns` respectively, and the reported A/B ratio is the V22 median
+  of the per-pair time ratios with a 95% interval from the 2.5th and 97.5th
+  percentiles of that same median on bootstrap resamples of whole pairs with
+  replacement, using the seed, resample count and a `method` identifying the
+  reproducible order-generation, resampling and quantile algorithms, with a
+  missing mate or zero B duration making the ratio and interval unavailable
+  under C21.
 - **C22.** The evidence records CPU, OS, clock, concurrency, affinity and power
   settings where they can be observed, and marks the rest unavailable; latency
   percentiles require individual latency samples.
@@ -117,10 +141,13 @@ build configurations and benchmarks.
   invalid protocol is an invocation error, and a valid but inconclusive
   comparison exits 0 with the outcome `inconclusive`, which is never evidence
   that a budget was met.
-- **C26.** Preregistered throughput, allocation and equivalence margins govern
-  comparison reports, and the compiler's built-in cost errors cover a declared
-  `@noalloc` promise that fails C9 or a conversion to a `@noalloc` function
-  type that lacks the evidence required by C6 (C27, D5).
+- **C26.** The preregistered C28 time-ratio margin determines the tool's
+  comparison verdict, a throughput or allocation limit for a performance claim
+  is stated before the run with its workload, measured quantity, units and
+  acceptance condition and is assessed only from corresponding C18–C24
+  evidence, and the compiler's built-in cost errors cover a declared `@noalloc`
+  promise that fails C9 or a conversion to a `@noalloc` function type that
+  lacks the evidence required by C6 (C27, D5).
 - **C28.** A margin is a ratio `m > 0` recorded per benchmark ID in the plan,
   hence in the plan identity of both arms (C20); builds A and B are equivalent
   when the 95% paired bootstrap interval of the time ratio A/B (C21) lies

@@ -44,9 +44,11 @@ queries.
   cause without a new error in the checked plan; the verified preview records
   the plan and target coverage it checked, and a stale snapshot invalidates the
   fix before it is applied.
-- **D10.** A mechanical fix is offered only where exactly one specified,
-  context-preserving rewrite exists and cost is unchanged; every other repair
-  is advice and may need the author's intent; no fix is applied automatically.
+- **D10.** A mechanical fix is offered only when exactly one rewrite expressly
+  specified for the cited diagnostic applies, all its stated source and
+  coverage conditions hold, bindings of retained references outside the change
+  keep their denotations, D9's preview succeeds and cost is unchanged, while
+  every other repair is advice and no fix is applied automatically.
 
 ## Text rendering
 
@@ -91,6 +93,11 @@ queries.
   offset; selectors are specific to the query kind (`test-ids` enumerates a
   plan, `std` takes a qualified name without a position); a stale or ambiguous
   selector is rejected.
+- **D23.** A module ID is its S19 module path, a module-level declaration ID is
+  that path followed by `::` and the declared name as in X2, the ID of a field
+  or variant is its containing type's declaration ID followed by `.` and the
+  member name, and a function identity in C15 is its declaration ID,
+  independent of line, source digest, lexical alias or build.
 - **D19.** The query kinds are exactly `symbol-at`, `definition`, `references`,
   `callers`, `type-at`, `callee-at`, `view-loans`, `releases`, `trusted-sites`,
   `test-ids`, `facts`, `noalloc-witness`, `parameter-authority`, `std`, `ir`
@@ -115,6 +122,9 @@ queries.
 ## Tool failures
 
 - **D22.** An internal failure exits with status 3 (X14) and reports the stage,
-  a stable failure fingerprint, tool and input identities, target, effective
-  flags and a replay invocation when known; partial results are labelled
-  incomplete, and replay never uploads source silently.
+  an opaque nonempty fingerprint that within one reporting tool build is the
+  same for repeated failures of the same internal check or failure class in
+  that stage and differs between the classes the tool distinguishes, the tool
+  and input identities, target, effective flags and a replay invocation when
+  known, with incomplete partial results labelled and no silent source upload
+  on replay.

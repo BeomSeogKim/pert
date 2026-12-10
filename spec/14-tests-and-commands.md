@@ -40,9 +40,11 @@ their results.
   ID, the expected diagnostic codes, rule IDs where they apply, and marked
   primary locations; it passes only when checking completes with exactly the
   expected primary errors, and never counts as runtime execution.
-- **X9.** `test` without selectors selects the discovered suite; an explicit ID
-  matches exactly; an unmatched ID or an empty discovery fails, even if other
-  tests passed.
+- **X9.** With no selectors `test` selects every X1 test in the discovery
+  modules of the plan's own package and every entry of that package's
+  `compile_fixtures` by its J21 fixture ID, an explicit ID selects exactly its
+  matching member of this set, and an unmatched ID or empty discovery fails
+  even if other items passed.
 - **X10.** Every selected item records its selection, target, evidence of body
   entry or of the fixture check, and its outcome: pass, fail, skipped with a
   reason, timeout or unavailable; if any selected item is skipped or
@@ -90,9 +92,11 @@ their results.
   toolchain and rule-set identities, the policy-baseline result, outcome,
   diagnostics, format status, evidence, and monotonic elapsed durations;
   [chapter 16](16-result-schemas.md) gives every key.
-- **X19.** An unresolved field carries an explicit "unavailable" reason, also
-  on an argument or plan error; durations, cache hits and local timestamps
-  never enter a semantic identity.
+- **X19.** An unresolved field carries an explicit unavailable reason,
+  including on an argument or plan error, and observed durations, cache hits
+  and local timestamps from executing the command are excluded from the
+  identities of its inputs, plan, policy, toolchain and build (P18, V3,
+  V6–V10).
 - **X20.** A diagnostic carries a stable code, severity, target, message, the
   primary byte span where one exists, related evidence, and the project rule ID
   for a rule violation.

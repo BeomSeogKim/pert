@@ -143,10 +143,13 @@ retained separator.
 
 ## Comments, documentation and fixtures
 
-- **M21.** Keep each comment's spelling from its first slash through its last
-  non-space/non-tab character and preserve comment order, with a trailing
-  comment on its preceding token's line after one space, and a standalone
-  comment on its own line at the indentation of its syntax region.
+- **M21.** Preserve comment order and each comment's spelling from its first
+  slash through its last non-space/non-tab character, keeping a trailing
+  comment on its preceding token's line after one space and putting a
+  standalone comment on its own line one indentation level deeper than the
+  closer of the innermost parsed delimiter pair enclosing its M22 gap, or at
+  column zero when no pair encloses the gap, subject to the documentation and
+  marker rules of M23 and M25.
 - **M22.** Anchor ordinary comments in the gap between their original
   neighbouring tokens; when an optional comma or unit result is erased, keep
   its adjacent comments in their original order in the corresponding gap

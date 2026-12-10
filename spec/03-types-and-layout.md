@@ -30,6 +30,10 @@ layout.
 - **T8.** `bool` has exactly `true` and `false` and no numeric conversion;
   `char` holds one Unicode scalar value; `Text` is valid UTF-8 with no implicit
   normalization.
+- **T33.** For O1, H8, T29 and I22 a scalar is a T1 integer, `f32`, `f64`,
+  `bool`, `char` or unit, with only the integers and floats being numeric
+  scalars, while the C identity leaf and each intrinsic accept exactly the
+  types specified by A31 and the relevant signature row.
 
 ## Sequences and views
 
@@ -73,11 +77,21 @@ layout.
 - **T15.** A struct places its fields in declaration order, each at the next
   offset that satisfies its alignment, and rounds its size up to its largest
   field alignment; an empty struct has size zero and alignment one.
-- **T16.** A `@repr(C)` struct accepts only C-compatible field types and
-  matches the declared target's C ABI, padding included.
+- **T16.** A `@repr(C)` struct matches the declared target's C ABI including
+  padding, and, subject to the ordinary source restrictions on each type, a
+  field may be an A19 integer, float, data pointer or C callback pointer, a
+  nested `@repr(C)` struct supported by that ABI, or a positive-length fixed
+  array of permitted field types, recursively through finite by-value layouts.
 - **T17.** `sizeof(T)` and `alignof(T)` require a sized type and `offsetof(T,
   field)` an accessible field of a sized struct; all three are target-specific
   `usize` constants.
+- **T32.** For layout queries, bare `Slice<T>` (including `Bytes`) and `Text`
+  are unsized, `never` has size zero and alignment one, an array even of length
+  zero, struct or enum including `Option` and `Result` is sized exactly when
+  its by-value component types have sized layouts without a by-value recursion
+  cycle and its size and alignment fit the target's `usize`, and every other
+  well-formed v0 type is sized independently of storage reached only through a
+  view or pointer.
 - **T18.** A struct is constructed by name with every field given exactly once
   by name, written `Name(field: value, ...)` and `Name()` for a struct without
   fields (Y21, Y22); initializers are evaluated in written order; there are no
