@@ -1,0 +1,422 @@
+package check
+
+import (
+	"fmt"
+	"sort"
+	"sync"
+
+	"pert/internal/diag"
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// DeclTypes computes the types of every declaration of prog after Collect
+// and Resolve: Func.Type, Const.Type, struct Fields and enum Variant
+// payloads, and prog.Info.TypeOf for every syntax type in a declaration.
+// It reports in module order then offset order.
+func DeclTypes(prog *Program) []diag.Occurrence {
+	c := newTypeChecker(prog)
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			c.mod = mod
+			for _, decl := range mod.File.Decls {
+				c.decl(decl)
+			}
+		}
+	}
+	var diagnostics []diag.Occurrence
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			local := c.diagnostics[mod]
+			sort.SliceStable(local, func(i, j int) bool {
+				return local[i].Span.(diag.Span).Start < local[j].Span.(diag.Span).Start
+			})
+			diagnostics = append(diagnostics, local...)
+		}
+	}
+	return diagnostics
+}
+
+// typeChecker turns syntax types into types.Type. The body checker reuses
+// one value of it, setting mod to the module whose declaration it visits.
+type typeChecker struct {
+	info        *Info
+	mod         *Module
+	visiting    map[*Const]bool
+	diagnostics map[*Module][]diag.Occurrence
+}
+
+func newTypeChecker(prog *Program) *typeChecker {
+	if prog.Info == nil {
+		prog.Info = NewInfo()
+	}
+	if prog.Info.TypeOf == nil {
+		prog.Info.TypeOf = make(map[syntax.Type]types.Type)
+	}
+	return &typeChecker{
+		info:        prog.Info,
+		visiting:    make(map[*Const]bool),
+		diagnostics: make(map[*Module][]diag.Occurrence),
+	}
+}
+
+func (c *typeChecker) report(code string, span source.Span, message string) {
+	c.diagnostics[c.mod] = append(c.diagnostics[c.mod], diag.At(code, diag.Error, span, message))
+}
+
+var invalid = types.Typ[types.Invalid]
+
+// nominal holds the prelude types without a constructor (B3), one per name
+// for every checker, so that a body checker sees the same type as a signature.
+var (
+	nominalMu sync.Mutex
+	nominal   = make(map[string]*types.Named)
+)
+
+func nominalType(name string) *types.Named {
+	nominalMu.Lock()
+	defer nominalMu.Unlock()
+	if n := nominal[name]; n != nil {
+		return n
+	}
+	n := &types.Named{Obj: &types.TypeName{Name: name, Kind: types.StructType}}
+	nominal[name] = n
+	return n
+}
+
+// builtinModule reports a path that starts at a built-in module, which
+// Resolve records by its head only and does not check further.
+func (c *typeChecker) builtinModule(path *syntax.Path) bool {
+	module, ok := c.info.Uses[path.Segs[0]].(*ModuleObj)
+	return ok && module.Builtin != ""
+}
+
+// typeOf resolves one syntax type in the scope of module c.mod and records
+// it in Info.TypeOf. A type that cannot be formed is types.Typ[Invalid].
+func (c *typeChecker) typeOf(t syntax.Type) types.Type {
+	var typ types.Type = invalid
+	switch t := t.(type) {
+	case *syntax.NamedType:
+		typ = c.named(t)
+	case *syntax.UnitType:
+		typ = types.Typ[types.Unit]
+	case *syntax.ArrayType:
+		typ = c.array(t)
+	case *syntax.FnType:
+		typ = c.function(t)
+	}
+	c.info.TypeOf[t] = typ
+	return typ
+}
+
+// T26, T28, T31, B3: names resolve through Info.Uses.
+func (c *typeChecker) named(t *syntax.NamedType) types.Type {
+	args := make([]types.Type, len(t.Args))
+	for i, arg := range t.Args {
+		args[i] = c.typeOf(arg)
+	}
+	segs := t.Path.Segs
+	obj := c.info.Uses[segs[len(segs)-1]]
+	if obj == nil {
+		if !c.builtinModule(t.Path) {
+			return invalid // Resolve reported the name
+		}
+		if len(segs) == 2 {
+			obj = c.mod.Scope.Parent.Lookup(segs[0].Name + "::" + segs[1].Name)
+		}
+		if obj == nil {
+			c.report("TYPE.0006", t.Sp, fmt.Sprintf("%q is not a type", t.Path.Segs[len(segs)-1].Name))
+			return invalid
+		}
+	}
+
+	switch obj := obj.(type) {
+	case *TypeObj:
+		if !c.arity(t, 0) {
+			return invalid
+		}
+		return obj.Named
+	case *Builtin:
+		if obj.Kind == BuiltinType {
+			return c.builtin(t, obj.Ident, args)
+		}
+	}
+	c.report("TYPE.0006", t.Sp, fmt.Sprintf("%q is not a type", segs[len(segs)-1].Name))
+	return invalid
+}
+
+// arity reports whether t has want type arguments, and TYPE.0006 when not.
+func (c *typeChecker) arity(t *syntax.NamedType, want int) bool {
+	if len(t.Args) == want && (want > 0) == (t.Args != nil) {
+		return true
+	}
+	c.report("TYPE.0006", t.Sp, fmt.Sprintf("%q takes %d type arguments, found %d",
+		t.Path.Segs[len(t.Path.Segs)-1].Name, want, len(t.Args)))
+	return false
+}
+
+func (c *typeChecker) builtin(t *syntax.NamedType, name string, args []types.Type) types.Type {
+	switch name {
+	case "Slice", "Option", "RawPtr", "View":
+		if !c.arity(t, 1) {
+			return invalid
+		}
+	case "Result":
+		if !c.arity(t, 2) {
+			return invalid
+		}
+	default:
+		if !c.arity(t, 0) {
+			return invalid
+		}
+	}
+	switch name {
+	case "Slice":
+		return &types.Slice{Elem: args[0]}
+	case "Option":
+		return &types.Option{Elem: args[0]}
+	case "Result":
+		return &types.Result{Ok: args[0], Err: args[1]}
+	case "RawPtr":
+		return &types.RawPtr{Elem: args[0]}
+	case "View":
+		return c.view(t, args[0])
+	case "Bytes":
+		return &types.Slice{Elem: types.Typ[types.U8]}
+	case "never":
+		return types.Typ[types.Never]
+	}
+	if b := types.ByName[name]; b != nil {
+		return b
+	}
+	return nominalType(name)
+}
+
+// view builds View<seq> with the origin written after it (T12, Y9).
+func (c *typeChecker) view(t *syntax.NamedType, seq types.Type) types.Type {
+	switch seq.(type) {
+	case *types.Slice, *types.Array:
+	default:
+		if seq != types.Typ[types.Text] && seq != invalid {
+			c.report("TYPE.0006", t.Sp, fmt.Sprintf("View of %s: the type is not a Slice, Bytes, Text or array", seq))
+			return invalid
+		}
+	}
+	v := &types.View{Seq: seq}
+	switch from := t.From; {
+	case from == nil:
+	case from.Static:
+		v.Origin = types.Origin{Kind: types.StaticOrigin}
+	default:
+		v.Origin = types.Origin{Kind: types.ParamOrigin, Name: from.Name.Name}
+	}
+	return v
+}
+
+// T25: a function type keeps modes, the result and the noalloc contract.
+func (c *typeChecker) function(t *syntax.FnType) types.Type {
+	f := &types.Func{Noalloc: t.Kind == syntax.NoallocFn, Result: types.Typ[types.Unit]}
+	for _, param := range t.Params {
+		f.Params = append(f.Params, types.Param{Mode: param.Mode, Type: c.typeOf(param.Type)})
+	}
+	if t.Result != nil {
+		f.Result = c.typeOf(t.Result)
+	}
+	return f
+}
+
+// array resolves [T; N] under the stage-0 restriction on N (T9).
+func (c *typeChecker) array(t *syntax.ArrayType) types.Type {
+	elem := c.typeOf(t.Elem)
+	n, ok := c.length(t)
+	if !ok {
+		return invalid
+	}
+	return &types.Array{Elem: elem, Len: n}
+}
+
+func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
+	const unsupported = "array length expression not supported in stage 0"
+	expr := t.Len
+	if path, ok := expr.(*syntax.PathExpr); ok {
+		obj := c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]]
+		if obj == nil {
+			if c.builtinModule(path.Path) {
+				c.report("TOOL.0011", t.Sp, unsupported)
+			}
+			return 0, false // otherwise Resolve reported the name
+		}
+		k, ok := obj.(*Const)
+		if !ok {
+			c.report("TOOL.0011", t.Sp, unsupported)
+			return 0, false
+		}
+		if c.visiting[k] {
+			c.report("TOOL.0011", t.Sp, unsupported) // the length names a const whose type names it
+			return 0, false
+		}
+		typ := c.constType(k)
+		if typ == invalid {
+			return 0, false
+		}
+		if typ != types.Typ[types.Usize] {
+			c.report("TOOL.0011", t.Sp, unsupported)
+			return 0, false
+		}
+		expr = k.Decl.Value
+	}
+	l, ok := expr.(*syntax.Lit)
+	if !ok || l.Kind != "int" {
+		c.report("TOOL.0011", t.Sp, unsupported)
+		return 0, false
+	}
+	value, suffix := lit.Int(l.Text)
+	if suffix != "" && suffix != "usize" {
+		c.report("TOOL.0011", t.Sp, unsupported)
+		return 0, false
+	}
+	if !value.IsUint64() {
+		c.report("TYPE.0003", t.Sp, "array length is outside usize")
+		return 0, false
+	}
+	return value.Uint64(), true
+}
+
+// constType computes the type of k once, in k's own module.
+func (c *typeChecker) constType(k *Const) types.Type {
+	if k.Type != nil {
+		return k.Type
+	}
+	if c.visiting[k] {
+		return invalid
+	}
+	c.visiting[k] = true
+	saved := c.mod
+	c.mod = k.Module
+	k.Type = c.typeOf(k.Decl.Type)
+	c.mod = saved
+	delete(c.visiting, k)
+	return k.Type
+}
+
+func (c *typeChecker) decl(decl syntax.Decl) {
+	switch d := decl.(type) {
+	case *syntax.FnDecl:
+		if f, ok := c.info.Defs[d.Name].(*Func); ok {
+			f.Type = c.signature(d.Attrs, d.Params, d.Result)
+		}
+	case *syntax.ExternDecl:
+		if f, ok := c.info.Defs[d.Name].(*Func); ok {
+			f.Type = c.signature(d.Attrs, d.Params, d.Result)
+		}
+	case *syntax.ConstDecl:
+		if k, ok := c.info.Defs[d.Name].(*Const); ok {
+			c.constType(k)
+		}
+	case *syntax.StructDecl:
+		if o, ok := c.info.Defs[d.Name].(*TypeObj); ok {
+			o.Named.Obj.Fields = nil
+			for _, field := range d.Fields {
+				o.Named.Obj.Fields = append(o.Named.Obj.Fields,
+					&types.Field{Name: field.Name.Name, Type: c.typeOf(field.Type), Vis: field.Vis})
+			}
+		}
+	case *syntax.EnumDecl:
+		if o, ok := c.info.Defs[d.Name].(*TypeObj); ok {
+			c.enum(d, o.Named.Obj)
+		}
+	}
+}
+
+// T25
+func (c *typeChecker) signature(attrs []*syntax.Attr, params []*syntax.Param, result syntax.Type) *types.Func {
+	f := &types.Func{Noalloc: attr(attrs, "noalloc") != nil, Result: types.Typ[types.Unit]}
+	for _, param := range params {
+		f.Params = append(f.Params, types.Param{Mode: param.Mode, Type: c.typeOf(param.Type)})
+	}
+	if result != nil {
+		f.Result = c.typeOf(result)
+	}
+	return f
+}
+
+func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
+	for _, a := range attrs {
+		if a.Name.Name == name {
+			return a
+		}
+	}
+	return nil
+}
+
+// enum types the payloads (T20, T22) and checks the discriminants (T21).
+func (c *typeChecker) enum(d *syntax.EnumDecl, enum *types.TypeName) {
+	for i, variant := range d.Variants {
+		enum.Variants[i].Payload = nil
+		for j, payload := range variant.Payload {
+			typ := c.typeOf(payload)
+			if j == 0 {
+				enum.Variants[i].Payload = typ
+			}
+		}
+	}
+
+	backing, repr := "", attr(d.Attrs, "repr")
+	if repr != nil {
+		backing = unsignedRepr(repr)
+		if backing == "" {
+			return // T17 checks the attribute itself
+		}
+	}
+	seen := make(map[string]bool)
+	for _, variant := range d.Variants {
+		switch {
+		case repr == nil && variant.Discr != nil:
+			c.report("TYPE.0016", variant.Sp, "an explicit discriminant requires @repr with an unsigned integer type")
+		case repr == nil:
+		case variant.Discr == nil:
+			if len(variant.Payload) == 0 {
+				c.report("TYPE.0017", variant.Sp, fmt.Sprintf("variant %q has no discriminant", variant.Name.Name))
+			}
+		default:
+			c.discriminant(variant, backing, seen)
+		}
+	}
+}
+
+// unsignedRepr returns the unsigned type named by @repr(U), or "".
+func unsignedRepr(a *syntax.Attr) string {
+	if len(a.Args) != 1 || a.Args[0].Key != nil {
+		return ""
+	}
+	path, ok := a.Args[0].Value.(*syntax.PathExpr)
+	if !ok || len(path.Path.Segs) != 1 {
+		return ""
+	}
+	switch name := path.Path.Segs[0].Name; name {
+	case "u8", "u16", "u32", "u64", "usize":
+		return name
+	}
+	return ""
+}
+
+func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen map[string]bool) {
+	l, ok := variant.Discr.(*syntax.Lit)
+	if !ok || l.Kind != "int" {
+		c.report("TOOL.0011", variant.Sp, "enum discriminant expression not supported in stage 0")
+		return
+	}
+	value, _ := lit.Int(l.Text)
+	// usize is taken as 64 bits wide; the target-specific width is a later concern (T5).
+	if !lit.IntFits(value, false, backing, 64) {
+		c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
+		return
+	}
+	key := value.String()
+	if seen[key] {
+		c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))
+	}
+	seen[key] = true
+}
