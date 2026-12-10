@@ -460,7 +460,7 @@ func (c *checker) fixtures(n *node) map[string]RuleFixture {
 			r.Fail, _ = c.path(x, false)
 		}
 		if x := v["witness"]; x != nil {
-			r.Witness, _ = c.form(x, lex.IsIdent, "an identifier")
+			r.Witness, _ = c.form(x, isAnchor, "an anchor (J30)")
 		}
 		out[m.key] = r
 	}

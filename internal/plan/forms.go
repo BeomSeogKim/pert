@@ -67,6 +67,12 @@ func isName(s string) bool {
 	return true
 }
 
+// isAnchor reports anchor := [a-z][a-z0-9_]* (the witness of a rule
+// fixture, J30).
+func isAnchor(s string) bool {
+	return isName(s) && !strings.Contains(s, "-")
+}
+
 // isMPath reports mpath := ident ("::" ident)*.
 func isMPath(s string) bool {
 	for _, c := range strings.Split(s, "::") {

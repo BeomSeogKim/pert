@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "build.plan.json, schema 1.0",
+  "description": "The plan schema block of spec chapter 11 with J1, J2, J3 (spelling and repeated paths), J7 (min_libc on Linux only) and J8 (repeated features). schema/README.md lists the rules left to the toolchain.",
+  "type": "object",
+  "properties": {
+    "schema": { "$ref": "#/$defs/version-1" },
+    "package": { "$ref": "#/$defs/ident" },
+    "source_root": { "$ref": "#/$defs/path" },
+    "products": { "type": "array", "items": { "$ref": "#/$defs/product" } },
+    "targets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/target" } },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/ident" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": { "path": { "$ref": "#/$defs/dep-path" } },
+        "required": ["path"],
+        "additionalProperties": false
+      }
+    },
+    "toolchain": { "$ref": "#/$defs/name" },
+    "bindings": { "$ref": "#/$defs/paths" },
+    "policy": { "$ref": "#/$defs/paths" },
+    "fixtures": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/ident" },
+      "additionalProperties": { "$ref": "#/$defs/rule-fixture" }
+    },
+    "compile_fixtures": { "type": "array", "items": { "$ref": "#/$defs/compile-fixture" } },
+    "tests": { "$ref": "#/$defs/tests" },
+    "benchmarks": { "type": "array", "items": { "$ref": "#/$defs/benchmark" } }
+  },
+  "required": ["schema", "package", "targets", "toolchain"],
+  "additionalProperties": false,
+  "$defs": {
+    "version-1": {
+      "description": "J2: a version whose major is 1 and whose minor is 0, compared as integers.",
+      "type": "string",
+      "pattern": "^0*1\\.0+$"
+    },
+    "ident": {
+      "description": "S2: an identifier that is not a keyword and not a bare _.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "not": { "enum": ["_", "as", "break", "const", "continue", "else", "enum", "extern", "false", "fn", "for", "if", "import", "in", "let", "match", "move", "pub", "read", "return", "static", "struct", "true", "var", "while", "write"] }
+    },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+    "anchor": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "mpath": {
+      "description": "S19: ident (\"::\" ident)*.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$",
+      "not": { "pattern": "(^|::)(_|as|break|const|continue|else|enum|extern|false|fn|for|if|import|in|let|match|move|pub|read|return|static|struct|true|var|while|write)(::|$)" }
+    },
+    "dpath": {
+      "description": "mpath \"::\" ident.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$",
+      "not": { "pattern": "(^|::)(_|as|break|const|continue|else|enum|extern|false|fn|for|if|import|in|let|match|move|pub|read|return|static|struct|true|var|while|write)(::|$)" }
+    },
+    "path": {
+      "description": "G25, J3: relative, /-separated, no empty, . or .. component, no control character U+0000 to U+001F or U+007F to U+009F.",
+      "type": "string",
+      "pattern": "^(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*(/(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*)*$"
+    },
+    "dep-path": {
+      "description": "J3: (\"../\")* path.",
+      "type": "string",
+      "pattern": "^(\\.\\./)*(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*(/(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*)*$"
+    },
+    "paths": {
+      "description": "J3: a path listed twice in one array is an error.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/path" }
+    },
+    "target-id": {
+      "description": "G1.",
+      "enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+    },
+    "dotted": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)*$" },
+    "digest": {
+      "description": "X28.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "code": {
+      "description": "D1: a domain of diagnostic registry 1.0, a dot and four digits.",
+      "type": "string",
+      "pattern": "^(PLAN|LEX|SYN|NAME|ATTR|TYPE|FLOW|CONST|OWN|LOAN|RESULT|AUTH|ABI|THREAD|TARGET|COST|RULE|FIXTURE|TEST|BENCH|IR|TOOL)\\.[0-9]{4}$"
+    },
+    "int": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+    "u64": {
+      "description": "Decimal text of 0 to 18446744073709551615 without a leading zero.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4]|18446744073709551615)$"
+    },
+    "product": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["executable", "static_library"] },
+        "name": { "$ref": "#/$defs/name" },
+        "entry": { "$ref": "#/$defs/mpath" }
+      },
+      "required": ["kind", "name", "entry"],
+      "additionalProperties": false
+    },
+    "target": {
+      "description": "J7: min_libc exists only on the Linux target.",
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/target-id" },
+        "min_os": { "$ref": "#/$defs/dotted" },
+        "min_libc": { "$ref": "#/$defs/dotted" },
+        "features": {
+          "description": "J8: a repeated name is an error.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/name" }
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false,
+      "if": {
+        "properties": { "id": { "enum": ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] } },
+        "required": ["id"]
+      },
+      "then": { "not": { "required": ["min_libc"] } }
+    },
+    "rule-fixture": {
+      "type": "object",
+      "properties": {
+        "pass": { "$ref": "#/$defs/path" },
+        "fail": { "$ref": "#/$defs/path" },
+        "witness": { "$ref": "#/$defs/anchor" }
+      },
+      "required": ["pass", "fail", "witness"],
+      "additionalProperties": false
+    },
+    "compile-fixture": {
+      "type": "object",
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "spanless": { "type": "array", "items": { "$ref": "#/$defs/spanless" } }
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    },
+    "spanless": {
+      "type": "object",
+      "properties": {
+        "code": { "$ref": "#/$defs/code" },
+        "rule": { "$ref": "#/$defs/ident" },
+        "target": { "$ref": "#/$defs/target-id" }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    },
+    "tests": {
+      "type": "object",
+      "properties": {
+        "max_parallel": { "$ref": "#/$defs/int" },
+        "deadline_ms": { "$ref": "#/$defs/int" },
+        "deadlines": { "type": "object", "additionalProperties": { "$ref": "#/$defs/int" } },
+        "inputs": { "$ref": "#/$defs/paths" }
+      },
+      "additionalProperties": false
+    },
+    "benchmark": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/name" },
+        "function": { "$ref": "#/$defs/dpath" },
+        "fixture": { "$ref": "#/$defs/path" },
+        "fixture_digest": { "$ref": "#/$defs/digest" },
+        "checksum": { "$ref": "#/$defs/u64" },
+        "unit": { "$ref": "#/$defs/name" },
+        "units": { "$ref": "#/$defs/int" },
+        "warmup": { "$ref": "#/$defs/int" },
+        "samples": { "$ref": "#/$defs/int" },
+        "batch": { "$ref": "#/$defs/int" },
+        "margin": { "description": "J14.", "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["id", "function", "fixture", "fixture_digest", "checksum", "unit", "units"],
+      "additionalProperties": false
+    }
+  }
+}

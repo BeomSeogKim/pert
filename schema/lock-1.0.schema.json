@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "build.lock.json, schema 1.0",
+  "description": "The lock schema block of spec chapter 11 with J1 and J2. schema/README.md lists the rules left to the toolchain.",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "$ref": "#/$defs/version-1"
+    },
+    "toolchains": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "components": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/name"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/digest"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "components"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "targets": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/target-id"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "descriptor": {
+            "$ref": "#/$defs/digest"
+          }
+        },
+        "required": [
+          "descriptor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/ident"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "$ref": "#/$defs/dep-path"
+          },
+          "digest": {
+            "$ref": "#/$defs/digest"
+          }
+        },
+        "required": [
+          "path",
+          "digest"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/path"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/digest"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "toolchains",
+    "targets"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "version-1": {
+      "description": "J2: a version whose major is 1 and whose minor is 0, compared as integers.",
+      "type": "string",
+      "pattern": "^0*1\\.0+$"
+    },
+    "ident": {
+      "description": "S2: an identifier that is not a keyword and not a bare _.",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "not": {
+        "enum": [
+          "_",
+          "as",
+          "break",
+          "const",
+          "continue",
+          "else",
+          "enum",
+          "extern",
+          "false",
+          "fn",
+          "for",
+          "if",
+          "import",
+          "in",
+          "let",
+          "match",
+          "move",
+          "pub",
+          "read",
+          "return",
+          "static",
+          "struct",
+          "true",
+          "var",
+          "while",
+          "write"
+        ]
+      }
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "path": {
+      "description": "G25, J3: relative, /-separated, no empty, . or .. component, no control character U+0000 to U+001F or U+007F to U+009F.",
+      "type": "string",
+      "pattern": "^(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*(/(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*)*$"
+    },
+    "dep-path": {
+      "description": "J3: (\"../\")* path.",
+      "type": "string",
+      "pattern": "^(\\.\\./)*(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*(/(\\.?[^./\u0000-\u001f\u007f-\u009f]|\\.\\.[^/\u0000-\u001f\u007f-\u009f])[^/\u0000-\u001f\u007f-\u009f]*)*$"
+    },
+    "target-id": {
+      "description": "G1.",
+      "enum": [
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc"
+      ]
+    },
+    "digest": {
+      "description": "X28.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}
