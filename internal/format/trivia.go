@@ -1,10 +1,12 @@
 package format
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 
 	"pert/internal/lex"
+	"pert/internal/source"
 )
 
 type comment struct {
@@ -91,14 +93,37 @@ func (g *gap) separateDocs(targetLine int) {
 	}
 }
 
-// M25, M26, J26–J29: recognize the marker grammar, leaving its spelling and
+// HasMarker reports whether f has a standalone J25/J26 marker (M30).
+// Lex without parsing so a marker can protect a syntactically invalid file.
+func HasMarker(f *source.File) bool {
+	if !bytes.Contains(f.Bytes, []byte("//~")) {
+		return false
+	}
+	_, comments, _ := lex.Scan(f)
+	for _, comment := range comments {
+		if !validMarker(comment.Text) {
+			continue
+		}
+		prefix := f.Bytes[:comment.Span.Start]
+		line := prefix[bytes.LastIndexByte(prefix, '\n')+1:]
+		if len(bytes.Trim(line, " \t")) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// M25, M26, J25–J29: recognize the marker grammar, leaving its spelling and
 // locator untouched. Matching the locator to a diagnostic is fixture work.
-var markerSyntax = regexp.MustCompile(`^//~ [A-Z]+\.[0-9]{4}((?: (?:rule|target|as)=[A-Za-z0-9_-]+)*) (\^)?"(?:[^"\\]|\\["\\])+"(?:#([0-9]+))?(\.\.|\^)?$`)
+const markerQuote = `"(?:[^"\\]|\\["\\])+"(?:#[0-9]*[1-9][0-9]*)?`
+
+var markerSyntax = regexp.MustCompile(`^//~ [A-Z]+\.[0-9]{4}((?: (?:rule|target|as)=[A-Za-z0-9_-]+)*) (?:` +
+	markerQuote + `(?:\.\.|\^)?|\^` + markerQuote + `)$`)
 var markerAnchor = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func validMarker(text string) bool {
 	m := markerSyntax.FindStringSubmatch(text)
-	if m == nil || m[2] != "" && m[4] != "" || m[3] != "" && strings.Trim(m[3], "0") == "" {
+	if m == nil {
 		return false
 	}
 	fields := strings.Fields(m[1])

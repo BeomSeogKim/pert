@@ -1,0 +1,8 @@
+result 1.0 fmt canonical
+plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="not_canonical"	selectors=["fixture/b.pert","a.pert","marked.pert"]
+file	file="fixture/b.pert"	status="rewritten"
+file	file="a.pert"	status="canonical"
+file	file="marked.pert"	status="verbatim"
+time	stage="format"	ms=0
+time	stage="load"	ms=0
+end	complete=true	errors=0	reports=0	omitted=0

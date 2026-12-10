@@ -1,0 +1,8 @@
+result 1.0 fmt canonical
+plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="canonical"	selectors=["--check"]
+file	file="app/src/a.pert"	status="canonical"
+file	file="app/src/b.pert"	status="verbatim"
+time	stage="format"	ms=0
+time	stage="load"	ms=0
+time	stage="plan"	ms=0
+end	complete=true	errors=0	reports=0	omitted=0

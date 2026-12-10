@@ -1,0 +1,7 @@
+const callback: fn(()) -> () from static = x;
+
+fn keep() -> Result<(), E> {
+    return ();
+}
+
+fn origin() -> () from static {}

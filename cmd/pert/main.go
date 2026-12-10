@@ -43,12 +43,18 @@ func run(args []string) int {
 			r.Evidence = result.CheckEvidence{Items: []any{}}
 			r.End.Complete = false
 		}
+	case rest[0] == "fmt":
+		r = driver.Fmt(".", rest[1:])
 	default:
 		// The other commands are not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
 	}
 	if jsonOut {
 		if err := r.WriteJSON(os.Stdout); err != nil {
+			return 3
+		}
+	} else if r.Command == "fmt" {
+		if err := driver.WriteFmtText(os.Stdout, r); err != nil {
 			return 3
 		}
 	} else if r.Command == "check" {

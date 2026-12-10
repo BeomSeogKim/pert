@@ -1,0 +1,8 @@
+extern(C, "lib") fn foreign();
+
+const callback: fn(()) = x;
+
+fn ping(x: u8) {
+    _ = x;
+    return ();
+}
