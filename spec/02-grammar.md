@@ -247,9 +247,10 @@ armValue    = expr | "return" [expr] | "break" | "continue" ;
 - **Y25.** A policy file uses the text and comment productions and the
   whitespace of this chapter, and the identifier spelling of S2 without the
   reserved words of Pert source, so that `fn` and `pub` are ordinary policy
-  constants; its punctuation is that of P3 to P6, P17 and J32; a schema version
-  is tokenized as decimal digits, `.` and decimal digits, and `{`, `}` enclose
-  the authority set of a `trust` site (J33); its words — `schema`, `select`,
+  constants; its punctuation is that of P3 to P6, P17 and J32, with `{`, `}`
+  and `==` for predicates (P27) and `{`, `}` also enclosing the authority set
+  of a `trust` site (J33); a schema version is tokenized as decimal digits,
+  `.` and decimal digits; its words — `schema`, `select`,
   `where`, `optional`, `rule`, `exemptible`, `every`, `must`, `because`,
   `repair`, `exempt`, `at`, `not`, `and`, `or`, `in`, `true`, `under`,
   `in_selector`, `exists`, `unknown`, and the `SITE` heads of J32 after `at` —

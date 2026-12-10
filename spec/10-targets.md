@@ -15,7 +15,9 @@ and linking.
   confirmed against real SDKs, runners at the floor and C fixtures.
 - **G3.** All three are specification and check targets; the first milestone
   requires native link, C-harness and execution evidence on arm64 macOS only,
-  and each further native target earns those claims independently.
+  obtains its C-harness evidence from a repository test script outside the
+  Pert commands (X27), and excludes `pert test`; each further native target
+  earns those claims independently.
 - **G4.** Each package has one UTF-8 `build.plan.json` under a versioned JSON
   schema; duplicate keys, unknown fields and duplicate target IDs are errors.
 - **G5.** The plan declares its schema, package name, source root, products and
@@ -42,7 +44,9 @@ and linking.
   holds that package's `build.plan.json`, written with `/` separators and the
   original spelling of every component, with no empty, `.` or `..` component
   and no control character (U+0000 to U+001F, U+007F to U+009F); a logical file
-  is the file that a logical path names.
+  is the file that a logical path names; for a fixture file use the owning
+  package and the path relative to the owning plan's directory, with the
+  fixture directory included (J21).
 
 ## Typed target variation
 

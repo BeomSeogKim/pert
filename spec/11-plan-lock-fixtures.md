@@ -156,7 +156,9 @@ lock := {
   toolchain, `compiler` among them, each with the tree digest (J20) of that
   component; `version` is informational and never selects or accepts a
   component (B12).
-- **J37.** At the root of the locally selected toolchain, `components.json` is
+- **J37.** The locally selected toolchain root is `$PERT_TOOLCHAIN_ROOT` when
+  set to a nonempty value, otherwise `$HOME/.pert/toolchains/<name>`, where
+  `<name>` is the plan's toolchain name; at that root, `components.json` is
   a UTF-8 JSON object mapping each component name of the lock schema, including
   `compiler`, to its root directory relative to that toolchain root in the
   chapter 11 `path` form, with unique keys and exactly the component names in
@@ -182,7 +184,9 @@ lock := {
 - **J21.** A fixture is a directory of its owning package, outside that
   package's source root, that holds a `build.plan.json` (the fixture plan) and
   its sources; its fixture ID is the logical path (G25) of the directory, such
-  as `app/fixtures/layers/fail`; a directory listed twice in `fixtures` and
+  as `app/fixtures/layers/fail`; its files have logical paths relative to the
+  owning plan and prefixed with the owning package's name (G25), including the
+  fixture's own plan and sources; a directory listed twice in `fixtures` and
   `compile_fixtures` together is an error.
 - **J22.** A fixture plan has no `dependencies`, `bindings`, `products`,
   `fixtures`, `compile_fixtures`, `tests` or `benchmarks`; its `toolchain`
@@ -292,7 +296,11 @@ INDEX := a decimal integer from 0   (P11)
   ambiguous (P17); the primary span of the occurrence of an edge is its first
   site in the order of logical path and start offset, and its other sites are
   related spans; the site of an `Import` row is its import declaration, from
-  the `import` keyword through its semicolon.
+  the `import` keyword through its semicolon; the site of a `foreign_call` or
+  `unchecked_op` row is its call expression, and the site of a `trusted_fn`
+  row is the whole declaration, from its first attribute, otherwise its `pub`
+  if present, otherwise the declaration keyword, through its end, with
+  documentation excluded.
 - **J34.** An exemption is valid only when its `SITE` resolves to one witness
   that, on at least one declared target, violates `RULE`, and `RULE` is
   `exemptible`; a `SITE` that resolves to nothing or to a non-violating row is

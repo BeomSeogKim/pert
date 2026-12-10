@@ -130,7 +130,10 @@ operations and the boundary with C.
 - **A24.** A trap inside an export terminates the host process under the target
   convention of [chapter 05](05-errors-and-arithmetic.md).
 - **A25.** An object or static library records its target ABI, external
-  symbols, required native libraries and compiler helpers; a scalar identity
+  symbols, required native libraries and compiler helpers; `build` places a
+  static library at `build/<target>/<config>/lib<name>.a` relative to the
+  directory of the root plan, using the target ID, configuration and product
+  name, and includes its record in the build result (V19); a scalar identity
   leaf links and runs in a C harness with no language startup, scheduler,
   allocator or helper import.
 - **A31.** The scalar identity leaf of A25 is an `@export` function with

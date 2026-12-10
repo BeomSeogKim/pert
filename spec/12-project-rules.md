@@ -25,7 +25,40 @@ the facts they are evaluated over, and their verification.
   package-qualified segments; selector references are type-checked and acyclic.
 - **P6.** `under(field, path)`, `true` and Boolean fields are typed predicate
   atoms; a declaration path names an ordinary project declaration; a comparison
-  with an unknown indirect call target yields unknown.
+  with an unknown indirect call target yields unknown except for the equality
+  test for `Unknown` in P27.
+
+The predicate grammar uses the notation of [chapter 02](02-grammar.md) and
+the policy tokens of Y25; `id` is a policy identifier.
+
+```ebnf
+pred     = orPred ;
+orPred   = andPred { "or" andPred } ;
+andPred  = notPred { "and" notPred } ;
+notPred  = "not" notPred | atom ;
+atom     = "(" pred ")"
+         | "true"
+         | "under" "(" [ field "," ] qpath ")"
+         | "in_selector" "(" id ")"
+         | "exists" "(" edge "," pred ")"
+         | field "==" value
+         | field "in" "{" list(value) "}"
+         | field ;
+edge     = "imports" | "params" | "calls" | "contract" | "sites" ;
+field    = id ;
+value    = qpath ;
+qpath    = id { "::" id } ;
+```
+
+- **P27.** A predicate follows `pred`: `or` and `and` fold left, `not` binds
+  tighter than both, and parentheses group; `field == value` and `field in
+  { value, ... }` compare one field with typed literals (P5), the set having
+  at least one member and no repeated member; a bare `field` is an atom only
+  when the field is Boolean (P6); a field names a column of the current row,
+  which is the subject outside `exists` and the edge row inside it (P4);
+  `under(qpath)` without a field tests the owning module of the subject even
+  inside `exists`; `{`, `}` and `==` are policy punctuation (Y25); on a `Call`
+  row, `to == unknown` is true exactly when `Call.to` is `Unknown` (P11).
 
 ## Meaning
 
@@ -48,14 +81,19 @@ the facts they are evaluated over, and their verification.
 - **P23.** Predicates use Kleene's strong logic over `true`, `false` and
   `unknown`: `not unknown` is `unknown`; `false and unknown` is `false` and
   `true or unknown` is `true`, in either order; every other combination with
-  `unknown` is `unknown`, a comparison that reads an unknown value included.
+  `unknown` is `unknown`, a comparison that reads an unknown value included,
+  except for the equality test for `Unknown` in P27.
 - **P24.** `exists(edge, p)` is `true` if `p` is `true` for a known row,
   otherwise `unknown` if `p` is `unknown` for a known row or the edge set is
-  incomplete, otherwise `false`; an edge set is incomplete when a possible row
-  for the selected target and configuration could come from code that failed
-  checking (D21) or from unavailable signature evidence (G13); an arm that G10
-  excludes for a target contributes no row and no incompleteness for that
-  target.
+  incomplete, otherwise `false`; for the selected target and configuration,
+  a declaration fails checking when it contains the primary span of a check
+  error (D21); a failed declaration retains its known rows, its edge sets
+  and its module's `imports` and `sites` edge sets are incomplete, and its
+  allocation status is `unknown` if it is a function; an unresolved import
+  makes its module's `imports` incomplete; an edge set is also incomplete
+  when a possible row could come from unavailable signature evidence (G13);
+  an arm that G10 excludes for a target contributes no row and no
+  incompleteness for that target.
 - **P25.** For a certain member a rule is satisfied, violated or indeterminate
   as its predicate is `true`, `false` or `unknown`; for an uncertain member it
   is satisfied if `true` and otherwise indeterminate; the zero-subject error of
@@ -119,14 +157,15 @@ the facts they are evaluated over, and their verification.
   per rule ID `fixture RULE pass DIGEST` and `fixture RULE fail DIGEST`; then
   per rule ID `witness RULE ANCHOR`; inside each of these three groups whole
   lines are sorted bytewise; `VERSION` and `ANCHOR` contain no line break;
-  `VERSION` is the evaluator's version, `MAJOR.MINOR` the fact schema version
-  that evaluator implements (P15), and `RULE` the package-qualified rule ID
-  (P1); `PATH` is the logical path (G25); the digest of a file is the SHA-256
-  of its bytes, and that of a fixture the SHA-256 of one `file DIGEST PATH`
-  line, sorted bytewise, per distinct logical input path of its resolved
-  isolated fixture plan: plan, lock, transitive sources, policies and declared
-  data; rules, their parameters, selectors and exemptions enter only through
-  the bytes of their files.
+  `VERSION` is the independently versioned policy evaluator's version string,
+  `0` for the evaluator of the first milestone (G3), `MAJOR.MINOR` the fact
+  schema version that evaluator implements (P15), and `RULE` the
+  package-qualified rule ID (P1); `PATH` is the logical path (G25); the digest
+  of a file is the SHA-256 of its bytes, and that of a fixture the SHA-256 of
+  one `file DIGEST PATH` line, sorted bytewise, per distinct logical input path
+  of its resolved isolated fixture plan: plan, lock, transitive sources,
+  policies and declared data; rules, their parameters, selectors and exemptions
+  enter only through the bytes of their files.
 - **P19.** `--expect-policy DIGEST` supplies the expected identity from outside
   the checkout; the result records separately the baseline comparison
   (`absent`, `differs` or `equal`) and the aggregate rule result (`violated` if

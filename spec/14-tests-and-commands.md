@@ -72,9 +72,11 @@ their results.
 
 - **X12.** `plan` resolves and shows inputs; `check` validates semantics and
   project rules; `build` runs `check` on the identical plan and then produces
-  the plan's linkable artifacts without running them; `run` builds and launches
-  one executable; `test` verifies the selected tests; `bench` measures the
-  selected benchmarks under the declared protocol.
+  the plan's linkable artifacts without running them; `check` and `build` use
+  the `debug` configuration by default and select `release` with `--config
+  release` (C16); `run` builds and launches one executable; `test` verifies the
+  selected tests; `bench` measures the selected benchmarks under the declared
+  protocol.
 - **X13.** `fmt` formats or checks formatting; `query` retrieves compiler
   facts, test IDs included; `explain` renders the meaning and evidence of a
   diagnostic code or of a recorded occurrence; `guide` shows the language guide

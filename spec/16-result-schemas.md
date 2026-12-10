@@ -29,7 +29,7 @@ stream  := { "digest": digest, "bytes": N }       a captured byte stream (X15)
 
 ```
 result := {
-  "schema":        "1.0"
+  "schema":        "1.1"
   "command":       U<command>           unavailable when it is not a command
   "selectors":     [TEXT]               the arguments as given, in order
   "outcome":       outcome              V4
@@ -63,7 +63,7 @@ result := {
 
 - **V4.** The outcome of a result is the first row of this table, read from the
   top, whose condition holds, and the exit status is the one in that row; no
-  other outcome value exists in result schema 1.0.
+  other outcome value exists in result schema 1.0 or 1.1.
 
 | Command | Outcome | Exit | When |
 |---|---|---|---|
@@ -180,8 +180,10 @@ stage := { "outcome": "ok" | "failed" | "unavailable" | "not_requested"
 
 - **V13.** A stage is `ok` only when it ran to completion in this invocation or
   its cached result has the same build identity; a later stage of a failed or
-  unavailable stage is `unavailable` with `stage_not_reached`, and no stage
-  supplies evidence for another (X23).
+  unavailable stage is `unavailable` with `stage_not_reached`, and a failed
+  `check` makes `emit`, `link` and `exec` unavailable with that reason even
+  when they would otherwise be `not_requested`; no stage supplies evidence
+  for another (X23).
 
 ## Diagnostics
 
@@ -250,10 +252,14 @@ evidence := { "items": [item], "run": run, "bench": [bench], "rows": [row],
               "files": [ { "file": path, "status": "canonical"
                            | "not_canonical" | "rewritten" | "verbatim" } ],
               "explain": explain, "plan": plan-view,
+              "products": [product-record],
               "guide": { "bytes": N, "text": TEXT },
               "failure": { "stage": name, "fingerprint": TEXT,
                            "target": U<target-id>, "flags": U<[TEXT]>,
                            "replay": U<TEXT> } }
+product-record := { "target": target-id, "product": name, "path": path,
+                    "digest": digest, "abi": name, "external_symbols": [TEXT],
+                    "native_libraries": [TEXT], "compiler_helpers": [TEXT] }
 item := { "id": TEXT, "kind": "test" | "rule_fixture" | "compile_fixture",
           "selected_by": TEXT, "target": target-id,
           "outcome": "pass" | "fail" | "skipped" | "timeout" | "unavailable",
@@ -294,10 +300,16 @@ explain := { "code": code, "status": "active" | "retired",
 - **V19.** `evidence` holds exactly the keys of its command: `plan` for `plan`;
   `items` for `check` (the rule fixtures, P16) and `test`; `run` for `run`;
   `bench` for `bench`; `files` for `fmt`; `rows` for `query`; `explain` for
-  `explain`; `guide` for `guide`; none for `build`; and `failure`, with the
-  stage, the fingerprint, the failing target, the effective flags of the
-  failing phase in order and the replay invocation of D22, in any result whose
-  outcome is `internal_failure`.
+  `explain`; `guide` for `guide`; `products` for `build` when present (V31);
+  and `failure`, with the stage, the fingerprint, the failing target, the
+  effective flags of the failing phase in order and the replay invocation of
+  D22, in any result whose outcome is `internal_failure`.
+- **V31.** A `build` result in schema 1.1 holds `products` exactly when at
+  least one static library has a `link` outcome of `ok` (V13), with one record
+  per such library ordered by target and product, each giving the A25 path
+  relative to the root plan directory, the same SHA-256 digest as
+  `link.artifact`, and the A25 ABI, external symbols, native libraries and
+  compiler helpers; `products` is absent in schema 1.0.
 - **V30.** An occurrence that states the result of an item, of a launched
   program or of a benchmark — the `TEST`, `TOOL` and `BENCH` rows of [chapter
   17](17-diagnostic-registry.md) that name such a result — is emitted once, by
@@ -352,6 +364,8 @@ diag    code sev targets at span msg related rule fact subject witness
         rule_span because repair exempt path advice fixes id
 item    id kind selected_by target outcome reason entered trap deadline_ms
         stdout stderr occurrences diagnostics
+products target product path digest abi external_symbols native_libraries
+         compiler_helpers
 run     attempted launched exit trap signal timeout stdout stderr
 bench   id target build unit units batch warmup checksum samples_ns stats
         allocation compare host
@@ -367,8 +381,9 @@ end     complete errors reports omitted more
 - **V25.** The text of X17 is the first line above and then records in the
   order of this list: one `plan`, at most one `policy`, the `rule` records, the
   `exempt` records, the `target` records by target and product, the `diag`
-  records in the order of `diagnostics`, the evidence records of the command,
-  the `time` records and one `end`; a record is one line ended by LF.
+  records in the order of `diagnostics`, the evidence records of the command
+  (`products` records in the order of V31), the `time` records and one `end`;
+  a record is one line ended by LF.
 - **V26.** A record is its tag and then, for each key in the order listed, a
   tab and `key=value`, where `value` is the compact JSON of the same value in
   the JSON result, without spaces outside strings and with every character
@@ -376,7 +391,7 @@ end     complete errors reports omitted more
 - **V27.** A text record omits a key whose JSON value is absent or empty, and
   `sev` when it is `error`; an unavailable value is written, as
   `key={"unavailable":"reason"}`, so that the text loses no reason; the JSON
-  result omits no key except as V14 says.
+  result omits no key except as V14 says and where V31 omits `products`.
 - **V28.** In the text a stage is `[outcome, artifact]`, or `[outcome, reason]`
   when it is unavailable; the keys `id`, `inputs`, `config` and `rules` of
   `plan` are `plan_id`, `input_hash`, `configuration` and `rule_set`, and
