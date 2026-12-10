@@ -1,0 +1,376 @@
+package lower
+
+import (
+	"pert/internal/check"
+	"pert/internal/ir"
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+func (b *builder) expr(e syntax.Expr) *ir.Value {
+	if !b.live() {
+		return nil
+	}
+	t := b.info.Types[e]
+	switch e := e.(type) {
+	case *syntax.Lit:
+		return b.literal(e, t, false, e.Sp)
+	case *syntax.UnitExpr:
+		return b.constant(unit, "()", e.Sp)
+	case *syntax.ParenExpr:
+		return b.expr(e.X)
+	case *syntax.PathExpr:
+		switch obj := b.use(e.Path).(type) {
+		case *check.Local, *check.Param:
+			got := b.bindings[obj]
+			if got.slot != nil {
+				return b.emit(ir.Op{Kind: ir.Load, Slot: got.slot}, t, e.Sp)
+			}
+			return got.value
+		case *check.VariantObj:
+			return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: obj.Variant.Index}, t, e.Sp)
+		case *check.Const:
+			return b.constRef(obj, e.Sp)
+		default:
+			b.unsupported(e.Sp, "value reference %q", e.Path.Segs[len(e.Path.Segs)-1].Name)
+		}
+	case *syntax.UnaryExpr:
+		if l, ok := e.X.(*syntax.Lit); e.Op == "-" && ok {
+			return b.literal(l, t, true, e.Sp)
+		}
+		if e.Op != "!" {
+			b.unsupported(e.Sp, "unary %s", e.Op)
+			return nil
+		}
+		x := b.expr(e.X)
+		if b.live() {
+			return b.emit(ir.Op{Kind: ir.Not, Args: []*ir.Value{x}}, t, e.Sp)
+		}
+	case *syntax.BinaryExpr:
+		return b.binary(e, t)
+	case *syntax.ArrayExpr:
+		return b.array(e, t)
+	case *syntax.IndexExpr:
+		return b.index(e, t)
+	case *syntax.CallExpr:
+		return b.call(e, t)
+	case *syntax.TypedCallExpr:
+		builtin, ok := b.info.Uses[e.Head].(*check.Builtin)
+		if !ok {
+			b.unsupported(e.Sp, "typed call to %s", e.Head.Name)
+			return nil
+		}
+		var ts []types.Type
+		for _, a := range e.TArgs {
+			ts = append(ts, b.info.TypeOf[a])
+		}
+		return b.intrinsic(builtin.Name(), e.Args, ts, t, e.Sp)
+	case *syntax.IfExpr:
+		return b.ifExpr(e, t)
+	case *syntax.MatchExpr:
+		return b.matchExpr(e, t)
+	case *syntax.ArmReturn:
+		b.returnValue(e.Value)
+	case *syntax.ArmBreak:
+		b.breakLoop(e.Sp)
+	case *syntax.ArmContinue:
+		b.continueLoop(e.Sp)
+	case *syntax.SelectExpr:
+		b.unsupported(e.Sp, "field selection")
+	case *syntax.TryExpr:
+		b.unsupported(e.Sp, "try expression")
+	case *syntax.LayoutExpr:
+		b.unsupported(e.Sp, "%s layout expression", e.Op)
+	case *syntax.MoveExpr:
+		b.unsupported(e.Sp, "move expression")
+	}
+	return nil
+}
+
+// T2, I16: signed literals, including the minimum value, are decoded as a
+// single constant. Unary minus here is part of the literal's spelling.
+func (b *builder) literal(e *syntax.Lit, t types.Type, neg bool, site source.Span) *ir.Value {
+	switch e.Kind {
+	case "bool":
+		return b.constant(t, e.Text, site)
+	case "int":
+		n, _ := lit.Int(e.Text)
+		if neg {
+			n.Neg(n)
+		}
+		return b.constant(t, n.String(), site)
+	default:
+		b.unsupported(site, "%s literal", e.Kind)
+		return nil
+	}
+}
+
+// T29, I19: materialize simple constants at the use site. Expressions
+// needing target constant evaluation cannot be evaluated at run time.
+func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
+	seen := make(map[*check.Const]bool)
+	for {
+		if seen[obj] {
+			b.unsupported(site, "cycle in constant %s", obj.Name())
+			return nil
+		}
+		seen[obj] = true
+		e := obj.Decl.Value
+		for {
+			p, ok := e.(*syntax.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p.X
+		}
+		t := b.info.Types[e]
+		switch e := e.(type) {
+		case *syntax.Lit:
+			return b.literal(e, t, false, site)
+		case *syntax.UnaryExpr:
+			if l, ok := e.X.(*syntax.Lit); ok && e.Op == "-" {
+				return b.literal(l, t, true, site)
+			}
+		case *syntax.UnitExpr:
+			return b.constant(unit, "()", site)
+		case *syntax.PathExpr:
+			switch ref := b.use(e.Path).(type) {
+			case *check.Const:
+				obj = ref
+				continue
+			case *check.VariantObj:
+				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: ref.Variant.Index}, t, site)
+			}
+		}
+		b.unsupported(site, "initializer of constant %s", obj.Name())
+		return nil
+	}
+}
+
+var binaryOps = map[string]ir.OpKind{
+	"+": ir.Add, "-": ir.Sub, "*": ir.Mul,
+	"==": ir.Eq, "!=": ir.Ne, "<": ir.Lt, "<=": ir.Le, ">": ir.Gt, ">=": ir.Ge,
+}
+
+// I1, I2: the left operand is evaluated before the right operand, and a
+// short-circuit operator passes the left value straight to the join.
+func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
+	x := b.expr(e.X)
+	if !b.live() {
+		return nil
+	}
+	if e.Op == "&&" || e.Op == "||" {
+		rhs, join := b.block(), b.block(boolean)
+		branch := &ir.Branch{Cond: x, Then: rhs, Else: join, ElseArgs: []*ir.Value{x}}
+		if e.Op == "||" {
+			branch.Then, branch.Else = join, rhs
+			branch.ThenArgs, branch.ElseArgs = branch.ElseArgs, nil
+		}
+		b.end(branch)
+		b.current = rhs
+		y := b.expr(e.Y)
+		if b.live() {
+			b.end(&ir.Jump{To: join, Args: []*ir.Value{y}})
+		}
+		b.current = join
+		return join.Params[0]
+	}
+	op, ok := binaryOps[e.Op]
+	if !ok {
+		b.unsupported(e.Sp, "binary %s", e.Op)
+		return nil
+	}
+	y := b.expr(e.Y)
+	if !b.live() {
+		return nil
+	}
+	if op >= ir.Eq && op <= ir.Ge {
+		if x.Type == unit {
+			text := "false"
+			if op == ir.Eq {
+				text = "true"
+			}
+			return b.constant(boolean, text, e.Sp)
+		}
+		if !scalarComparison(x.Type) {
+			b.unsupported(e.Sp, "comparison on %s", x.Type)
+			return nil
+		}
+	}
+	return b.emit(ir.Op{Kind: op, Args: []*ir.Value{x, y}}, t, e.Sp)
+}
+
+func scalarComparison(t types.Type) bool {
+	if types.IsInteger(t) || t == boolean {
+		return true
+	}
+	if n, ok := t.(*types.Named); ok && n.Obj.Kind == types.EnumType {
+		for _, v := range n.Obj.Variants {
+			if v.Payload != nil {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// I1, I2, T9: listed elements evaluate left to right; a repeated element
+// evaluates once, including for an empty result.
+func (b *builder) array(e *syntax.ArrayExpr, t types.Type) *ir.Value {
+	var elems []*ir.Value
+	for _, el := range e.Elems {
+		elems = append(elems, b.expr(el))
+		if !b.live() {
+			return nil
+		}
+	}
+	if e.Repeat != nil {
+		array, ok := t.(*types.Array)
+		if !ok {
+			b.unsupported(e.Sp, "repeat array with a nonconstant length")
+			return nil
+		}
+		n := array.Len
+		// MakeArray carries an operand per element. Bound the expansion.
+		if n > 1<<16 {
+			b.unsupported(e.Sp, "repeat array with %d elements (IR operand limit is %d)", n, 1<<16)
+			return nil
+		}
+		value := elems[0]
+		elems = make([]*ir.Value, n)
+		for i := range elems {
+			elems[i] = value
+		}
+	}
+	return b.emit(ir.Op{Kind: ir.MakeArray, Args: elems}, t, e.Sp)
+}
+
+func (b *builder) index(e *syntax.IndexExpr, t types.Type) *ir.Value {
+	view := b.sequence(e.X, e.Sp, e.Index == nil, t)
+	if !b.live() || e.Index == nil {
+		return view
+	}
+	index := b.expr(e.Index)
+	if !b.live() {
+		return nil
+	}
+	return b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, t, e.Sp)
+}
+
+// O18, I1, I7: borrow the array's slot when the expression names a
+// binding. An array temporary may be spilled for indexing, but spilling
+// cannot implement a borrow of a projected place.
+func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view types.Type) *ir.Value {
+	a, ok := b.info.Types[e].(*types.Array)
+	if !ok {
+		return b.expr(e)
+	}
+	slot := b.bindings[b.object(e)].slot
+	if slot == nil {
+		if borrow {
+			b.unsupported(site, "array borrow without a local or parameter slot")
+			return nil
+		}
+		v := b.expr(e)
+		if !b.live() {
+			return nil
+		}
+		slot = b.slot("", v, site)
+	}
+	if _, ok := view.(*types.View); !borrow || !ok {
+		view = &types.View{Seq: &types.Slice{Elem: a.Elem}}
+	}
+	return b.emit(ir.Op{Kind: ir.SlotView, Slot: slot}, view, site)
+}
+
+// I1, I5: resolve the direct callee first, then lower arguments in source
+// order. The milestone IR has no first-class or indirect call operation.
+func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
+	if e.Fields != nil {
+		b.unsupported(e.Sp, "named-field construction")
+		return nil
+	}
+	var op ir.Op
+	switch fn := b.object(e.Fun).(type) {
+	case *check.Func:
+		if fn.Type.Result == types.Typ[types.Never] {
+			b.unsupported(e.Sp, "call with never result type")
+			return nil
+		}
+		if fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil {
+			b.unsupported(e.Sp, "call to @test function %s", declID(fn))
+			return nil
+		}
+		for _, p := range fn.Type.Params {
+			if p.Mode == syntax.Write {
+				b.unsupported(e.Sp, "call with a write parameter")
+				return nil
+			}
+		}
+		op = ir.Op{Kind: ir.Call, Callee: declID(fn)}
+	case *check.VariantObj:
+		op = ir.Op{Kind: ir.MakeVariant, Variant: fn.Variant.Index}
+	case *check.Builtin:
+		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
+	case *check.TypeObj:
+		b.unsupported(e.Sp, "struct construction")
+		return nil
+	default:
+		b.unsupported(e.Sp, "indirect call")
+		return nil
+	}
+	op.Args = b.arguments(e.Args, false, nil)
+	if !b.live() {
+		return nil
+	}
+	return b.emit(op, t, e.Sp)
+}
+
+func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t types.Type, site source.Span) *ir.Value {
+	switch name {
+	case "convert", "load_be", "checked_add", "checked_slice", "len",
+		"assert", "assert_eq", "raw_read_bytes", "raw_data", "raw_store":
+	default:
+		b.unsupported(site, "intrinsic %s", name)
+		return nil
+	}
+	var sliceView types.Type
+	if name == "checked_slice" {
+		if option, ok := t.(*types.Option); ok {
+			sliceView = option.Elem
+		}
+	}
+	vals := b.arguments(args, name == "checked_slice", sliceView)
+	if !b.live() {
+		return nil
+	}
+	if name == "assert_eq" && !scalarComparison(vals[0].Type) {
+		b.unsupported(site, "assert_eq on %s", vals[0].Type)
+		return nil
+	}
+	return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: name, TypeArgs: ts, Args: vals}, t, site)
+}
+
+func (b *builder) arguments(args []*syntax.Arg, borrowFirst bool, view types.Type) []*ir.Value {
+	var vals []*ir.Value
+	for i, a := range args {
+		if a.Write {
+			b.unsupported(a.Sp, "write argument")
+			return nil
+		}
+		var v *ir.Value
+		if i == 0 && borrowFirst {
+			v = b.sequence(a.X, a.Sp, true, view)
+		} else {
+			v = b.expr(a.X)
+		}
+		if !b.live() {
+			return nil
+		}
+		vals = append(vals, v)
+	}
+	return vals
+}

@@ -1,0 +1,240 @@
+// Package lower builds the milestone typed IR from checked Pert syntax.
+package lower
+
+import (
+	"fmt"
+	"strings"
+
+	"pert/internal/check"
+	"pert/internal/ir"
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+var (
+	unit    = types.Typ[types.Unit]
+	size    = types.Typ[types.Usize]
+	boolean = types.Typ[types.Bool]
+)
+
+// Module lowers the functions of m for target after Collect, Resolve,
+// DeclTypes and Bodies have succeeded. It skips @test functions and
+// reports constructs outside the milestone subset.
+func Module(prog *check.Program, m *check.Module, target string) (*ir.Module, error) {
+	out := &ir.Module{Path: m.Path, Target: target}
+	for _, decl := range m.File.Decls {
+		var name *syntax.Ident
+		var params []*syntax.Param
+		var span source.Span
+		var body *syntax.Block
+		var exported string
+		extern, cabi := false, false
+		switch d := decl.(type) {
+		case *syntax.FnDecl:
+			if attr(d.Attrs, "test") != nil {
+				continue
+			}
+			name, params, span, body = d.Name, d.Params, d.Sp, d.Body
+			if a := attr(d.Attrs, "export"); a != nil {
+				cabi = true
+				if len(a.Args) != 1 || a.Args[0].Key != nil {
+					return nil, fmt.Errorf("%s: @export requires a symbol", a.Sp.At())
+				}
+				symbol, ok := a.Args[0].Value.(*syntax.Lit)
+				if !ok || symbol.Kind != "text" {
+					return nil, fmt.Errorf("%s: @export requires a text symbol", a.Sp.At())
+				}
+				exported = lit.Text(symbol.Text)
+				if exported == "" || strings.ContainsRune(exported, 0) {
+					return nil, fmt.Errorf("%s: @export requires a nonempty, NUL-free symbol", a.Sp.At())
+				}
+			}
+		case *syntax.ExternDecl:
+			name, params, span = d.Name, d.Params, d.Sp
+			extern, cabi = true, true
+		default:
+			continue
+		}
+
+		obj := prog.Info.Defs[name].(*check.Func)
+		fn := &ir.Func{
+			Name: declID(obj), Span: span, Result: obj.Type.Result,
+			Extern: extern, Exported: exported, CABI: cabi,
+		}
+		if fn.Result == types.Typ[types.Never] {
+			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())
+		}
+		b := builder{
+			info: prog.Info, fn: fn,
+			addressed: make(map[check.Object]bool),
+			bindings:  make(map[check.Object]binding),
+		}
+		for i, p := range params {
+			if p.Mode == syntax.Write {
+				return nil, fmt.Errorf("%s: %s: unsupported write parameter", fn.Name, p.Sp.At())
+			}
+			t := obj.Type.Params[i].Type
+			if _, array := t.(*types.Array); array && originatesAt(fn.Result, p.Name.Name) {
+				// I7, T12: a by-value array parameter cannot provide the
+				// caller storage required by a returned borrow.
+				return nil, fmt.Errorf("%s: %s: unsupported returned view of an array parameter", fn.Name, p.Sp.At())
+			}
+			fn.Params = append(fn.Params, b.value(t))
+		}
+		if body != nil {
+			b.scan(body)
+			if b.err != nil {
+				return nil, fmt.Errorf("%s: %w", fn.Name, b.err)
+			}
+			b.current = b.block()
+			b.current.Params = fn.Params
+			for i, p := range params {
+				b.bind(p.Name, fn.Params[i], p.Sp)
+			}
+			b.stmts(body)
+			if b.live() {
+				b.end(&ir.Return{})
+			}
+		}
+		if b.err != nil {
+			return nil, fmt.Errorf("%s: %w", fn.Name, b.err)
+		}
+		out.Funcs = append(out.Funcs, fn)
+	}
+	return out, nil
+}
+
+func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
+	for _, a := range attrs {
+		if a.Name.Name == name {
+			return a
+		}
+	}
+	return nil
+}
+
+func declID(fn *check.Func) string { return fn.Module.Path + "::" + fn.Name() }
+
+type binding struct {
+	value *ir.Value
+	slot  *ir.Slot
+}
+
+type builder struct {
+	info      *check.Info
+	fn        *ir.Func
+	current   *ir.Block
+	nextValue int
+	bindings  map[check.Object]binding
+	addressed map[check.Object]bool
+	loop      *loop
+	err       error
+}
+
+func (b *builder) live() bool { return b.current != nil && b.err == nil }
+
+func (b *builder) unsupported(site source.Span, format string, args ...any) {
+	if b.err == nil {
+		b.err = fmt.Errorf("%s: unsupported %s", site.At(), fmt.Sprintf(format, args...))
+	}
+}
+
+func (b *builder) value(t types.Type) *ir.Value {
+	v := &ir.Value{ID: b.nextValue, Type: t}
+	b.nextValue++
+	return v
+}
+
+func (b *builder) block(params ...types.Type) *ir.Block {
+	block := &ir.Block{ID: len(b.fn.Blocks)}
+	for _, t := range params {
+		block.Params = append(block.Params, b.value(t))
+	}
+	b.fn.Blocks = append(b.fn.Blocks, block)
+	return block
+}
+
+func (b *builder) end(term ir.Term) {
+	b.current.Term = term
+	b.current = nil
+}
+
+// I7: keep every emitted operation's type and source site.
+func (b *builder) emit(op ir.Op, t types.Type, site source.Span) *ir.Value {
+	op.Site = site
+	if t != nil {
+		op.Result = b.value(t)
+	}
+	b.current.Ops = append(b.current.Ops, &op)
+	return op.Result
+}
+
+func (b *builder) constant(t types.Type, text string, site source.Span) *ir.Value {
+	return b.emit(ir.Op{Kind: ir.Const, Lit: text}, t, site)
+}
+
+func (b *builder) slot(name string, val *ir.Value, site source.Span) *ir.Slot {
+	slot := &ir.Slot{ID: len(b.fn.Slots), Name: name, Type: val.Type}
+	b.fn.Slots = append(b.fn.Slots, slot)
+	b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{val}}, nil, site)
+	return slot
+}
+
+func (b *builder) bind(id *syntax.Ident, val *ir.Value, site source.Span) {
+	if id.Name == "_" {
+		return
+	}
+	obj := b.info.Defs[id]
+	local, _ := obj.(*check.Local)
+	if b.addressed[obj] || local != nil && local.Var {
+		b.bindings[obj] = binding{slot: b.slot(id.Name, val, site)}
+	} else {
+		b.bindings[obj] = binding{value: val}
+	}
+}
+
+func (b *builder) use(path *syntax.Path) check.Object {
+	return b.info.Uses[path.Segs[len(path.Segs)-1]]
+}
+
+func (b *builder) object(e syntax.Expr) check.Object {
+	for {
+		switch x := e.(type) {
+		case *syntax.PathExpr:
+			return b.use(x.Path)
+		case *syntax.ParenExpr:
+			// The parentheses do not change the place or direct callee.
+			e = x.X
+		default:
+			return nil
+		}
+	}
+}
+
+func isVariant(t types.Type) bool {
+	switch t := t.(type) {
+	case *types.Named:
+		return t.Obj.Kind == types.EnumType
+	case *types.Option, *types.Result:
+		return true
+	default:
+		return false
+	}
+}
+
+func originatesAt(t types.Type, param string) bool {
+	switch t := t.(type) {
+	case *types.View:
+		return t.Origin.Kind == types.ParamOrigin && t.Origin.Name == param
+	case *types.Array:
+		return originatesAt(t.Elem, param)
+	case *types.Option:
+		return originatesAt(t.Elem, param)
+	case *types.Result:
+		return originatesAt(t.Ok, param) || originatesAt(t.Err, param)
+	default:
+		return false
+	}
+}
