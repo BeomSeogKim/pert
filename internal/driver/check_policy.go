@@ -7,6 +7,7 @@ import (
 
 	"pert/internal/check"
 	"pert/internal/diag"
+	"pert/internal/facts"
 	"pert/internal/lit"
 	"pert/internal/policy"
 	"pert/internal/result"
@@ -43,14 +44,21 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 	ds = append(ds, unchecked...)
 	done()
 
+	ds = append(ds, c.evaluatePolicy(targets, policies, func(target string) *facts.Set { return check.Facts(prog, target) })...)
+	return scopeDiagnostics(ds, targets)
+}
+
+// P9: the policy stage reads only fact rows, whichever stage produced them.
+func (c *checkRun) evaluatePolicy(targets []string, policies []*policy.File, factsOf func(target string) *facts.Set) []diag.Occurrence {
 	if len(policies) != 0 {
-		ds = append(ds, c.checkPolicy(prog, targets, policies)...)
-	} else if c.expected != "" && len(c.plan.Policy) == 0 {
+		return c.checkPolicy(targets, policies, factsOf)
+	}
+	if c.expected != "" && len(c.plan.Policy) == 0 {
 		// V11: with --expect-policy and no policy file there is still a
 		// record whose identity is compared; it has no rules.
 		c.policy = policyResult(nil, nil, nil, len(targets) == len(c.plan.Targets))
 	}
-	return scopeDiagnostics(ds, targets)
+	return nil
 }
 
 // checkBodies type-checks function bodies and const initializers. The
@@ -86,14 +94,14 @@ func (c *checkRun) readPolicies() ([]*policy.File, []diag.Occurrence) {
 	return files, ds
 }
 
-func (c *checkRun) checkPolicy(prog *check.Program, targets []string, files []*policy.File) []diag.Occurrence {
+func (c *checkRun) checkPolicy(targets []string, files []*policy.File, factsOf func(target string) *facts.Set) []diag.Occurrence {
 	defer c.measure("policy")()
 
 	// P9, P17: evaluate on facts from each verified target before resolving
 	// exemptions and issuing the target-specific diagnostics together.
 	evaluated := make([]policy.TargetResults, 0, len(targets))
 	for _, target := range targets {
-		set := check.Facts(prog, target)
+		set := factsOf(target)
 		evaluated = append(evaluated, policy.TargetResults{
 			Target: target, Set: set, Results: policy.Evaluate(c.plan.Package, files, set),
 		})

@@ -2,12 +2,12 @@ package driver
 
 import (
 	"cmp"
+	"path/filepath"
 	"slices"
 
 	"pert/internal/diag"
 	"pert/internal/policy"
 	"pert/internal/result"
-	"pert/internal/source"
 )
 
 // V19, V20: item order is independent of the order in which fixtures ran.
@@ -98,21 +98,20 @@ func rulePolicy(files []*policy.File, rule string) []*policy.File {
 
 func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verified []string, files []*policy.File) ([]diag.Occurrence, bool) {
 	id := c.plan.Package + "/" + f.path
-	child := checkRun{fs: c.fs, plan: f.plan, elapsed: make(map[string]float64)}
+	child := checkRun{
+		dir: filepath.Join(c.dir, filepath.FromSlash(f.path)), fs: c.fs, plan: f.plan,
+		elapsed: make(map[string]float64), factSource: c.factSource,
+	}
 	targets := slices.DeleteFunc(child.targets(), func(target string) bool { return !slices.Contains(verified, target) })
 	if len(targets) == 0 {
 		return nil, false
 	}
-	prog, findings := child.checkSources(targets, files)
+	loaded, findings := child.sourceStages(targets, files)
 	actual := scopeDiagnostics(findings, targets)
 	var expected []fixtureMarker
 	var harness []diag.Occurrence
-	if f.witness != "" && prog != nil {
-		sources := make([]*source.File, 0, len(prog.Packages[0].Modules))
-		for _, mod := range prog.Packages[0].Modules {
-			sources = append(sources, mod.Src)
-		}
-		expected, harness = fixtureMarkers(sources, child.targets(), c.plan.Package, f.rule, f.witness)
+	if f.witness != "" && loaded {
+		expected, harness = fixtureMarkers(child.moduleSources(), child.targets(), c.plan.Package, f.rule, f.witness)
 	}
 	var parent []diag.Occurrence
 	for i := range items {
@@ -130,7 +129,7 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 		case f.witness == "" && (len(errors) != 0 || !certainRule(child.policy, item.Target)):
 			item.Outcome = "fail"
 			diagnostics = append(diagnostics, fixtureFailure("FIXTURE.0005", "The passing fixture did not establish rule satisfaction on a certain subject."))
-		case f.witness != "" && prog == nil:
+		case f.witness != "" && !loaded:
 			item.Outcome = "fail"
 		case f.witness != "" && len(harness) != 0:
 			item.Outcome = "fail"

@@ -11,6 +11,7 @@ import (
 
 	"pert/internal/check"
 	"pert/internal/diag"
+	"pert/internal/facts"
 	"pert/internal/format"
 	"pert/internal/lex"
 	"pert/internal/load"
@@ -23,6 +24,12 @@ import (
 
 // Check runs pert check on the package whose build.plan.json is in dir.
 func Check(dir string, args ...string) *result.Result {
+	return CheckWith(dir, Options{}, args...)
+}
+
+// CheckWith runs pert check on the package whose build.plan.json is in dir,
+// taking its fact rows and check diagnostics from opts.
+func CheckWith(dir string, opts Options, args ...string) *result.Result {
 	configuration, expected, problem := checkArgs(args)
 	if problem != "" {
 		r := result.New("check", args, "invalid_invocation")
@@ -35,6 +42,7 @@ func Check(dir string, args ...string) *result.Result {
 	c := checkRun{
 		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool), expected: expected,
+		factSource: opts.FactSource,
 	}
 	outcome, findings := c.run()
 
@@ -150,7 +158,9 @@ type checkRun struct {
 	failed        map[string]bool
 	checked       map[string]bool
 	policy        *result.Policy
-	expected      string // P19: the --expect-policy digest, owner run only
+	expected      string     // P19: the --expect-policy digest, owner run only
+	factSource    FactSource // nil: the Pert source stages produce the facts
+	factSets      map[string]*facts.Set
 }
 
 // V6–V12: check and commands that depend on it report the same input evidence.
@@ -249,8 +259,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 			return "invalid_invocation", append(pins, mismatch...)
 		}
 	}
-	prog, frontEnd := c.checkSources(verified, policies)
-	c.program = prog
+	loaded, frontEnd := c.sourceStages(verified, policies)
 	ds = append(append(frontEnd, pins...), scopeDiagnostics(policyErrors, verified)...)
 	fixturesComplete := len(c.fixtures) == 0
 	if !hasError(policyErrors) {
@@ -265,7 +274,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 			c.failed[d.Target] = true
 		}
 	}
-	c.complete = prog != nil && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
+	c.complete = loaded && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
 		(len(policies) == 0 || c.policy != nil) && fixturesComplete
 	if len(pins) != 0 || c.missingSource {
 		return "missing_prerequisite", ds
@@ -282,6 +291,16 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 
 // J22, G7, S19: both the owner and each isolated fixture use the same
 // source pipeline, with the targets whose owner pins have been verified.
+// It reports whether the package's modules were loaded.
+func (c *checkRun) sourceStages(verified []string, policies []*policy.File) (bool, []diag.Occurrence) {
+	if c.factSource != nil {
+		return true, c.checkFacts(verified, policies)
+	}
+	prog, ds := c.checkSources(verified, policies)
+	c.program = prog
+	return prog != nil, ds
+}
+
 func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*check.Program, []diag.Occurrence) {
 	prog, frontEnd := c.parse()
 	ds := frontEnd
