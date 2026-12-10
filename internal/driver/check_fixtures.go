@@ -98,7 +98,7 @@ func rulePolicy(files []*policy.File, rule string) []*policy.File {
 
 func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verified []string, files []*policy.File) ([]diag.Occurrence, bool) {
 	id := c.plan.Package + "/" + f.path
-	child := checkRun{fs: c.fs, plan: f.plan, elapsed: make(map[string]float64)}
+	child := checkRun{fs: f.fs, plan: f.plan, elapsed: make(map[string]float64)}
 	targets := slices.DeleteFunc(child.targets(), func(target string) bool { return !slices.Contains(verified, target) })
 	if len(targets) == 0 {
 		return nil, false

@@ -48,9 +48,6 @@ func TestMilestoneLocks(t *testing.T) {
 // P16, V14–V16, V19–V20, V25: compare check's compact text through the
 // same renderer used by the command, including the fixtures' diagnostics.
 func TestMilestoneAcceptance(t *testing.T) {
-	if os.Getenv("PERT_ACCEPTANCE") != "1" {
-		t.Skip("pending driver stages: pinned toolchain verification and plan identities; semantic checking and fact extraction; format status; policy evaluation and identity; rule fixture checks; compact policy and item records")
-	}
 	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
 	for _, name := range []string{"clean", "mutant"} {
 		t.Run(name, func(t *testing.T) {

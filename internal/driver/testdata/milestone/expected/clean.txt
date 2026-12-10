@@ -20,4 +20,5 @@ time	stage="lock"	ms=*
 time	stage="parse"	ms=*
 time	stage="plan"	ms=*
 time	stage="policy"	ms=*
+time	stage="verify"	ms=*
 end	complete=true	errors=0	reports=0	omitted=0

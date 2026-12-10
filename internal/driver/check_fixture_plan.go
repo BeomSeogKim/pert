@@ -18,6 +18,7 @@ import (
 type ruleFixture struct {
 	rule, path, witness string // witness is set on the failing fixture
 	plan                *plan.Plan
+	fs                  fs.FS
 }
 
 // J21, J22: discover the declared IDs without opening fixture plans, so
@@ -151,7 +152,11 @@ func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence
 	if !exactFixturePath(c.fs, f.path+"/"+name, false) {
 		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Fixture "+f.path+" needs a local "+name+".")}
 	}
-	data, err := fs.ReadFile(c.fs, f.path+"/"+name)
+	fixtureFS, err := fs.Sub(c.fs, f.path)
+	if err != nil {
+		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Cannot open fixture "+f.path+".")}
+	}
+	data, err := fs.ReadFile(fixtureFS, name)
 	if err != nil {
 		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Cannot read the plan of fixture "+f.path+".")}
 	}
@@ -183,18 +188,19 @@ func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence
 		}
 		p.Targets[i] = c.plan.Targets[index]
 	}
-	p.SourceRoot = f.path + "/" + p.SourceRoot
-	if !exactFixturePath(c.fs, p.SourceRoot, true) {
+	// G25: keep the source root relative to the fixture plan for checking.
+	ownerSourceRoot := f.path + "/" + p.SourceRoot
+	if !exactFixturePath(c.fs, ownerSourceRoot, true) {
 		return []diag.Occurrence{planFinding("PLAN.0024", file, "The fixture source root must be a local directory under the fixture.")}
 	}
 	for _, other := range paths {
-		if other != f.path && within(other, p.SourceRoot) {
+		if other != f.path && within(other, ownerSourceRoot) {
 			return []diag.Occurrence{planFinding("PLAN.0024", file, "The fixture source root contains fixture "+other+".")}
 		}
 	}
 
 	p.Bindings = c.plan.Bindings
-	f.plan = p
+	f.plan, f.fs = p, fixtureFS
 	return nil
 }
 
