@@ -1,0 +1,3 @@
+fn f ( a : u8 ,     b : RawPtr< // after the opener
+u8>,
+){_ = [ a ;  3 ]; }

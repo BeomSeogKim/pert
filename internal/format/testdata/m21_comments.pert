@@ -1,0 +1,7 @@
+fn f(// after opener
+// before closer
+){
+a(// trailing
+// standalone
+b);
+}

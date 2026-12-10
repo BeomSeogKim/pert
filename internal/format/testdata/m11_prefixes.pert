@@ -1,0 +1,5 @@
+/// f
+@one
+
+@two()
+fn f(g:@noalloc fn(x:u8)->u8,h:extern(C) fn(u8)->u8) {}

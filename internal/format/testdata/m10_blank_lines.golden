@@ -1,0 +1,16 @@
+import one::a;
+import one::b;
+
+// about fields
+struct Fields {
+    a: u8,
+
+    // about b
+    b: u16
+}
+
+fn f() {
+    _ = 1;
+
+    _ = 2;
+}

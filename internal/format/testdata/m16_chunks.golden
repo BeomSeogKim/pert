@@ -1,0 +1,7 @@
+fn f() {
+    _ = long_receiver_name_that_almost_fills_a_line_when_followed_by_the_first_call(x)?
+        .a_very_long_method_name(y)?
+        (z)
+        [a]
+        [b];
+}

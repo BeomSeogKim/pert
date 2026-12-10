@@ -1,0 +1,3 @@
+@unknown(a = some::arg)
+@test()
+const NotChecked: Wrong<u8, u16> = misspelled;

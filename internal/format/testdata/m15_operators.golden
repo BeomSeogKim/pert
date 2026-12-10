@@ -1,0 +1,6 @@
+fn f() {
+    _ = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        + bbbbbbbbbbbbbbbbbbbbbbbb * ccccccccccccccccccccccc
+        + dddddddddddddddddddddddd
+        - e;
+}

@@ -1,0 +1,5 @@
+fn f(){
+while ready{
+let e: [u8; 4]=call(a_really_long_argument_name_that_must_start_at_a_new_indentation_level,b,c);
+}
+}

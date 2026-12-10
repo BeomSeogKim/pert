@@ -1,0 +1,6 @@
+fn f(a:[u8;8 >> 1], b:RawPtr<RawPtr<[u8;8 >> 1]>>){
+_=(value) [ a[ i ] ];
+_=[a,b,];
+_ = Point(x: (a), y: b,);
+_ = if a { if b {a} else {b} } else if value {a} else {b};
+}

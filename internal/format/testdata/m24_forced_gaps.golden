@@ -1,0 +1,9 @@
+fn f() {
+    a; // trailing a
+
+    // standalone between
+    b;
+
+    f( // keep this line and break before the closer
+    );
+}

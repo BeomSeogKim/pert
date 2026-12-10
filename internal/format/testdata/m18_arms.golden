@@ -1,0 +1,8 @@
+fn f() {
+    _ = match x {
+        Type::FirstVeryLongVariantNameWithTheSamePayload(a)
+            | Type::SecondVeryLongVariantNameWithTheSamePayload(a) =>
+            return a,
+        Type::Else => continue
+    };
+}

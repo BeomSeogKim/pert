@@ -1,0 +1,68 @@
+pub enum DecodeError {
+    Truncated,
+    Oversized
+}
+
+@noalloc
+pub fn decode(src: read Bytes, limit: u32) -> Result<View<Bytes> from src, DecodeError> {
+    let n = match load_be<u32>(src, 0) { Ok(v) => v, Err(_) => return Err(DecodeError::Truncated) };
+    if n > limit {
+        return Err(DecodeError::Oversized);
+    }
+    let end = match checked_add(4usize, convert<usize>(n)) {
+        Some(v) => v,
+        None => return Err(DecodeError::Truncated)
+    };
+    return match checked_slice(src, 4, end) {
+        Some(v) => Ok(v),
+        None => Err(DecodeError::Truncated)
+    };
+}
+
+@test
+fn valid() {
+    let a: [u8; 5] = [0, 0, 0, 1, 42];
+    match decode(a[..], 16) {
+        Ok(v) => {
+            assert_eq(len(v), 1usize);
+            for b in v {
+                assert_eq(b, 42u8);
+            }
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn truncated() {
+    let a: [u8; 5] = [0, 0, 0, 2, 42];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, DecodeError::Truncated);
+        }
+    }
+}
+
+@test
+fn oversized() {
+    let a: [u8; 4] = [255, 255, 255, 255];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, DecodeError::Oversized);
+        }
+    }
+}
+
+@test(trap = index_out_of_bounds)
+fn bad_index() {
+    let a: [u8; 1] = [42];
+    _ = a[1usize];
+}

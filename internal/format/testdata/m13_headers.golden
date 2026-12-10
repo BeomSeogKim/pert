@@ -1,0 +1,6 @@
+fn long_header_with_independent_result_break(first_parameter: u8, second_parameter: u16)
+    -> Result<u8, E> {}
+
+fn origin()
+    -> View<Bytes>
+        from very_long_origin_name_that_requires_an_origin_continuation_and_has_no_internal_breaks {}

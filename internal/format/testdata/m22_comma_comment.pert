@@ -1,0 +1,6 @@
+fn f(){
+g(x // first inline
+, // second inline
+// standalone after second inline
+);
+}

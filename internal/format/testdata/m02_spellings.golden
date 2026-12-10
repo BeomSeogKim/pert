@@ -1,0 +1,5 @@
+fn f(x: RawPtr<RawPtr<u8>>) {
+    f(m::a < b, c > (d));
+    let n = 0x00_FFu16;
+    let c = '\u{41}';
+}

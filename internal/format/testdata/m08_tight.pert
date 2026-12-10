@@ -1,0 +1,4 @@
+fn f(x:RawPtr<RawPtr<u8>>){
+_ = - -x . value;
+for i in 0 .. 10 {}
+}

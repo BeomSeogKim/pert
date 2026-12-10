@@ -1,0 +1,11 @@
+/// detached one
+
+/// detached two
+
+/// attached
+@ok
+fn f(){}
+
+/// detached
+
+fn g(){}

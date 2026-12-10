@@ -1,0 +1,4 @@
+fn f(){
+split_write(write s,at) as left,right{}else{}
+thread::spawn(grant,worker(arg,),) as task_with_a_name_long_enough_to_move_the_bindings_onto_their_own_continuation_line {}else(err){}
+}

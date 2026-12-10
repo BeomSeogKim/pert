@@ -1,0 +1,8 @@
+fn  f(){foo(
+//~ NAME.0001 "foo"^
+x); //~ inline, ordinary
+
+//~ SYN.0001 as=empty ^"x"#2
+//~ SYN.0002 rule=allow target=aarch64-apple-darwin "x"..
+y;
+}

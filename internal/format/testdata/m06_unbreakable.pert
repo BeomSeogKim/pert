@@ -1,0 +1,1 @@
+const this_token_is_longer_than_a_line_but_has_no_legal_break_inside_the_token_or_in_the_declaration_prefix: u8=1;

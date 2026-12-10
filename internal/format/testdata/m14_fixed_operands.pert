@@ -1,0 +1,5 @@
+extern(C,"a_very_long_external_symbol_name_that_makes_the_external_operand_list_break_even_without_parameters",) fn f();
+fn g(){
+_=move(very_long_place_name_that_makes_the_single_operand_break_even_though_it_is_the_only_operand_written_here,);
+_=offsetof(Foo,field,);
+}

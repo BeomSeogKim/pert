@@ -1,0 +1,3 @@
+fn f(){
+return very_long_call_name_that_cannot_move_to_a_line_by_itself_as_there_is_no_break_allowed_after_return(a,b);
+}

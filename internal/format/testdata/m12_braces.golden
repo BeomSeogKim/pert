@@ -1,0 +1,10 @@
+fn f() {
+    if a {
+        f();
+    } else if b {} else {
+        g();
+    }
+    if a // header
+    {} // closing
+    else {}
+}
