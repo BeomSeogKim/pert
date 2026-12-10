@@ -1,0 +1,228 @@
+package check
+
+import (
+	"strings"
+	"testing"
+
+	"pert/internal/diag"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+func TestBodiesStatementsAndValues(t *testing.T) {
+	src := `
+const count: usize = 2;
+const step: usize = 1;
+const selected: usize = if true { convert<usize>(2u8) } else { 0 - 1 };
+enum Tag { A, B(u16) }
+fn identity(x: u16) -> u16 { return x; }
+fn borrow(xs: read Slice<u16>) -> usize { return len(xs); }
+fn exercise(flag: bool, tag: Tag) -> u16 {
+	let pick: fn(u16) -> u16 = identity;
+	let a: [u16; 3] = [4; count + step];
+	let b = [3, pick(4)];
+	let c: [u8; 2] = [0; match true { true => selected, false => 7 }];
+	_ = c;
+	let index: usize = borrow(a[..]);
+	var n: u16 = a[0] + b[1];
+	if !flag || flag && true { n = 1 + pick(2) * n - 1; }
+	else { n = match tag { Tag::A => 1, Tag::B(v) => v }; }
+	match flag {
+		true => { _ = Tag::A; _ = Tag::B(n); },
+		false => { (); }
+	}
+	for x in a[..] {
+		n = if x < n { break } else if x >= n { continue } else { x };
+	}
+	return if flag { return 4 } else { n };
+}
+fn peer_inference(x: Option<u16>, flag: bool) {
+	let y = 1 + match x { Some(v) => v, None => 0 };
+	let z = if flag { 1 } else { match x { Some(v) => v, None => 0 } };
+	_ = y + z;
+}
+fn literal_patterns(x: i8) -> u8 {
+	return match x { -128 => 1, 0x0i8 => 2, _ => 3 };
+}
+fn options(x: u16) -> Option<u16> {
+	let o = if x != 0 { None } else { Some(x) };
+	return o;
+}
+fn text_and_scalars() -> bool {
+	let ch = 'x';
+	let t = "abc";
+	_ = len(t);
+	let r: f32 = -2.5;
+	return (ch <= 'y') && r == -2.5f32;
+}
+fn completion(flag: bool) -> u8 {
+	if flag { return 1; } else { return 2; }
+}
+`
+	if got := bodyCodes(t, map[string]string{"app::a": src}); got != "" {
+		t.Errorf("valid statements and expressions: %s", got)
+	}
+}
+
+func TestBodiesDiagnosticCoverage(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		{"initializer", "const x: u32 = true;", "TYPE.0001"},
+		{"arm type", "fn f(x: bool) { let a = if x { 1u8 } else { false }; }", "TYPE.0001"},
+		{"nominal identity", "enum A { V } enum B { V } fn f() -> bool { return A::V == B::V; }", "TYPE.0001"},
+		{"array identity", "fn f(a: [u8; 1], b: [u8; 2]) -> bool { return a == b; }", "TYPE.0001"},
+		{"unconstrained arithmetic", "fn f() { let a = 1; }", "TYPE.0002"},
+		{"unconstrained constructor", "fn f() { _ = None; }", "TYPE.0002"},
+		{"context range", "const x: i8 = -129;", "TYPE.0003"},
+		{"signed suffix range", "const x: i8 = -129i8;", "TYPE.0003"},
+		{"views with different origins", "fn f(a: read [u8; 2]) -> bool { return a[..] == \"foo\"; }", "TYPE.0004"},
+		{"structural equality with view", "fn f(a: [View<Bytes>; 1]) -> bool { return a == a; }", "TYPE.0004"},
+		{"ordering bool", "fn f() -> bool { return true < false; }", "TYPE.0004"},
+		{"total range", "fn f(x: i8) -> u16 { return convert<u16>(x); }", "TYPE.0005"},
+		{"load generic domain", "fn f(s: read Bytes) { _ = load_be<usize>(s, 0); }", "TYPE.0006"},
+		{"generic count", "fn f() { _ = convert<u8, u8>(1u8); }", "TYPE.0006"},
+		{"positional argument count", "fn f(x: u8) {} fn g() { f(); }", "TYPE.0007"},
+		{"constructor count", "enum E { V(u16) } fn f() { _ = E::V(); }", "TYPE.0007"},
+		{"repeat move at zero", "fn f(a: [u8; 1]) { _ = [a; 0]; }", "TYPE.0008"},
+		{"missing explicit array borrow", "fn f(s: read Bytes) {} fn g(a: [u8; 2]) { f(a); }", "TYPE.0009"},
+		{"invalid slice", "fn f(x: bool) { _ = checked_slice(x, 0, 1); }", "TYPE.0009"},
+		{"slice of a temporary", "fn f() { _ = [1u8][..]; }", "TYPE.0009"},
+		{"index type", "fn f(a: [u8; 2]) { _ = a[0u8]; }", "TYPE.0010"},
+		{"text index", "fn f() { _ = \"abc\"[1]; }", "TYPE.0010"},
+		{"function mode mismatch", "fn f(x: read u8) {} fn g() { let h: fn(u8) = f; }", "TYPE.0021"},
+		{"iteration source", "fn f(a: u16) { for x in a { _ = x; } }", "TYPE.0022"},
+		{"pattern arity", "fn f(a: Option<u16>) { match a { Some => {}, None => {} } }", "TYPE.0023"},
+		{"builtin wildcard", "fn f(a: Option<u16>) { match a { Some(_) => {}, _ => {} } }", "TYPE.0024"},
+		{"unused binding", "fn f(a: Option<u16>) { match a { Some(v) => {}, None => {} } }", "TYPE.0025"},
+		{"intrinsic domain", "fn f() { _ = checked_add(true, false); }", "TYPE.0027"},
+		{"raw intrinsic domain", "fn f(p: RawPtr<bool>) { raw_store(p, true); }", "TYPE.0027"},
+		{"missing return", "fn f(x: bool) -> u8 { if x { return 1; } }", "FLOW.0001"},
+		{"outside loop arm", "fn f(x: bool) -> u8 { return if x { break } else { 1 }; }", "FLOW.0002"},
+		{"match coverage", "fn f(x: bool) { match x { true => {} } }", "FLOW.0003"},
+		{"enum coverage", "enum E { A, B } fn f(x: E) -> u8 { return match x { E::A => 1 }; }", "FLOW.0003"},
+		{"literal overlap", "fn f(x: u8) { match x { 0x1 => {}, 1u8 => {}, _ => {} } }", "FLOW.0004"},
+		{"implicit discard", "fn f() { true; }", "FLOW.0005"},
+		{"result discard", "fn f(v: Result<u8, bool>) { _ = v; }", "RESULT.0001"},
+		{"repeat nonconstant", "fn f(x: usize) { _ = [0u8; x]; }", "CONST.0002"},
+		{"repeat cycle", "const n: usize = n; fn f() { _ = [0u8; n]; }", "CONST.0001"},
+		{"repeat overflow", "fn f() { _ = [0u8; 0 - 1]; }", "CONST.0003"},
+		{"out-of-subset statement", "fn f() { while true {} }", "TOOL.0011"},
+		{"uncertain unsupported completion", "fn f() -> u8 { while true { return 1; } }", "TOOL.0011"},
+		{"out-of-subset intrinsic", "fn f() { _ = checked_mul(3, 7); }", "TOOL.0011"},
+		{"out-of-subset operator", "fn f() -> u8 { return 2 / 3; }", "TOOL.0011"},
+		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0011"},
+		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0011"},
+		{"multi-payload declaration", "enum E { A(u8, u16) }", "TOOL.0011"},
+		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", "TOOL.0011 TOOL.0011"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := bodyCodes(t, map[string]string{"app::a": test.src}); got != test.want {
+				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestBodiesRecordsTypesAndOrigins(t *testing.T) {
+	src := `
+extern(C, "lib") fn external(n: usize);
+const static_bytes: [u8; 2] = [0, 1];
+fn sub(src: read Bytes) -> Option<View<Bytes> from src> {
+	return checked_slice(src, 0, len(src));
+}
+fn f(bytes: read Bytes, ptr: RawPtr<u8>) {
+	let own = sub(bytes);
+	let global = sub(static_bytes[..]);
+	let v = raw_read_bytes(ptr, 1);
+	raw_store(raw_data(v), 1);
+	let x = match own { Some(y) => len(y), None => return };
+	external(x);
+}
+`
+	prog, codes := declTypeCodes(t, map[string]string{"app::a": src})
+	if codes != "" {
+		t.Fatal(codes)
+	}
+	if ds := Bodies(prog, 64); len(ds) != 0 {
+		t.Fatal(ds)
+	}
+	decls := prog.Packages[0].Modules[0].File.Decls
+	f := decls[3].(*syntax.FnDecl)
+	for _, param := range append(append([]*syntax.Param{}, f.Params...), decls[0].(*syntax.ExternDecl).Params...) {
+		o := prog.Info.Defs[param.Name].(*Param)
+		if o.Type == nil {
+			t.Errorf("parameter %s is untyped", o.Name())
+		}
+	}
+	want := []types.Origin{
+		{Kind: types.ParamOrigin, Name: "bytes"},
+		{Kind: types.StaticOrigin},
+	}
+	for i, origin := range want {
+		call := f.Body.Stmts[i].(*syntax.LetStmt).Value.(*syntax.CallExpr)
+		got := prog.Info.Types[call].(*types.Option).Elem.(*types.View).Origin
+		if got != origin {
+			t.Errorf("origin %v, want %v", got, origin)
+		}
+		if _, ok := prog.Info.Types[call.Fun].(*types.Func); !ok {
+			t.Errorf("callee type = %v", prog.Info.Types[call.Fun])
+		}
+	}
+	match := f.Body.Stmts[4].(*syntax.LetStmt).Value.(*syntax.MatchExpr)
+	if got := prog.Info.Types[match.Arms[1].Value]; got != bodyNever {
+		t.Errorf("return arm type = %v", got)
+	}
+	store := f.Body.Stmts[3].(*syntax.ExprStmt).X.(*syntax.CallExpr)
+	if got := prog.Info.Types[store.Args[1].X]; got != types.Typ[types.U8] {
+		t.Errorf("store value type = %v", got)
+	}
+	storeType := prog.Info.Types[store.Fun].(*types.Func)
+	if storeType.Result != bodyUnit || len(storeType.Params) != 2 {
+		t.Errorf("store callee type = %s", storeType)
+	}
+}
+
+func TestBodiesTargetWidthAndDiagnosticOrder(t *testing.T) {
+	mods := map[string]string{
+		"app::z": "fn f(x: u32) -> isize { return convert<isize>(x); }",
+		"app::a": "const a: usize = 4294967296; const b: usize = false;",
+	}
+	prog, codes := declTypeCodes(t, mods)
+	if codes != "" {
+		t.Fatal(codes)
+	}
+	if got := Bodies(prog, 64); len(got) != 1 || got[0].Code != "TYPE.0001" {
+		t.Fatalf("64 bits: %v", got)
+	}
+	ds := Bodies(prog, 32)
+	if len(ds) != 3 || ds[0].Code != "TYPE.0003" || ds[1].Code != "TYPE.0001" || ds[2].Code != "TYPE.0005" {
+		t.Fatalf("32 bits: %v", ds)
+	}
+	if !strings.Contains(ds[2].Msg, "32-bit") {
+		t.Errorf("conversion message = %q", ds[2].Msg)
+	}
+	mod := prog.Packages[0].Modules[0]
+	sp := ds[1].Span.(diag.Span)
+	if got := string(mod.Src.Bytes[sp.Start:sp.End]); got != "false" {
+		t.Errorf("initializer diagnostic span = %q", got)
+	}
+}
+
+func TestBodiesRecordsRejectedExpressions(t *testing.T) {
+	prog, codes := declTypeCodes(t, map[string]string{"app::a": "fn f() -> u8 { return (1 / 2); }"})
+	if codes != "" {
+		t.Fatal(codes)
+	}
+	ds := Bodies(prog, 64)
+	if len(ds) != 1 || ds[0].Code != "TOOL.0011" {
+		t.Fatal(ds)
+	}
+	fn := prog.Packages[0].Modules[0].File.Decls[0].(*syntax.FnDecl)
+	p := fn.Body.Stmts[0].(*syntax.ReturnStmt).Value.(*syntax.ParenExpr)
+	d := p.X.(*syntax.BinaryExpr)
+	for _, expr := range []syntax.Expr{p, d, d.X, d.Y} {
+		if got := prog.Info.Types[expr]; got != invalid {
+			t.Errorf("%T has type %v, want invalid", expr, got)
+		}
+	}
+}

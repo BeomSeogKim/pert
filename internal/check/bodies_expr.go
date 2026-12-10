@@ -1,0 +1,594 @@
+package check
+
+import (
+	"fmt"
+	"strings"
+
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+func (c *bodyChecker) expr(e syntax.Expr, want types.Type) types.Type {
+	if e == nil {
+		return invalid
+	}
+	t := c.exprType(e, want)
+	c.info.Types[e] = t
+	return t
+}
+
+func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
+	switch e := e.(type) {
+	case *syntax.Lit:
+		return c.literal(e, want, false, e.Sp)
+	case *syntax.UnitExpr:
+		return bodyUnit
+	case *syntax.ParenExpr:
+		return c.expr(e.X, want)
+	case *syntax.PathExpr:
+		return c.pathExpr(e, want)
+	case *syntax.UnaryExpr:
+		return c.unary(e, want)
+	case *syntax.BinaryExpr:
+		return c.binary(e, want)
+	case *syntax.CallExpr:
+		return c.call(e, want)
+	case *syntax.TypedCallExpr:
+		b, _ := c.info.Uses[e.Head].(*Builtin)
+		if b != nil && b.Kind == BuiltinFunc {
+			_, result := c.intrinsic(b.Name(), e.TArgs, e.Args, want, e.Sp)
+			return result
+		}
+		return invalid
+	case *syntax.IndexExpr:
+		return c.index(e)
+	case *syntax.ArrayExpr:
+		return c.arrayExpr(e, want)
+	case *syntax.IfExpr:
+		cond := c.expect(e.Cond, bodyBool, "TYPE.0001")
+		result := c.common([]syntax.Expr{e.Then, e.Else}, want)
+		if cond == bodyNever {
+			return bodyNever
+		}
+		return result
+	case *syntax.MatchExpr:
+		return c.matchExpr(e, want)
+	case *syntax.ArmReturn:
+		c.returnValue(e.Value, e.Sp)
+		return bodyNever
+	case *syntax.ArmBreak, *syntax.ArmContinue:
+		if c.loops == 0 {
+			c.report("FLOW.0002", bodySpan(e), "control transfer requires an enclosing loop")
+		}
+		return bodyNever
+	default:
+		return c.unsupported(bodySpan(e), "expression form")
+	}
+}
+
+// T2, T3, T8, B1
+func (c *bodyChecker) literal(e *syntax.Lit, want types.Type, neg bool, sp source.Span) types.Type {
+	t := want
+	fits := false
+	switch e.Kind {
+	case "bool":
+		return bodyBool
+	case "char":
+		return types.Typ[types.Char]
+	case "text":
+		return &types.View{Seq: types.Typ[types.Text], Origin: types.Origin{Kind: types.StaticOrigin}}
+	case "int":
+		value, suffix := lit.Int(e.Text)
+		if suffix != "" {
+			t = types.ByName[suffix]
+		}
+		if types.IsInteger(t) {
+			fits = lit.IntFits(value, neg, t.String(), c.ptrBits)
+		} else {
+			t = nil
+		}
+	case "float":
+		for _, kind := range []types.BasicKind{types.F32, types.F64} {
+			if strings.HasSuffix(e.Text, types.Typ[kind].String()) {
+				t = types.Typ[kind]
+			}
+		}
+		if t == types.Typ[types.F32] || t == types.Typ[types.F64] {
+			_, _, fits = lit.Float(e.Text, neg, t.String())
+		} else {
+			t = nil
+		}
+	}
+	if t == nil {
+		if want != invalid {
+			c.report("TYPE.0002", sp, "numeric literal has no contextual type")
+		}
+		return invalid
+	}
+	if !fits {
+		c.report("TYPE.0003", sp, fmt.Sprintf("numeric literal is outside %s", t))
+		return invalid
+	}
+	return t
+}
+
+func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
+	switch o := c.use(e.Path).(type) {
+	case *Param:
+		if o.Type != nil {
+			return o.Type
+		}
+	case *Local:
+		if o.Type != nil {
+			return o.Type
+		}
+	case *Const:
+		if o.Type != nil {
+			return o.Type
+		}
+	case *Func:
+		if o.Type != nil {
+			return o.Type
+		}
+	case *VariantObj:
+		if multiPayload(o) {
+			return c.unsupported(e.Sp, "variant with multiple payload types")
+		}
+		if variantArity(o) != 0 {
+			c.report("TYPE.0007", e.Sp, "variant constructor requires a payload argument")
+			return invalid
+		}
+		_, result := c.variantTypes(o, want, nil, e.Sp)
+		return result
+	case *Builtin:
+		return c.unsupported(e.Sp, "bare builtin in value position")
+	case *TypeObj, *ModuleObj:
+		return c.unsupported(e.Sp, "type or module in value position")
+	case nil:
+		if c.builtinModule(e.Path) {
+			return c.unsupported(e.Sp, "qualified builtin expression")
+		}
+	}
+	return invalid
+}
+
+// T2: only a minus immediately before a numeric literal belongs to it.
+func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
+	switch e.Op {
+	case "!":
+		return c.expect(e.X, bodyBool, "TYPE.0004")
+	case "-":
+		x, ok := e.X.(*syntax.Lit)
+		if ok && (x.Kind == "int" || x.Kind == "float") {
+			t := c.literal(x, want, true, e.Sp)
+			c.info.Types[x] = t
+			return t
+		}
+	}
+	return c.unsupported(e.Sp, "unary "+e.Op)
+}
+
+// T4, T31, E16, E25–E27, S30
+func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
+	switch e.Op {
+	case "&&", "||":
+		x := c.expect(e.X, bodyBool, "TYPE.0004")
+		y := c.expect(e.Y, bodyBool, "TYPE.0004")
+		if x == invalid || y == invalid {
+			return invalid
+		}
+		if x == bodyNever {
+			return bodyNever
+		}
+		return bodyBool
+	case "+", "-", "*":
+		if !types.IsInteger(want) && want != invalid {
+			want = nil
+		}
+	case "==", "!=", "<", "<=", ">", ">=":
+		want = nil
+	default:
+		return c.unsupported(e.Sp, "binary "+e.Op)
+	}
+	x, y := c.operands(e.X, e.Y, want)
+	if x == invalid || y == invalid {
+		return invalid
+	}
+	if x == bodyNever || y == bodyNever {
+		return bodyNever
+	}
+	_, xView := x.(*types.View)
+	_, yView := y.(*types.View)
+	if xView || yView {
+		c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on a view", e.Op))
+		return invalid
+	}
+	if !types.Identical(x, y) {
+		c.report("TYPE.0001", bodySpan(e.Y), fmt.Sprintf("expected %s, found %s", x, y))
+		return invalid
+	}
+	switch e.Op {
+	case "+", "-", "*":
+		if types.IsInteger(x) {
+			return x
+		}
+	case "==", "!=":
+		if bodyEquality(x, make(map[*types.TypeName]bool)) {
+			return bodyBool
+		}
+	default:
+		if types.IsInteger(x) || x == types.Typ[types.Char] || x == types.Typ[types.F32] || x == types.Typ[types.F64] {
+			return bodyBool
+		}
+	}
+	c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on %s", e.Op, x))
+	return invalid
+}
+
+func (c *bodyChecker) operands(x, y syntax.Expr, want types.Type) (types.Type, types.Type) {
+	if want == nil {
+		want = c.hint(x)
+		if want == nil {
+			want = c.hint(y)
+		}
+	}
+	if want == nil && c.needsLiteralContext(x) && !c.needsLiteralContext(y) {
+		b := c.expr(y, nil)
+		if b != bodyNever {
+			want = b
+		}
+		return c.expr(x, want), b
+	}
+	a := c.expr(x, want)
+	if want == nil && a != bodyNever {
+		want = a
+	}
+	return a, c.expr(y, want)
+}
+
+// T2: defer an untyped literal (or integer operation on such literals)
+// when another operand may establish the type.
+func (c *bodyChecker) needsLiteralContext(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.Lit:
+		return (e.Kind == "int" || e.Kind == "float") && c.hint(e) == nil
+	case *syntax.ParenExpr:
+		return c.needsLiteralContext(e.X)
+	case *syntax.UnaryExpr:
+		return e.Op == "-" && c.needsLiteralContext(e.X)
+	case *syntax.BinaryExpr:
+		switch e.Op {
+		case "+", "-", "*":
+			return c.needsLiteralContext(e.X) && c.needsLiteralContext(e.Y)
+		}
+	}
+	return false
+}
+
+// hint finds a type fixed by syntax or a resolved binding, without
+// diagnostics or writes. It supplies context to earlier untyped literals.
+func (c *bodyChecker) hint(e syntax.Expr) types.Type {
+	switch e := e.(type) {
+	case *syntax.Lit:
+		switch e.Kind {
+		case "bool":
+			return bodyBool
+		case "char":
+			return types.Typ[types.Char]
+		case "text":
+			return &types.View{Seq: types.Typ[types.Text], Origin: types.Origin{Kind: types.StaticOrigin}}
+		case "int":
+			_, suffix := lit.Int(e.Text)
+			if t := types.ByName[suffix]; t != nil {
+				return t
+			}
+		case "float":
+			for _, suffix := range []string{"f32", "f64"} {
+				if strings.HasSuffix(e.Text, suffix) {
+					return types.ByName[suffix]
+				}
+			}
+		}
+	case *syntax.UnitExpr:
+		return bodyUnit
+	case *syntax.ParenExpr:
+		return c.hint(e.X)
+	case *syntax.PathExpr:
+		switch o := c.use(e.Path).(type) {
+		case *Local:
+			return o.Type
+		case *Param:
+			return o.Type
+		case *Const:
+			return o.Type
+		case *Func:
+			if o.Type != nil {
+				return o.Type
+			}
+		case *VariantObj:
+			if o.Enum.Decl != nil || o.Enum.Name != "Option" && o.Enum.Name != "Result" {
+				return &types.Named{Obj: o.Enum}
+			}
+		}
+	case *syntax.UnaryExpr:
+		if e.Op == "!" {
+			return bodyBool
+		}
+		return c.hint(e.X)
+	case *syntax.BinaryExpr:
+		switch e.Op {
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+			return bodyBool
+		case "+", "-", "*":
+			return c.firstHint([]syntax.Expr{e.X, e.Y})
+		}
+	case *syntax.CallExpr:
+		if path := bodyPath(e.Fun); path != nil {
+			switch o := c.use(path).(type) {
+			case *Func:
+				if o.Type != nil {
+					return o.Type.Result
+				}
+			case *Builtin:
+				switch o.Name() {
+				case "len":
+					return bodySize
+				case "assert", "assert_eq", "raw_store":
+					return bodyUnit
+				}
+			case *VariantObj:
+				if o.Enum.Decl != nil {
+					return &types.Named{Obj: o.Enum}
+				}
+				if o.Enum.Name == "Option" && o.Name() == "Some" && len(e.Args) == 1 {
+					if elem := c.hint(e.Args[0].X); elem != nil {
+						return &types.Option{Elem: elem}
+					}
+				}
+			}
+		}
+		if f, ok := c.hint(e.Fun).(*types.Func); ok {
+			return f.Result
+		}
+	case *syntax.TypedCallExpr:
+		if e.Head.Name == "convert" && len(e.TArgs) == 1 {
+			if t, ok := e.TArgs[0].(*syntax.NamedType); ok && len(t.Path.Segs) == 1 {
+				if basic := types.ByName[t.Path.Segs[0].Name]; basic != nil {
+					return basic
+				}
+			}
+		}
+	case *syntax.IndexExpr:
+		if e.Index != nil {
+			return indexElem(sequence(c.hint(e.X)))
+		}
+	case *syntax.ArrayExpr:
+		if elem := c.firstHint(e.Elems); elem != nil && e.Repeat == nil {
+			return &types.Array{Elem: elem, Len: uint64(len(e.Elems))}
+		}
+	case *syntax.IfExpr:
+		return c.firstHint([]syntax.Expr{e.Then, e.Else})
+	case *syntax.MatchExpr:
+		for _, arm := range e.Arms {
+			if t := c.hint(arm.Value); t != nil && t != invalid && t != bodyNever {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+func (c *bodyChecker) firstHint(es []syntax.Expr) types.Type {
+	for _, e := range es {
+		if t := c.hint(e); t != nil && t != invalid && t != bodyNever {
+			return t
+		}
+	}
+	return nil
+}
+
+// S12, S33: the first non-never result fixes the common type. Context is
+// enough to type an unsuffixed arm, but never turns a typed arm into another type.
+func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
+	var common types.Type = bodyNever
+	context := want
+	if context == nil {
+		context = c.firstHint(es)
+	}
+	if context == nil && len(es) > 1 && c.needsLiteralContext(es[0]) {
+		for _, e := range es[1:] {
+			switch e.(type) {
+			case *syntax.MatchExpr, *syntax.IfExpr, *syntax.IndexExpr:
+				if t := c.expr(e, nil); t != invalid && t != bodyNever {
+					context = t
+				}
+			}
+			if context != nil {
+				break
+			}
+		}
+	}
+	for _, e := range es {
+		t := c.info.Types[e]
+		if t == nil {
+			t = c.expect(e, context, "TYPE.0001")
+		}
+		switch {
+		case common == invalid || t == bodyNever:
+		case t == invalid:
+			common = invalid
+		case common == bodyNever:
+			common = t
+			if context == nil {
+				context = t
+			}
+		case !bodyCompatible(common, t):
+			c.report("TYPE.0001", bodySpan(e), fmt.Sprintf("expected %s, found %s", common, t))
+			common = invalid
+		default:
+			common = mergeBodyOrigins(common, t)
+		}
+	}
+	return common
+}
+
+// E25–E27: equality is structural only for the listed aggregates.
+func bodyEquality(t types.Type, active map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Basic:
+		return t.Kind >= types.I8 && t.Kind <= types.Unit
+	case *types.Array:
+		return bodyEquality(t.Elem, active)
+	case *types.Option:
+		return bodyEquality(t.Elem, active)
+	case *types.Result:
+		return bodyEquality(t.Ok, active) && bodyEquality(t.Err, active)
+	case *types.Named:
+		if active[t.Obj] || t.Obj.Decl == nil && t.Obj.Kind == types.StructType {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
+		for _, f := range t.Obj.Fields {
+			if !bodyEquality(f.Type, active) {
+				return false
+			}
+		}
+		for _, v := range t.Obj.Variants {
+			if v.Payload != nil && !bodyEquality(v.Payload, active) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func sequence(t types.Type) types.Type {
+	if view, ok := t.(*types.View); ok {
+		return view.Seq
+	}
+	return t
+}
+
+func indexElem(t types.Type) types.Type {
+	switch t := t.(type) {
+	case *types.Array:
+		return t.Elem
+	case *types.Slice:
+		return t.Elem
+	}
+	return nil
+}
+
+// T1, T13, T14, O18
+func (c *bodyChecker) index(e *syntax.IndexExpr) types.Type {
+	x := c.expr(e.X, nil)
+	if e.Index == nil {
+		if x == invalid || x == bodyNever {
+			return x
+		}
+		a, ok := x.(*types.Array)
+		if !ok || !c.arrayPlace(e.X) {
+			c.report("TYPE.0009", e.Sp, "whole-array borrowing requires an array place")
+			return invalid
+		}
+		return &types.View{Seq: &types.Slice{Elem: a.Elem}, Origin: c.origin(e.X)}
+	}
+	i := c.expect(e.Index, bodySize, "TYPE.0010")
+	if i == invalid || x == invalid {
+		return invalid
+	}
+	if x == bodyNever || i == bodyNever {
+		return bodyNever
+	}
+	if elem := indexElem(sequence(x)); elem != nil {
+		return elem
+	}
+	c.report("TYPE.0010", e.Sp, "indexing requires an array or slice")
+	return invalid
+}
+
+// Y23: an array borrow projects storage rather than an array temporary.
+func (c *bodyChecker) arrayPlace(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.PathExpr:
+		switch c.use(e.Path).(type) {
+		case *Local, *Param, *Const:
+			return true
+		}
+	case *syntax.ParenExpr:
+		return c.arrayPlace(e.X)
+	case *syntax.IndexExpr:
+		return e.Index != nil && c.arrayPlace(e.X)
+	}
+	return false
+}
+
+// T9, O1
+func (c *bodyChecker) arrayExpr(e *syntax.ArrayExpr, want types.Type) types.Type {
+	var elem types.Type
+	if a, ok := want.(*types.Array); ok {
+		elem = a.Elem
+	}
+	length := uint64(len(e.Elems))
+	if e.Repeat != nil {
+		value := c.expect(e.Elems[0], elem, "TYPE.0001")
+		size := c.expect(e.Repeat, bodySize, "TYPE.0001")
+		if value == invalid || size == invalid {
+			return invalid
+		}
+		if value == bodyNever || size == bodyNever {
+			return bodyNever
+		}
+		if !bodyCopies(value) {
+			c.report("TYPE.0008", bodySpan(e.Elems[0]), "repeated array element does not copy implicitly")
+			return invalid
+		}
+		n, ok := c.repeatLength(e.Repeat)
+		if !ok {
+			return invalid
+		}
+		return &types.Array{Elem: value, Len: n}
+	}
+	if length == 0 {
+		if elem == nil {
+			if want != invalid {
+				c.report("TYPE.0002", e.Sp, "empty array has no contextual element type")
+			}
+			return invalid
+		}
+		return &types.Array{Elem: elem, Len: 0}
+	}
+	elem = c.common(e.Elems, elem)
+	if elem == invalid {
+		return invalid
+	}
+	for _, x := range e.Elems {
+		if c.info.Types[x] == bodyNever {
+			return bodyNever
+		}
+	}
+	return &types.Array{Elem: elem, Len: length}
+}
+
+func bodyCopies(t types.Type) bool {
+	switch t := t.(type) {
+	case *types.Basic:
+		return t.Kind >= types.I8 && t.Kind <= types.Unit
+	case *types.View, *types.RawPtr, *types.Func:
+		return true
+	case *types.Named:
+		if t.Obj.Kind == types.EnumType {
+			for _, v := range t.Obj.Variants {
+				if v.Payload != nil {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}

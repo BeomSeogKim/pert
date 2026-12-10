@@ -1,0 +1,519 @@
+package check
+
+import (
+	"fmt"
+	"math/big"
+
+	"pert/internal/lit"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
+	path := bodyPath(e.Fun)
+	if e.Fields != nil {
+		return c.unsupported(e.Sp, "named-field construction")
+	}
+	if path != nil {
+		switch o := c.use(path).(type) {
+		case *Builtin:
+			if o.Kind == BuiltinFunc {
+				t, result := c.intrinsic(o.Name(), nil, e.Args, want, e.Sp)
+				c.calleeType(e.Fun, t)
+				return result
+			}
+		case *VariantObj:
+			t, result := c.variantCall(o, e, want)
+			c.calleeType(e.Fun, t)
+			return result
+		case *TypeObj:
+			return c.unsupported(e.Sp, "struct construction")
+		}
+	}
+
+	t := c.expr(e.Fun, nil)
+	f, ok := t.(*types.Func)
+	if !ok {
+		for _, a := range e.Args {
+			c.expr(a.X, invalid)
+		}
+		if t != invalid && t != bodyNever {
+			c.report("TYPE.0001", bodySpan(e.Fun), fmt.Sprintf("call requires a function, found %s", t))
+			return invalid
+		}
+		return t
+	}
+
+	result := f.Result
+	if len(e.Args) != len(f.Params) {
+		c.argumentCount(e.Args, len(f.Params), e.Sp)
+		return invalid
+	}
+	bad, diverges := false, false
+	for i, a := range e.Args {
+		p := f.Params[i]
+		var actual types.Type
+		if p.Mode == syntax.Read {
+			actual = c.readArg(a, p.Type)
+		} else {
+			actual = c.expect(a.X, p.Type, "TYPE.0001")
+		}
+		bad = bad || actual == invalid
+		diverges = diverges || actual == bodyNever
+	}
+	// The argument types are now available to project the declared origin.
+	if path != nil {
+		if fn, ok := c.use(path).(*Func); ok {
+			result = c.callOrigin(f.Result, funcParamSyntax(fn), e.Args)
+		}
+	}
+	switch {
+	case bad:
+		return invalid
+	case diverges:
+		return bodyNever
+	default:
+		return result
+	}
+}
+
+func funcParamSyntax(fn *Func) []*syntax.Param {
+	switch d := fn.Decl.(type) {
+	case *syntax.FnDecl:
+		return d.Params
+	case *syntax.ExternDecl:
+		return d.Params
+	}
+	return nil
+}
+
+func (c *bodyChecker) callOrigin(t types.Type, params []*syntax.Param, args []*syntax.Arg) types.Type {
+	return mapBodyOrigins(t, func(origin types.Origin) types.Origin {
+		if origin.Kind == types.ParamOrigin {
+			for i, p := range params {
+				if p.Name.Name == origin.Name && i < len(args) {
+					return c.origin(args[i].X)
+				}
+			}
+			return types.Origin{}
+		}
+		return origin
+	})
+}
+
+func (c *bodyChecker) calleeType(e syntax.Expr, t types.Type) {
+	c.info.Types[e] = t
+	if p, ok := e.(*syntax.ParenExpr); ok {
+		c.calleeType(p.X, t)
+	}
+}
+
+// O17, O18: a view lends its sequence to a read parameter. An array does
+// not become a slice implicitly.
+func (c *bodyChecker) readArg(a *syntax.Arg, want types.Type) types.Type {
+	got := c.expr(a.X, want)
+	if got == invalid || got == bodyNever || want == invalid || bodyCompatible(want, got) {
+		return got
+	}
+	if v, ok := got.(*types.View); ok && bodyCompatible(want, v.Seq) {
+		return got
+	}
+	code := "TYPE.0001"
+	if _, slice := want.(*types.Slice); slice {
+		if _, array := got.(*types.Array); array {
+			code = "TYPE.0009"
+		}
+	}
+	c.require(want, got, a.Sp, code)
+	return invalid
+}
+
+func (c *bodyChecker) argumentCount(args []*syntax.Arg, n int, sp source.Span) {
+	c.report("TYPE.0007", sp, fmt.Sprintf("expected %d arguments, found %d", n, len(args)))
+	for _, a := range args {
+		c.expr(a.X, invalid)
+	}
+}
+
+func (c *bodyChecker) variantCall(v *VariantObj, e *syntax.CallExpr, want types.Type) (types.Type, types.Type) {
+	if multiPayload(v) {
+		t := c.unsupported(e.Sp, "constructor with multiple payloads")
+		return t, t
+	}
+	n := variantArity(v)
+	if len(e.Args) != n {
+		c.argumentCount(e.Args, n, e.Sp)
+		return invalid, invalid
+	}
+	var actual types.Type
+	if n != 0 {
+		payload, _ := variantPayload(v, want)
+		actual = c.expect(e.Args[0].X, payload, "TYPE.0001")
+		if actual == invalid {
+			return invalid, invalid
+		}
+	}
+	payload, ret := c.variantTypes(v, want, actual, e.Sp)
+	if ret == invalid {
+		return invalid, invalid
+	}
+	f := &types.Func{Result: ret}
+	if payload != nil {
+		f.Params = []types.Param{{Type: payload}}
+	}
+	if actual == bodyNever {
+		return f, bodyNever
+	}
+	return f, ret
+}
+
+// T20, T22: Option can be inferred from Some's payload. The unused type
+// argument of None, Ok, or Err needs context.
+func (c *bodyChecker) variantTypes(v *VariantObj, want, actual types.Type, sp source.Span) (types.Type, types.Type) {
+	if !genericVariant(v) {
+		return v.Variant.Payload, &types.Named{Obj: v.Enum}
+	}
+	payload, same := variantPayload(v, want)
+	if actual == bodyNever {
+		actual = payload
+	}
+	switch v.Name() {
+	case "Some":
+		if actual != nil {
+			return actual, &types.Option{Elem: actual}
+		}
+	case "None":
+		if same {
+			return nil, want
+		}
+	case "Ok":
+		if r, ok := want.(*types.Result); ok && actual != nil {
+			return actual, &types.Result{Ok: actual, Err: r.Err}
+		}
+	case "Err":
+		if r, ok := want.(*types.Result); ok && actual != nil {
+			return actual, &types.Result{Ok: r.Ok, Err: actual}
+		}
+	}
+	if want != invalid {
+		c.report("TYPE.0002", sp, "context does not determine the variant's generic type")
+	}
+	return invalid, invalid
+}
+
+func genericVariant(v *VariantObj) bool {
+	return v.Enum.Decl == nil && (v.Enum.Name == "Option" || v.Enum.Name == "Result")
+}
+
+func variantArity(v *VariantObj) int {
+	if genericVariant(v) && v.Name() != "None" || v.Variant.Payload != nil {
+		return 1
+	}
+	return 0
+}
+
+func multiPayload(v *VariantObj) bool {
+	d, ok := v.Enum.Decl.(*syntax.EnumDecl)
+	return ok && len(d.Variants[v.Variant.Index].Payload) > 1
+}
+
+func variantPayload(v *VariantObj, subject types.Type) (types.Type, bool) {
+	if genericVariant(v) {
+		switch s := subject.(type) {
+		case *types.Option:
+			if v.Enum.Name == "Option" {
+				if v.Name() == "Some" {
+					return s.Elem, true
+				}
+				return nil, true
+			}
+		case *types.Result:
+			if v.Enum.Name == "Result" {
+				if v.Name() == "Ok" {
+					return s.Ok, true
+				}
+				return s.Err, true
+			}
+		}
+		return nil, false
+	}
+	s, ok := subject.(*types.Named)
+	return v.Variant.Payload, ok && v.Enum == s.Obj
+}
+
+// K3: check overload domains explicitly and record an instantiated callee
+// type for the unqualified intrinsic path.
+func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Arg, want types.Type, sp source.Span) (types.Type, types.Type) {
+	typeArgs, count := 0, 0
+	switch name {
+	case "convert":
+		typeArgs, count = 1, 1
+	case "load_be":
+		typeArgs, count = 1, 2
+	case "checked_add", "assert_eq", "raw_read_bytes", "raw_store":
+		count = 2
+	case "checked_slice":
+		count = 3
+	case "len", "assert", "raw_data":
+		count = 1
+	default:
+		t := c.unsupported(sp, "intrinsic "+name)
+		return t, t
+	}
+	if len(ts) != typeArgs {
+		c.report("TYPE.0006", sp, fmt.Sprintf("%s takes %d type arguments, found %d", name, typeArgs, len(ts)))
+		for _, arg := range args {
+			c.expr(arg.X, invalid)
+		}
+		return invalid, invalid
+	}
+	if len(args) != count {
+		c.argumentCount(args, count, sp)
+		return invalid, invalid
+	}
+
+	var explicit types.Type
+	if typeArgs != 0 {
+		explicit = c.annotation(ts[0])
+	}
+	params := make([]types.Param, count)
+	bad, diverges := false, false
+	get := func(i int, t types.Type, mode syntax.Mode) types.Type {
+		a := args[i]
+		var got types.Type
+		if mode == syntax.Read && t != nil {
+			got = c.readArg(a, t)
+		} else {
+			got = c.expect(a.X, t, "TYPE.0001")
+		}
+		if t == nil {
+			t = got
+		}
+		params[i] = types.Param{Type: t, Mode: mode}
+		bad = bad || got == invalid
+		diverges = diverges || got == bodyNever
+		return got
+	}
+	domain := func(t types.Type, condition bool, message string) {
+		if t != invalid && t != bodyNever && !condition {
+			c.report("TYPE.0027", sp, message)
+			bad = true
+		}
+	}
+	var result types.Type
+	bytes := &types.Slice{Elem: types.Typ[types.U8]}
+	switch name {
+	case "convert": // T5
+		src := get(0, nil, syntax.NoMode)
+		if explicit == invalid {
+			bad = true
+		} else if !types.IsInteger(explicit) || src != invalid && src != bodyNever && !c.conversionFits(src, explicit) {
+			c.report("TYPE.0005", sp, fmt.Sprintf("convert from %s to %s is not total on the %d-bit target", src, explicit, c.ptrBits))
+			bad = true
+		}
+		result = explicit
+	case "load_be": // E29, B11
+		get(0, bytes, syntax.Read)
+		get(1, bodySize, syntax.NoMode)
+		switch {
+		case explicit == invalid:
+			bad = true
+		case !types.IsInteger(explicit) || explicit == types.Typ[types.Isize] || explicit == bodySize:
+			c.report("TYPE.0006", sp, "load_be requires a fixed-width integer type argument")
+			bad = true
+		}
+		err := c.mod.Scope.Parent.Lookup("BoundsError").(*TypeObj).Named
+		result = &types.Result{Ok: explicit, Err: err}
+	case "checked_add", "assert_eq": // E17, E25–E26, X6
+		var operand types.Type
+		mode := syntax.NoMode
+		if name == "checked_add" {
+			if o, ok := want.(*types.Option); ok && types.IsInteger(o.Elem) {
+				operand = o.Elem
+			}
+		} else {
+			mode = syntax.Read
+		}
+		x, y := c.operands(args[0].X, args[1].X, operand)
+		if x == invalid || y == invalid {
+			return invalid, invalid
+		}
+		diverges = x == bodyNever || y == bodyNever
+		if x == bodyNever {
+			x = y
+		}
+		if y != bodyNever && !types.Identical(x, y) {
+			c.report("TYPE.0001", args[1].Sp, fmt.Sprintf("expected %s, found %s", x, y))
+			return invalid, invalid
+		}
+		params[0], params[1] = types.Param{Type: x, Mode: mode}, types.Param{Type: x, Mode: mode}
+		if name == "checked_add" {
+			domain(x, types.IsInteger(x), "checked_add requires integer operands")
+			result = &types.Option{Elem: x}
+		} else {
+			domain(x, bodyEquality(x, make(map[*types.TypeName]bool)), "assert_eq requires an equality type")
+			result = bodyUnit
+		}
+	case "len": // B2
+		t := sequence(get(0, nil, syntax.Read))
+		domain(t, indexElem(t) != nil || t == types.Typ[types.Text] || t == nominalType("Buffer"), "len requires a sequence or view")
+		result = bodySize
+	case "checked_slice": // B7
+		source := get(0, nil, syntax.Read)
+		get(1, bodySize, syntax.NoMode)
+		get(2, bodySize, syntax.NoMode)
+		seq := sequence(source)
+		var r types.Type
+		switch {
+		case seq == types.Typ[types.Text]:
+			r = seq
+		case indexElem(seq) != nil:
+			r = &types.Slice{Elem: indexElem(seq)}
+		default:
+			r = invalid
+			if seq != invalid && seq != bodyNever {
+				c.report("TYPE.0009", args[0].Sp, "checked_slice requires an array, slice, Text, or view of one")
+				bad = true
+			}
+		}
+		result = &types.Option{Elem: &types.View{Seq: r, Origin: c.origin(args[0].X)}}
+	case "assert": // E10–E11
+		get(0, bodyBool, syntax.NoMode)
+		result = bodyUnit
+	case "raw_read_bytes": // A29
+		get(0, &types.RawPtr{Elem: types.Typ[types.U8]}, syntax.NoMode)
+		get(1, bodySize, syntax.NoMode)
+		result = &types.View{Seq: bytes, Origin: c.origin(args[0].X)}
+	case "raw_data": // A30, K13
+		t := get(0, nil, syntax.NoMode)
+		v, view := t.(*types.View)
+		var elem types.Type = invalid
+		if view {
+			elem = indexElem(v.Seq)
+			if v.Seq == types.Typ[types.Text] || v.Seq == nominalType("Buffer") {
+				elem = types.Typ[types.U8]
+			}
+		}
+		domain(t, view && elem != nil, "raw_data requires a view of contiguous storage")
+		result = &types.RawPtr{Elem: elem}
+	case "raw_store": // A19, K14
+		t := get(0, nil, syntax.NoMode)
+		p, ptr := t.(*types.RawPtr)
+		var elem types.Type = invalid
+		if ptr {
+			elem = p.Elem
+		}
+		domain(t, ptr && rawStoreType(elem), "raw_store requires a pointer to an ABI scalar or pointer")
+		get(1, elem, syntax.NoMode)
+		result = bodyUnit
+	}
+	if bad {
+		return invalid, invalid
+	}
+	f := &types.Func{Params: params, Result: result}
+	if diverges {
+		return f, bodyNever
+	}
+	return f, result
+}
+
+func rawStoreType(t types.Type) bool {
+	if _, ok := t.(*types.RawPtr); ok {
+		return true
+	}
+	return types.IsInteger(t) || t == types.Typ[types.F32] || t == types.Typ[types.F64]
+}
+
+// T5: the source's minimum and maximum suffice for an integer interval.
+func (c *bodyChecker) conversionFits(src, dst types.Type) bool {
+	if !types.IsInteger(src) || !types.IsInteger(dst) {
+		return false
+	}
+	width := c.ptrBits
+	switch src {
+	case types.Typ[types.I8], types.Typ[types.U8]:
+		width = 8
+	case types.Typ[types.I16], types.Typ[types.U16]:
+		width = 16
+	case types.Typ[types.I32], types.Typ[types.U32]:
+		width = 32
+	case types.Typ[types.I64], types.Typ[types.U64]:
+		width = 64
+	}
+	min := new(big.Int)
+	if types.IsSigned(src) {
+		width--
+		min.Lsh(big.NewInt(1), uint(width))
+		min.Neg(min)
+	}
+	max := new(big.Int).Lsh(big.NewInt(1), uint(width))
+	max.Sub(max, big.NewInt(1))
+	return lit.IntFits(min, false, dst.String(), c.ptrBits) && lit.IntFits(max, false, dst.String(), c.ptrBits)
+}
+
+func (c *bodyChecker) origin(e syntax.Expr) types.Origin {
+	view, isView := c.info.Types[e].(*types.View)
+	if isView && view.Origin.Kind != types.NoOrigin {
+		return view.Origin
+	}
+	switch e := e.(type) {
+	case *syntax.PathExpr:
+		switch o := c.use(e.Path).(type) {
+		case *Param:
+			if isView || o.Mode == syntax.Read || o.Mode == syntax.Write {
+				return types.Origin{Kind: types.ParamOrigin, Name: o.Name()}
+			}
+		case *Const:
+			return types.Origin{Kind: types.StaticOrigin}
+		}
+	case *syntax.ParenExpr:
+		return c.origin(e.X)
+	case *syntax.IndexExpr:
+		return c.origin(e.X)
+	case *syntax.CallExpr:
+		if p := bodyPath(e.Fun); p != nil {
+			if b, ok := c.use(p).(*Builtin); ok && b.Name() == "raw_data" && len(e.Args) == 1 {
+				return c.origin(e.Args[0].X)
+			}
+		}
+	}
+	return types.Origin{}
+}
+
+func mapBodyOrigins(t types.Type, mapOrigin func(types.Origin) types.Origin) types.Type {
+	switch t := t.(type) {
+	case *types.View:
+		return &types.View{Seq: t.Seq, Origin: mapOrigin(t.Origin)}
+	case *types.Option:
+		return &types.Option{Elem: mapBodyOrigins(t.Elem, mapOrigin)}
+	case *types.Result:
+		return &types.Result{Ok: mapBodyOrigins(t.Ok, mapOrigin), Err: mapBodyOrigins(t.Err, mapOrigin)}
+	case *types.Array:
+		return &types.Array{Elem: mapBodyOrigins(t.Elem, mapOrigin), Len: t.Len}
+	}
+	return t
+}
+
+func mergeBodyOrigins(x, y types.Type) types.Type {
+	switch x := x.(type) {
+	case *types.View:
+		origin, other := x.Origin, y.(*types.View).Origin
+		switch {
+		case origin == other || other.Kind == types.StaticOrigin:
+		case origin.Kind == types.StaticOrigin:
+			origin = other
+		default:
+			origin = types.Origin{}
+		}
+		return &types.View{Seq: x.Seq, Origin: origin}
+	case *types.Option:
+		return &types.Option{Elem: mergeBodyOrigins(x.Elem, y.(*types.Option).Elem)}
+	case *types.Result:
+		r := y.(*types.Result)
+		return &types.Result{Ok: mergeBodyOrigins(x.Ok, r.Ok), Err: mergeBodyOrigins(x.Err, r.Err)}
+	case *types.Array:
+		return &types.Array{Elem: mergeBodyOrigins(x.Elem, y.(*types.Array).Elem), Len: x.Len}
+	}
+	return x
+}

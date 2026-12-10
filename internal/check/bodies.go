@@ -1,0 +1,356 @@
+package check
+
+import (
+	"fmt"
+	"sort"
+
+	"pert/internal/diag"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// Bodies type-checks every function body and const initializer of prog
+// after Collect, Resolve and DeclTypes, for a target whose isize/usize
+// width is ptrBits (64 on aarch64-apple-darwin). It records the type of
+// every expression in prog.Info.Types and reports in module order then
+// offset order.
+func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
+	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits}
+	c.info.Types = make(map[syntax.Expr]types.Type)
+	var diagnostics []diag.Occurrence
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			c.mod = mod
+			for _, decl := range mod.File.Decls {
+				c.bodyDecl(decl)
+			}
+			local := c.diagnostics[mod]
+			sort.SliceStable(local, func(i, j int) bool {
+				return local[i].Span.(diag.Span).Start < local[j].Span.(diag.Span).Start
+			})
+			diagnostics = append(diagnostics, local...)
+		}
+	}
+	// Named parameters of function type annotations are resolved objects too.
+	for syntaxType, typ := range c.info.TypeOf {
+		if t, ok := syntaxType.(*syntax.FnType); ok {
+			if f, ok := typ.(*types.Func); ok {
+				for i, p := range t.Params {
+					if obj, ok := c.info.Defs[p.Name].(*Param); ok {
+						obj.Type = f.Params[i].Type
+					}
+				}
+			}
+		}
+	}
+	return diagnostics
+}
+
+type bodyChecker struct {
+	*typeChecker
+	ptrBits int
+	result  types.Type
+	loops   int
+}
+
+var (
+	bodyUnit  = types.Typ[types.Unit]
+	bodyNever = types.Typ[types.Never]
+	bodyBool  = types.Typ[types.Bool]
+	bodySize  = types.Typ[types.Usize]
+)
+
+func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
+	switch d := decl.(type) {
+	case *syntax.FnDecl:
+		f, _ := c.info.Defs[d.Name].(*Func)
+		if f == nil || f.Type == nil {
+			return
+		}
+		c.setParams(d.Params, f.Type)
+		c.result = f.Type.Result
+		if d.Body == nil {
+			return
+		}
+		start := len(c.diagnostics[c.mod])
+		if !c.block(d.Body) && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
+			sp := d.Body.Sp
+			sp.Start = sp.End - 1
+			c.report("FLOW.0001", sp, "non-unit function has a path without a return")
+		}
+		c.finishBodyTypes(d.Body)
+	case *syntax.ExternDecl:
+		if f, ok := c.info.Defs[d.Name].(*Func); ok && f.Type != nil {
+			c.setParams(d.Params, f.Type)
+		}
+	case *syntax.ConstDecl:
+		c.result = nil
+		if k, ok := c.info.Defs[d.Name].(*Const); ok {
+			c.expect(d.Value, k.Type, "TYPE.0001")
+			c.finishBodyTypes(d.Value)
+		}
+	case *syntax.EnumDecl:
+		for _, v := range d.Variants {
+			if len(v.Payload) > 1 {
+				c.unsupported(v.Sp, "variant with multiple payload types")
+			}
+		}
+	}
+}
+
+func (c *bodyChecker) bodyUnsupportedSince(start int) bool {
+	for _, d := range c.diagnostics[c.mod][start:] {
+		if d.Code == "TOOL.0011" {
+			return true
+		}
+	}
+	return false
+}
+
+// T25: the declarations and the body use the same parameter types.
+func (c *bodyChecker) setParams(params []*syntax.Param, f *types.Func) {
+	for i, p := range params {
+		if obj, ok := c.info.Defs[p.Name].(*Param); ok {
+			obj.Type = f.Params[i].Type
+		}
+	}
+}
+
+func (c *bodyChecker) unsupported(sp source.Span, what string) types.Type {
+	c.report("TOOL.0011", sp, what+" not supported in stage 0")
+	return invalid
+}
+
+func (c *bodyChecker) use(path *syntax.Path) Object {
+	return c.info.Uses[path.Segs[len(path.Segs)-1]]
+}
+
+func (c *bodyChecker) setLocal(id *syntax.Ident, t types.Type) {
+	if obj, ok := c.info.Defs[id].(*Local); ok {
+		obj.Type = t
+	}
+}
+
+// S11, S12: keep checking statements after a diverging one.
+func (c *bodyChecker) block(b *syntax.Block) bool {
+	ends := false
+	for _, s := range b.Stmts {
+		if c.stmt(s) {
+			ends = true
+		}
+	}
+	return ends
+}
+
+func (c *bodyChecker) stmt(s syntax.Stmt) bool {
+	switch s := s.(type) {
+	case nil:
+	case *syntax.Block:
+		return c.block(s)
+	case *syntax.LetStmt:
+		var want types.Type
+		if s.Type != nil {
+			want = c.annotation(s.Type)
+		}
+		got := c.expect(s.Value, want, "TYPE.0001")
+		c.setLocal(s.Name, bodyBindingType(got, want))
+		return got == bodyNever
+	case *syntax.ReturnStmt:
+		c.returnValue(s.Value, s.Sp)
+		return true
+	case *syntax.DiscardStmt:
+		t := c.expr(s.Value, nil)
+		if _, ok := t.(*types.Result); ok {
+			c.report("RESULT.0001", bodySpan(s.Value), "a Result cannot be discarded")
+		}
+		return t == bodyNever
+	case *syntax.ExprStmt:
+		return c.expect(s.X, bodyUnit, "FLOW.0005") == bodyNever
+	case *syntax.IfStmt:
+		cond := c.expect(s.Cond, bodyBool, "TYPE.0001")
+		then, otherwise := c.block(s.Then), c.stmt(s.Else)
+		return cond == bodyNever || then && otherwise
+	case *syntax.MatchStmt:
+		return c.matchStmt(s)
+	case *syntax.ForStmt:
+		return c.forStmt(s)
+	case *syntax.AssignStmt:
+		return c.assign(s)
+	case *syntax.BreakStmt:
+		c.unsupported(s.Sp, "break statement")
+		return true
+	case *syntax.ContinueStmt:
+		c.unsupported(s.Sp, "continue statement")
+		return true
+	case *syntax.WhileStmt:
+		c.unsupported(s.Sp, "while statement")
+	case *syntax.SplitStmt:
+		c.unsupported(s.Sp, "split_write statement")
+	case *syntax.SpawnStmt:
+		c.unsupported(s.Sp, "thread::spawn statement")
+	}
+	return false
+}
+
+// S8, S18: this subset supports simple assignment to a var binding.
+func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
+	path := bodyPath(s.Target)
+	if s.Op != "=" || path == nil {
+		c.unsupported(s.Sp, "assignment form")
+		return false
+	}
+	local, ok := c.use(path).(*Local)
+	if !ok || !local.Var {
+		c.unsupported(s.Sp, "assignment to a destination other than a var local")
+		return false
+	}
+	t := c.expr(s.Target, nil)
+	return c.expect(s.Value, t, "TYPE.0001") == bodyNever
+}
+
+// S14: the milestone iteration form traverses a view of an array or slice.
+func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
+	if s.End != nil {
+		c.unsupported(s.Sp, "range iteration")
+		return false
+	}
+	iter := c.expr(s.Iter, nil)
+	var elem types.Type = invalid
+	switch t := iter.(type) {
+	case *types.View:
+		elem = indexElem(t.Seq)
+		if elem == nil {
+			elem = invalid
+			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array or slice view")
+		}
+	case *types.Array, *types.Slice:
+		c.unsupported(s.Sp, "iteration over a bare array or slice")
+	default:
+		if iter != invalid && iter != bodyNever {
+			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array or slice view")
+		}
+	}
+	c.setLocal(s.Binding, elem)
+	c.loops++
+	c.block(s.Body)
+	c.loops--
+	return iter == bodyNever
+}
+
+// S11, S33
+func (c *bodyChecker) returnValue(e syntax.Expr, sp source.Span) {
+	if c.result == nil {
+		c.unsupported(sp, "return outside a function")
+		return
+	}
+	if e != nil {
+		c.expect(e, c.result, "TYPE.0001")
+	} else {
+		c.require(c.result, bodyUnit, sp, "TYPE.0001")
+	}
+}
+
+func (c *bodyChecker) expect(e syntax.Expr, want types.Type, code string) types.Type {
+	got := c.expr(e, want)
+	if !c.require(want, got, bodySpan(e), code) {
+		return invalid
+	}
+	return got
+}
+
+func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string) bool {
+	if want == nil || want == invalid || got == invalid || got == bodyNever || bodyCompatible(want, got) {
+		return true
+	}
+	if code == "TYPE.0001" {
+		_, wantFunc := want.(*types.Func)
+		_, gotFunc := got.(*types.Func)
+		if wantFunc && gotFunc {
+			code = "TYPE.0021" // T25
+		}
+	}
+	c.report(code, sp, fmt.Sprintf("expected %s, found %s", want, got))
+	return false
+}
+
+// T12, T25: check the view shape here. Storage provenance is enforced by
+// the loan pass. Function types still include their mode and origin contract.
+func bodyCompatible(want, got types.Type) bool {
+	switch w := want.(type) {
+	case *types.View:
+		g, ok := got.(*types.View)
+		return ok && bodyCompatible(w.Seq, g.Seq)
+	case *types.Array:
+		g, ok := got.(*types.Array)
+		return ok && w.Len == g.Len && bodyCompatible(w.Elem, g.Elem)
+	case *types.Option:
+		g, ok := got.(*types.Option)
+		return ok && bodyCompatible(w.Elem, g.Elem)
+	case *types.Result:
+		g, ok := got.(*types.Result)
+		return ok && bodyCompatible(w.Ok, g.Ok) && bodyCompatible(w.Err, g.Err)
+	}
+	return types.Identical(want, got)
+}
+
+func bodyBindingType(got, want types.Type) types.Type {
+	if want != nil && (got == invalid || got == bodyNever) {
+		return want
+	}
+	return got
+}
+
+func bodyPath(e syntax.Expr) *syntax.Path {
+	switch e := e.(type) {
+	case *syntax.PathExpr:
+		return e.Path
+	case *syntax.ParenExpr:
+		return bodyPath(e.X)
+	}
+	return nil
+}
+
+func bodySpan(e syntax.Expr) source.Span {
+	switch e := e.(type) {
+	case *syntax.PathExpr:
+		return e.Sp
+	case *syntax.Lit:
+		return e.Sp
+	case *syntax.UnaryExpr:
+		return e.Sp
+	case *syntax.BinaryExpr:
+		return e.Sp
+	case *syntax.CallExpr:
+		return e.Sp
+	case *syntax.TypedCallExpr:
+		return e.Sp
+	case *syntax.IndexExpr:
+		return e.Sp
+	case *syntax.ParenExpr:
+		return e.Sp
+	case *syntax.UnitExpr:
+		return e.Sp
+	case *syntax.ArrayExpr:
+		return e.Sp
+	case *syntax.IfExpr:
+		return e.Sp
+	case *syntax.MatchExpr:
+		return e.Sp
+	case *syntax.ArmReturn:
+		return e.Sp
+	case *syntax.ArmBreak:
+		return e.Sp
+	case *syntax.ArmContinue:
+		return e.Sp
+	case *syntax.SelectExpr:
+		return e.Sp
+	case *syntax.TryExpr:
+		return e.Sp
+	case *syntax.LayoutExpr:
+		return e.Sp
+	case *syntax.MoveExpr:
+		return e.Sp
+	}
+	return source.Span{}
+}
