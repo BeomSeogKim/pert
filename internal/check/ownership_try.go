@@ -3,6 +3,7 @@ package check
 import (
 	"slices"
 
+	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
 )
@@ -70,6 +71,7 @@ func (c *ownershipChecker) holdTemporary(e syntax.Expr) {
 func (c *ownershipChecker) setResult(obj Object, status argumentResult) {
 	state, tracked := c.state[obj]
 	if tracked {
+		c.clearResultParts(obj)
 		state.flags &^= ownershipPendingResult | ownershipUnknownResult
 		switch status {
 		case pendingArgumentResult:
@@ -113,22 +115,30 @@ func (c *ownershipChecker) dischargeResult(subject syntax.Expr, pats []syntax.Pa
 		return
 	}
 	status := noArgumentResult
-	if bodyPath(subject) == nil {
-		status = unknownArgumentResult
-	} else {
-		for _, p := range pats {
-			if pat, ok := p.(*syntax.VariantPat); ok {
-				v, ok := c.info.Uses[pat.Head.Segs[len(pat.Head.Segs)-1]].(*VariantObj)
-				if ok {
-					payload, same := variantPayload(v, r)
-					if same && ownershipContains(payload, ownershipResultType, make(map[*types.TypeName]bool)) {
-						status = unknownArgumentResult
-					}
+	for _, p := range pats {
+		if pat, ok := p.(*syntax.VariantPat); ok {
+			v, ok := c.info.Uses[pat.Head.Segs[len(pat.Head.Segs)-1]].(*VariantObj)
+			if ok {
+				payload, same := variantPayload(v, r)
+				if same && ownershipContains(payload, ownershipResultType, make(map[*types.TypeName]bool)) {
+					status = unknownArgumentResult
 				}
 			}
 		}
 	}
-	c.setResult(obj, status)
+	if bodyPath(subject) != nil {
+		c.setResult(obj, status)
+		return
+	}
+	// A field whose obligation is known is discharged on its own; its
+	// siblings keep theirs.
+	if part, n, ok := c.fieldPart(subject); ok {
+		if _, known := c.state[part]; known {
+			c.updateResultPart(part, n, status)
+			return
+		}
+	}
+	c.setResult(obj, unknownArgumentResult)
 }
 
 // E4, E30, I5: a freshly received or constructed Result is pending. A
@@ -235,4 +245,105 @@ func ownershipContains(t types.Type, test func(types.Type) bool, active map[*typ
 		}
 	}
 	return false
+}
+
+// resultPart keys the Result obligation of one field of a tracked struct
+// owner. The owner's own status stays the obligation of the whole value;
+// a part, while present, refines it for that field. Any change to the
+// whole value through setResult removes its parts, and a join keeps a
+// part only where both edges know it.
+type resultPart struct {
+	root  Object
+	field string
+}
+
+func (p resultPart) Name() string      { return p.root.Name() + "." + p.field }
+func (p resultPart) Span() source.Span { return p.root.Span() }
+
+func (c *ownershipChecker) clearResultParts(root Object) {
+	for key := range c.state {
+		if part, ok := key.(resultPart); ok && part.root == root {
+			delete(c.state, key)
+		}
+	}
+}
+
+func setPartResult(state ownershipState, part resultPart, status argumentResult) {
+	var flags ownershipFlags
+	switch status {
+	case pendingArgumentResult:
+		flags = ownershipPendingResult
+	case unknownArgumentResult:
+		flags = ownershipUnknownResult
+	}
+	state[part] = ownershipStatus{flags: flags}
+}
+
+// fieldPart returns the part a field destination of a tracked owned
+// struct selects, as `p.a` selects field a of p.
+func (c *ownershipChecker) fieldPart(e syntax.Expr) (resultPart, *types.Named, bool) {
+	sel, ok := ungroupOwnership(e).(*syntax.SelectExpr)
+	if !ok {
+		return resultPart{}, nil, false
+	}
+	if _, ok := ungroupOwnership(sel.X).(*syntax.PathExpr); !ok {
+		return resultPart{}, nil, false
+	}
+	root := c.placeObject(sel.X)
+	n, ok := c.info.Types[sel.X].(*types.Named)
+	if root == nil || c.borrowed[root] || !ok || n.Obj.Kind != types.StructType {
+		return resultPart{}, nil, false
+	}
+	return resultPart{root: root, field: sel.Name.Name}, n, true
+}
+
+// E4, E5: a struct construction records the obligation of each field
+// it initializes.
+func (c *ownershipChecker) initResultParts(root Object, value syntax.Expr) {
+	call, ok := ungroupOwnership(value).(*syntax.CallExpr)
+	if _, tracked := c.state[root]; !ok || !tracked || len(call.Fields) == 0 {
+		return
+	}
+	if _, ok := c.placeObject(call.Fun).(*TypeObj); !ok {
+		return
+	}
+	for _, init := range call.Fields {
+		setPartResult(c.state, resultPart{root: root, field: init.Name.Name}, c.argumentResult(init.Value))
+	}
+}
+
+// E4, E5: storing into a field replaces that field's obligation. The
+// whole value's obligation is the largest of its fields' when every
+// field that can hold a Result is known, and otherwise unknown.
+func (c *ownershipChecker) storeResultPart(target, value syntax.Expr) bool {
+	part, n, ok := c.fieldPart(target)
+	if !ok {
+		return false
+	}
+	c.updateResultPart(part, n, c.argumentResult(value))
+	return true
+}
+
+// updateResultPart gives one field of a struct owner a new obligation and
+// recomputes the obligation of the whole value from its fields.
+func (c *ownershipChecker) updateResultPart(part resultPart, n *types.Named, status argumentResult) {
+	parts := make(map[resultPart]argumentResult)
+	for key, state := range c.state {
+		if p, ok := key.(resultPart); ok && p.root == part.root {
+			parts[p] = resultFromState(state)
+		}
+	}
+	parts[part] = status
+	whole := noArgumentResult
+	for _, f := range n.Obj.Fields {
+		status, known := parts[resultPart{root: part.root, field: f.Name}]
+		if !known && ownsResult(f.Type) {
+			status = unknownArgumentResult
+		}
+		whole = max(whole, status)
+	}
+	c.setResult(part.root, whole)
+	for p, status := range parts {
+		setPartResult(c.state, p, status)
+	}
 }

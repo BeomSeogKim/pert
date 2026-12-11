@@ -77,6 +77,7 @@ func joinOwnership(a, b ownershipState) ownershipState {
 }
 
 type ownershipLoop struct {
+	shadowed            int // S16: depth of known-shadowed arms inside this loop
 	taskDepth           int
 	breaks, continues   ownershipState
 	breakAt, continueAt source.Span
@@ -139,6 +140,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		if c.state != nil {
 			c.bind(s.Name, false)
 			c.setResult(c.info.Defs[s.Name], c.argumentResult(s.Value))
+			c.initResultParts(c.info.Defs[s.Name], s.Value)
 			c.addOwner(s.Name, c.info.Types[s.Value])
 		}
 	case *syntax.AssignStmt:
@@ -177,10 +179,10 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) source.Span {
 			arm := s.Arms[i]
 			if !c.armExcluded(arm) {
-				c.matchArm(s.Subject, arm.Pats, borrowed, arm.Sp, func() { c.block(arm.Body) })
-				if matchShadowed(matchKey(c.info, s.Subject), i, func(j int) []syntax.Pattern { return s.Arms[j].Pats }) {
-					c.state = nil
-				}
+				shadowed := matchShadowed(matchKey(c.info, s.Subject), i, func(j int) []syntax.Pattern { return s.Arms[j].Pats })
+				c.shadowArm(shadowed, func() {
+					c.matchArm(s.Subject, arm.Pats, borrowed, arm.Sp, func() { c.block(arm.Body) })
+				})
 			}
 			return arm.Sp
 		})
@@ -205,7 +207,9 @@ func (c *ownershipChecker) transfer(node any, span source.Span, isBreak bool) {
 	if c.loop != nil {
 		c.releaseExit(node, span, c.loop.ownerDepth)
 		c.finishTasks(c.loop.taskDepth, span)
-		if isBreak {
+		if c.loop.shadowed > 0 {
+			// S16: an arm no value selects never reaches the loop exit.
+		} else if isBreak {
 			c.loop.breaks = c.join(span, c.loop.breakAt, span, c.loop.breaks, c.state)
 			c.loop.breakAt = span
 		} else {
@@ -250,6 +254,7 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 			}
 			c.state[obj] = ownershipStatus{flags: ownershipInitialized}
 			c.setResult(obj, c.argumentResult(s.Value))
+			c.initResultParts(obj, s.Value)
 		}
 		return
 	}
@@ -264,6 +269,9 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 			return
 		}
 		c.replace(s)
+		if s.Op == "=" && c.storeResultPart(target, s.Value) {
+			return
+		}
 		if ownershipContains(c.info.Types[target], ownershipResultType, make(map[*types.TypeName]bool)) {
 			if root := c.rootObject(target); !c.borrowed[root] {
 				c.setResult(root, unknownArgumentResult)
@@ -356,6 +364,25 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 		}
 	}
 	c.state = joined
+}
+
+// S16: a known-shadowed arm is checked as ordinary code, but neither its
+// end nor a break or continue it takes out of an enclosing loop reaches a
+// join.
+func (c *ownershipChecker) shadowArm(shadowed bool, check func()) {
+	if !shadowed {
+		check()
+		return
+	}
+	loop := c.loop
+	if loop != nil {
+		loop.shadowed++
+	}
+	check()
+	if loop != nil {
+		loop.shadowed--
+	}
+	c.state = nil
 }
 
 // S16, G10: a final `_` matches only values no earlier arm matched, so

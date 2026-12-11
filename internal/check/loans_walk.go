@@ -234,7 +234,7 @@ func (c *loanWalk) assign(s *syntax.AssignStmt) {
 	}
 	at := bodySpan(s.Target)
 	hold := c.reserve(at, func(loanState) loanRefs { return loanRefs{{root: obj}: {}} })
-	value := c.take(s.Value)
+	value := c.takeReserved(s.Value, hold)
 	if s.Op != "=" {
 		// I4, H13: the RHS may read the old value; the final write
 		// still conflicts with a shared worker loan.
@@ -259,6 +259,17 @@ func (c *loanWalk) reserve(at source.Span, places func(loanState) loanRefs) loan
 	return hold
 }
 
+// I3, I6: the reservation is used by every event of the RHS, so it
+// stays live on a path that leaves the RHS by return, break, continue
+// or `?` before reaching the store, as an iteration loan does.
+func (c *loanWalk) takeReserved(e syntax.Expr, hold loanSlot) loanSlot {
+	depth := len(c.tasks)
+	c.tasks = append(c.tasks, hold)
+	value := c.take(e)
+	c.tasks = c.tasks[:depth]
+	return value
+}
+
 // O13, O14, O21, I3, I4, I6: a field or element destination is reserved
 // before its RHS; storing is then an exclusive access to that place. The
 // stored value replaces the views the aggregate held in that field (O20);
@@ -271,7 +282,7 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 	at := bodySpan(s.Target)
 	place := c.expr(s.Target, true)
 	hold := c.reserve(at, func(in loanState) loanRefs { return loanPlace(in[place]) })
-	value := c.take(s.Value)
+	value := c.takeReserved(s.Value, hold)
 	c.emit(loanEvent{at: at, uses: []loanSlot{value, hold}})
 	store := loanEvent{
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
@@ -447,12 +458,14 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 		return
 	}
 	var iter loanSlot
-	if _, slice := c.info.Types[s.Iter].(*types.Slice); slice || IterBorrows(c.info, s.Iter) {
-		// S14, O18: a bare array binding or a slice is lent whole, as
-		// by `a[..]`.
+	switch c.info.Types[s.Iter].(type) {
+	case *types.Slice, *types.Array:
+		// S14, O18, O36: a slice or a bare array is lent whole, as by
+		// `a[..]`; a conditional selecting a stored array lends the
+		// place it selects, and a temporary array lends nothing.
 		iter = c.slot()
 		c.index(&syntax.IndexExpr{X: s.Iter, Sp: bodySpan(s.Iter)}, iter, false)
-	} else {
+	default:
 		iter = c.expr(s.Iter, false)
 	}
 	uses := []loanSlot{iter}

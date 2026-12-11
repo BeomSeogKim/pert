@@ -637,10 +637,38 @@ func bodyEquality(t types.Type, active map[*types.TypeName]bool) bool {
 // so a temporary holding one would leave its obligation (E4) unmet.
 func (c *bodyChecker) comparedResults(operands ...syntax.Expr) {
 	for _, e := range operands {
-		if !c.comparedPlace(e) && c.comparedValueHoldsResult(e) {
+		if c.comparedOperandHoldsResult(e) {
 			c.report("RESULT.0001", bodySpan(e), "a Result compared as a temporary is never discharged")
 		}
 	}
+}
+
+// O36: each value-producing arm of a conditional operand is classified
+// on its own; a place arm keeps its value and a never arm yields none.
+func (c *bodyChecker) comparedOperandHoldsResult(e syntax.Expr) bool {
+	if arms, ok := c.valueArms(e); ok {
+		return slices.ContainsFunc(arms, c.comparedOperandHoldsResult)
+	}
+	return !c.comparedPlace(e) && c.comparedValueHoldsResult(e)
+}
+
+// valueArms returns the arm values of a conditional, leaving out the
+// arms that never yield a value.
+func (c *bodyChecker) valueArms(e syntax.Expr) ([]syntax.Expr, bool) {
+	var arms []syntax.Expr
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.IfExpr:
+		arms = []syntax.Expr{e.Then, e.Else}
+	case *syntax.MatchExpr:
+		for _, arm := range e.Arms {
+			arms = append(arms, arm.Value)
+		}
+	default:
+		return nil, false
+	}
+	return slices.DeleteFunc(arms, func(arm syntax.Expr) bool {
+		return arm == nil || c.info.Types[arm] == bodyNever
+	}), true
 }
 
 // comparedPlace reports a place that keeps its value after the
@@ -668,6 +696,9 @@ func (c *bodyChecker) comparedValueHoldsResult(e syntax.Expr) bool {
 	t := c.info.Types[e]
 	if ownershipResultType(t) {
 		return true
+	}
+	if arms, ok := c.valueArms(e); ok {
+		return slices.ContainsFunc(arms, c.comparedValueHoldsResult)
 	}
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.PathExpr:

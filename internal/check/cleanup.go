@@ -159,6 +159,12 @@ func (c *ownershipChecker) replace(s *syntax.AssignStmt) {
 	if c.state != nil && s.Op == "=" && (HasCleanup(c.info.Types[s.Target]) || ownsResult(c.info.Types[s.Target])) {
 		if ownsResult(c.info.Types[s.Target]) {
 			status := resultFromState(c.state[c.rootObject(s.Target)])
+			if part, _, ok := c.fieldPart(s.Target); ok {
+				// The replaced field's own obligation, when it is known.
+				if state, known := c.state[part]; known {
+					status = resultFromState(state)
+				}
+			}
 			if c.borrowed[c.rootObject(s.Target)] {
 				status = receivedResult(c.info.Types[s.Target])
 			}

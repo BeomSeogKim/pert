@@ -86,8 +86,18 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
 				for i := len(fn.Params) - 1; i >= 0; i-- {
 					arg := e.Args[i].X
-					if fn.Params[i].Mode == syntax.Read && HasCleanup(c.info.Types[arg]) && !c.matchBorrows(arg) {
+					if fn.Params[i].Mode != syntax.Read {
+						continue
+					}
+					// E4, E5, O37: a temporary lent to a read parameter
+					// ends at call return whether or not it needs cleanup.
+					// A place arm contributes no obligation of its own; a
+					// mixed cleanup arm is reported by checkCleanupArms.
+					borrows := c.matchBorrows(arg)
+					if !borrows || !HasCleanup(c.info.Types[arg]) {
 						c.checkCleanupResult(c.argumentResult(arg), e.Sp)
+					}
+					if !borrows {
 						c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg})
 					}
 				}
@@ -130,10 +140,10 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		c.match(e.Subject, len(e.Arms), func(i int, borrowed bool) source.Span {
 			arm := e.Arms[i]
 			if !c.armExcluded(arm) {
-				c.matchArm(e.Subject, arm.Pats, borrowed, arm.Sp, func() { c.expr(arm.Value, use) })
-				if matchShadowed(matchKey(c.info, e.Subject), i, func(j int) []syntax.Pattern { return e.Arms[j].Pats }) {
-					c.state = nil
-				}
+				shadowed := matchShadowed(matchKey(c.info, e.Subject), i, func(j int) []syntax.Pattern { return e.Arms[j].Pats })
+				c.shadowArm(shadowed, func() {
+					c.matchArm(e.Subject, arm.Pats, borrowed, arm.Sp, func() { c.expr(arm.Value, use) })
+				})
 			}
 			return arm.Sp
 		})

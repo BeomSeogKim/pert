@@ -336,8 +336,24 @@ func (c *loanWalk) move(e *syntax.MoveExpr, out loanSlot) {
 	c.emit(event)
 }
 
+// E25, O1: a fieldless enum copies implicitly and compares as a scalar,
+// so its left operand is sampled before the right one is evaluated, as
+// equality lowering compares it.
+func fieldlessEnum(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	if !ok || n.Obj.Kind != types.EnumType {
+		return false
+	}
+	for _, v := range n.Obj.Variants {
+		if len(v.Payloads) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *loanWalk) binary(e *syntax.BinaryExpr) {
-	if e.Op == "==" || e.Op == "!=" {
+	if (e.Op == "==" || e.Op == "!=") && !fieldlessEnum(c.info.Types[e.X]) {
 		switch c.info.Types[e.X].(type) {
 		case *types.Array, *types.Named, *types.Option, *types.Result:
 			// E27, O8, O12, I1: borrow the left place before evaluating the

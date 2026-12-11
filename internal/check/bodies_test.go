@@ -123,6 +123,11 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"result in a later payload compared", "enum E { Pair(u8, Result<u8, u8>) } fn f(v: read E) -> bool { return v == E::Pair(1, Ok(1)); }", "RESULT.0001"}, // E28, F4
 		{"results in later payloads of both operands", "enum E { Pair(u8, Result<u8, u8>) } fn f() -> bool { return E::Pair(0, Ok(1)) == E::Pair(0, Ok(2)); }", "RESULT.0001 RESULT.0001"},
 		{"result in an inactive variant", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } fn f() -> bool { return E::Plain(1) == E::Plain(2); }", ""},
+		// R05-6, O36: each value-producing arm of a conditional operand is classified.
+		{"result in no conditional arm", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } fn f(flag: bool) -> bool { return (if flag { E::Plain(1) } else { E::Plain(2) }) == E::Plain(2); }", ""},
+		{"result in no reachable match arm", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } fn f(flag: bool) -> bool { return (match flag { true => E::Plain(1), false => return false }) == E::Plain(2); }", ""},
+		{"result in a later conditional arm", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } fn f(flag: bool) -> bool { return E::Plain(2) == (if flag { E::Plain(1) } else { E::Pair(2, Ok(1)) }); }", "RESULT.0001"},
+		{"result in no conditional payload", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } fn f(flag: bool) -> bool { return Some(if flag { E::Plain(1) } else { E::Plain(2) }) == None; }", ""},
 		{"result in an inactive nested variant", "enum E { Plain(u8), Pair(u8, Result<u8, u8>) } struct S { values: [E; 1] } fn f() -> bool { return S(values: [E::Plain(1)]) == S(values: [E::Plain(2)]); }", ""},
 		{"variant without a result compared", "fn f(v: Option<Result<u8, bool>>) -> bool { return v == None; }", ""},
 		{"result moved into a comparison", "fn f(v: Result<u8, bool>, w: Result<u8, bool>) -> bool { return move(v) == w; }", "RESULT.0001"},
