@@ -202,6 +202,12 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 	case *Func:
 		// A12, A13: an ordinary function type cannot carry these obligations.
 		if o.Fn == nil || hasAttr(o.Fn.Attrs, "unsafe_call") {
+			// A35, Y11: a Pert function value is never a C callback
+			// pointer; that rejection holds whatever the value carries.
+			if wantC, _ := pointerConvention(want); wantC {
+				c.report("ABI.0002", e.Sp, "a Pert function value cannot be used as a C callback pointer")
+				return invalid
+			}
 			return c.unsupported(e.Sp, "function value with a caller obligation")
 		}
 		if hasAttr(o.Fn.Attrs, "test") {
@@ -655,20 +661,11 @@ func (c *bodyChecker) comparedOperandHoldsResult(e syntax.Expr) bool {
 // valueArms returns the arm values of a conditional, leaving out the
 // arms that never yield a value.
 func (c *bodyChecker) valueArms(e syntax.Expr) ([]syntax.Expr, bool) {
-	var arms []syntax.Expr
-	switch e := ungroupOwnership(e).(type) {
-	case *syntax.IfExpr:
-		arms = []syntax.Expr{e.Then, e.Else}
-	case *syntax.MatchExpr:
-		for _, arm := range e.Arms {
-			arms = append(arms, arm.Value)
-		}
-	default:
-		return nil, false
-	}
+	// G10: target arms are excluded after Bodies, when the target is known.
+	arms, ok := selectedArms(c.info, nil, e)
 	return slices.DeleteFunc(arms, func(arm syntax.Expr) bool {
-		return arm == nil || c.info.Types[arm] == bodyNever
-	}), true
+		return c.info.Types[arm] == bodyNever
+	}), ok
 }
 
 // comparedPlace reports a place that keeps its value after the

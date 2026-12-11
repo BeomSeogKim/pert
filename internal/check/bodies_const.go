@@ -18,6 +18,9 @@ type lengthValue struct {
 type lengthFailure struct {
 	code string
 	expr syntax.Expr
+	// outside marks a form that T29 excludes from every constant
+	// expression, as against a T29 form the stage-0 evaluator lacks.
+	outside bool
 }
 
 // declConst evaluates a constant that a declaration requires: an array
@@ -38,7 +41,7 @@ func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 		return value.number.Uint64(), true
 	}
 	if fail == nil {
-		fail = &lengthFailure{"CONST.0002", e}
+		fail = &lengthFailure{code: "CONST.0002", expr: e}
 	}
 	if fail.code == "CONST.0001" {
 		return 0, false // constValue reports each constant on the cycle
@@ -68,6 +71,11 @@ func (c *bodyChecker) constValue(k *Const) {
 			message = "constant " + k.Name() + " depends cyclically on itself"
 		case "CONST.0003":
 			message = "evaluation of constant " + k.Name() + " is invalid"
+		case "CONST.0002":
+			if !fail.outside {
+				return
+			}
+			message = "constant " + k.Name() + " uses a form outside constant expressions"
 		default:
 			return
 		}
@@ -102,10 +110,10 @@ func (c *bodyChecker) lengthInteger(e *syntax.Lit, want types.Type, negative boo
 
 func (c *bodyChecker) lengthRange(e syntax.Expr, n *big.Int, t types.Type, negative bool) (lengthValue, *lengthFailure) {
 	if !types.IsInteger(t) {
-		return lengthValue{}, &lengthFailure{"CONST.0002", e}
+		return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 	}
 	if !lit.IntFits(n, negative, t.String(), c.ptrBits) {
-		return lengthValue{}, &lengthFailure{"CONST.0003", e}
+		return lengthValue{}, &lengthFailure{code: "CONST.0003", expr: e}
 	}
 	if negative {
 		n.Neg(n)
@@ -134,7 +142,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			// I19: a constant whose type is still being computed names
 			// itself through its type.
 			if active[o] || c.visiting[o] {
-				return lengthValue{}, &lengthFailure{"CONST.0001", e}
+				return lengthValue{}, &lengthFailure{code: "CONST.0001", expr: e}
 			}
 			active[o] = true
 			v, failure := c.evalLength(o.Decl.Value, c.constType(o), active)
@@ -147,7 +155,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		case *TargetConst:
 			// I19, G27: only a declared target pins the constant's value.
 			if c.decl {
-				return lengthValue{}, &lengthFailure{UnsupportedCode, e}
+				return lengthValue{}, &lengthFailure{code: UnsupportedCode, expr: e}
 			}
 			if c.target.ID != "" {
 				values := c.target.Values()
@@ -195,7 +203,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 	case *syntax.LayoutExpr:
 		// T29: a layout query is a constant of the target (T17).
 		if c.decl {
-			return lengthValue{}, &lengthFailure{UnsupportedCode, e}
+			return lengthValue{}, &lengthFailure{code: UnsupportedCode, expr: e}
 		}
 		if t := c.typeOf(e.Type); layoutDefined(t, e, c.ptrBits) {
 			n := new(big.Int).SetUint64(LayoutValue(c.info, e, c.ptrBits))
@@ -211,6 +219,11 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			if c.conversionFits(operand.typ, target) {
 				return c.lengthRange(e, operand.number, target, false)
 			}
+		}
+	case *syntax.CallExpr:
+		// T29: a function call is not a constant expression.
+		if _, call := c.info.Uses[lengthCallee(e)].(*Func); call {
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 		}
 	case *syntax.IfExpr:
 		cond, fail := c.evalLength(e.Cond, bodyBool, active)
@@ -236,7 +249,14 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 		}
 	}
-	return lengthValue{}, &lengthFailure{"CONST.0002", e}
+	return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
+}
+
+func lengthCallee(e *syntax.CallExpr) *syntax.Ident {
+	if path := bodyPath(e.Fun); path != nil {
+		return path.Segs[len(path.Segs)-1]
+	}
+	return nil
 }
 
 func (c *bodyChecker) lengthHint(e syntax.Expr) types.Type {
@@ -260,7 +280,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 			want = c.lengthHint(e.Y)
 		}
 	default:
-		return lengthValue{}, &lengthFailure{"CONST.0002", e}
+		return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 	}
 	x, fail := c.evalLength(e.X, want, active)
 	if fail != nil {
@@ -274,13 +294,13 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		return y, fail
 	}
 	if !types.Identical(x.typ, y.typ) {
-		return lengthValue{}, &lengthFailure{"CONST.0002", e}
+		return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 	}
 	var result bool
 	switch e.Op {
 	case "+", "-", "*":
 		if x.number == nil || y.number == nil {
-			return lengthValue{}, &lengthFailure{"CONST.0002", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}
 		switch e.Op {
 		case "+":
@@ -293,12 +313,12 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		return c.lengthRange(e, x.number, x.typ, false)
 	case "/", "%", "&", "|", "^", "<<", ">>":
 		if x.number == nil || y.number == nil || !types.IsInteger(x.typ) {
-			return lengthValue{}, &lengthFailure{"CONST.0002", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}
 		return c.lengthBits(e, x, y)
 	case "&&", "||":
 		if x.typ != bodyBool {
-			return lengthValue{}, &lengthFailure{"CONST.0002", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}
 		result = y.boolean
 	case "==", "!=":
@@ -311,7 +331,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		result = equal == (e.Op == "==")
 	case "<", "<=", ">", ">=":
 		if x.number == nil || y.number == nil {
-			return lengthValue{}, &lengthFailure{"CONST.0002", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}
 		cmp := x.number.Cmp(y.number)
 		result = e.Op == "<" && cmp < 0 || e.Op == "<=" && cmp <= 0 ||
@@ -352,7 +372,7 @@ func (c *bodyChecker) lengthBits(e *syntax.BinaryExpr, x, y lengthValue) (length
 	switch e.Op {
 	case "/", "%":
 		if y.number.Sign() == 0 {
-			return lengthValue{}, &lengthFailure{"CONST.0003", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0003", expr: e}
 		}
 		if e.Op == "/" {
 			n.Quo(x.number, y.number)
@@ -367,7 +387,7 @@ func (c *bodyChecker) lengthBits(e *syntax.BinaryExpr, x, y lengthValue) (length
 		n.Xor(x.number, y.number)
 	case "<<", ">>":
 		if y.number.Sign() < 0 || y.number.Cmp(big.NewInt(int64(width))) >= 0 {
-			return lengthValue{}, &lengthFailure{"CONST.0003", e}
+			return lengthValue{}, &lengthFailure{code: "CONST.0003", expr: e}
 		}
 		count := uint(y.number.Uint64())
 		if e.Op == ">>" {

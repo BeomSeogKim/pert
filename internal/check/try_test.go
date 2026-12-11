@@ -52,7 +52,9 @@ func TestTryOwnership(t *testing.T) {
 		// T94 t15, E30: a discharged field leaves only the propagation error.
 		{"pending Result in a field across propagation", `fn g() -> Result<u8, bool> { return Ok(1); } struct H { r: Result<u8, bool> } fn f() -> Result<u8, bool> { let h = H(r: g()); let x = g()?; match h.r { Ok(_) => {}, Err(_) => {} } return Ok(x); }`, []string{"RESULT.0001"}},
 		{"live parameter Result", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { let x = move(s)?; match r { Ok(_) => {}, Err(_) => {} } return Ok(x); }`, []string{"RESULT.0001"}},
-		{"unselected arm cannot abandon live Result", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { let x = match true { true => 1u8, false => move(s)? }; match r { Ok(_) => {}, Err(_) => {} } match s { Ok(_) => {}, Err(_) => {} } return Ok(x); }`, nil},
+		// G10: an unselected arm is checked as ordinary code, so its
+		// propagation abandons the live r; its move of s reaches no join.
+		{"unselected arm is checked as ordinary code", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { let x = match true { true => 1u8, false => move(s)? }; match r { Ok(_) => {}, Err(_) => {} } match s { Ok(_) => {}, Err(_) => {} } return Ok(x); }`, []string{"RESULT.0001"}},
 		{"owned named match discharges before propagation", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) => {}, Err(_) => {} } return Ok(move(s)?); }`, nil},
 		{"owned shared arm discharges before its body", `fn f(r: Result<u8, u8>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) | Err(_) => { return Ok(move(s)?); } } }`, nil},
 		// E5: the nested obligation is also unresolved at the normal exit.

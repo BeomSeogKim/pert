@@ -26,7 +26,7 @@ func (c *ownershipChecker) typed(e syntax.Expr) bool {
 // but its subject is still evaluated, so a move in it still happens and
 // the moved owner is not abandoned at the exit.
 func (c *ownershipChecker) typedSubject(e syntax.Expr) bool {
-	m, ok := e.(*syntax.MatchExpr)
+	m, ok := ungroupOwnership(e).(*syntax.MatchExpr)
 	return ok && c.typed(m.Subject)
 }
 
@@ -85,20 +85,10 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			}
 			if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
 				for i := len(fn.Params) - 1; i >= 0; i-- {
-					arg := e.Args[i].X
-					if fn.Params[i].Mode != syntax.Read {
-						continue
-					}
-					// E4, E5, O37: a temporary lent to a read parameter
-					// ends at call return whether or not it needs cleanup.
-					// A place arm contributes no obligation of its own; a
-					// mixed cleanup arm is reported by checkCleanupArms.
-					borrows := c.matchBorrows(arg)
-					if !borrows || !HasCleanup(c.info.Types[arg]) {
-						c.checkCleanupResult(c.argumentResult(arg), e.Sp)
-					}
-					if !borrows {
-						c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg})
+					if fn.Params[i].Mode == syntax.Read {
+						// O37: a temporary lent to a read parameter ends at
+						// call return.
+						c.endValue(e, e.Args[i].X, e.Sp, true)
 					}
 				}
 			}
@@ -160,6 +150,42 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	if c.info.Types[e] == bodyNever {
 		c.state = nil
 	}
+}
+
+// I2, S16, G10, O36: the value-producing arms of a conditional that can
+// yield its value: the arm that a constant condition or subject selects,
+// else every arm, less the arms excluded for the target. ok is false for
+// an expression that is not a conditional.
+func selectedArms(info *Info, excluded map[any]bool, e syntax.Expr) (arms []syntax.Expr, ok bool) {
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.IfExpr:
+		if value, known := ownershipBool(e.Cond); known {
+			if value {
+				return []syntax.Expr{e.Then}, true
+			}
+			return []syntax.Expr{e.Else}, true
+		}
+		for _, arm := range []syntax.Expr{e.Then, e.Else} {
+			if arm != nil && !excluded[arm] {
+				arms = append(arms, arm)
+			}
+		}
+		return arms, true
+	case *syntax.MatchExpr:
+		key := matchKey(info, e.Subject)
+		for _, arm := range e.Arms {
+			if excluded[arm] {
+				continue
+			}
+			if key == "" {
+				arms = append(arms, arm.Value)
+			} else if slices.ContainsFunc(arm.Pats, func(p syntax.Pattern) bool { return matchPatternKey(p, key) }) {
+				return []syntax.Expr{arm.Value}, true // S16: the first matching arm
+			}
+		}
+		return arms, true
+	}
+	return nil, false
 }
 
 func resultConstructor(info *Info, e syntax.Expr) string {
@@ -279,28 +305,10 @@ func (c *ownershipChecker) matchBorrows(e syntax.Expr) bool {
 	if !c.typed(e) || c.info.Types[e] == bodyNever {
 		return false
 	}
+	if arms, ok := selectedArms(c.info, c.excluded, e); ok {
+		return slices.ContainsFunc(arms, c.matchBorrows)
+	}
 	switch e := ungroupOwnership(e).(type) {
-	case *syntax.IfExpr:
-		if c.excluded[e.Then] {
-			return c.matchBorrows(e.Else)
-		}
-		if c.excluded[e.Else] {
-			return c.matchBorrows(e.Then)
-		}
-		if value, known := ownershipBool(e.Cond); known {
-			if value {
-				return c.matchBorrows(e.Then)
-			}
-			return c.matchBorrows(e.Else)
-		}
-		return c.matchBorrows(e.Then) || c.matchBorrows(e.Else)
-	case *syntax.MatchExpr:
-		key := matchKey(c.info, e.Subject)
-		for _, arm := range e.Arms {
-			if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(p syntax.Pattern) bool { return matchPatternKey(p, key) })) && c.matchBorrows(arm.Value) {
-				return true
-			}
-		}
 	case *syntax.PathExpr:
 		return c.named(e)
 	case *syntax.IndexExpr:
@@ -379,12 +387,12 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	case *syntax.PathExpr:
 		return c.readObject(c.placeObject(e), e.Sp)
 	case *syntax.IndexExpr:
-		c.checkCleanupProjection(e.X)
+		c.endProjectedTemporary(e.X)
 		ready := c.readPlace(e.X)
 		c.expr(e.Index, ownershipRead)
 		return ready && c.state != nil
 	case *syntax.SelectExpr:
-		c.checkCleanupProjection(e.X)
+		c.endProjectedTemporary(e.X)
 		return c.readPlace(e.X)
 	default:
 		c.expr(e, ownershipRead)

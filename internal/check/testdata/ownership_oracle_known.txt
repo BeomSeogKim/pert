@@ -1,35 +1,12 @@
 # The known-mismatch list may only shrink. Remove an entry when the cell
 # agrees with the spec. Never add an entry to make a regression pass.
 # Cell ID followed by mismatch kind.
-TestOwnershipOracle/result/carrier/projected-element/discard/pending accepts-invalid
-TestOwnershipOracle/result/carrier/projected-element/read/pending accepts-invalid
-TestOwnershipOracle/result/carrier/projected-field/discard/pending accepts-invalid
-TestOwnershipOracle/result/carrier/projected-field/read/pending accepts-invalid
-TestOwnershipOracle/seed/R04-10-length-arm-type accepts-invalid
-TestOwnershipOracle/seed/R04-10-length-coverage accepts-invalid
 TestOwnershipOracle/seed/R04-10-length-float rejects-valid
-TestOwnershipOracle/seed/R04-11-constant-call accepts-invalid
-TestOwnershipOracle/seed/R04-20-callback wrong-diagnostic
 TestOwnershipOracle/seed/R04-23-constant-cascade wrong-diagnostic
 TestOwnershipOracle/seed/R05-12-const-never rejects-valid
 TestOwnershipOracle/seed/R05-12-unit-never rejects-valid
 TestOwnershipOracle/seed/R06-01-projected-iteration-source rejects-valid
-TestOwnershipOracle/seed/R06-04-discard-if accepts-invalid
-TestOwnershipOracle/seed/R06-04-discard-match accepts-invalid
-TestOwnershipOracle/seed/R06-05-indexed-discard accepts-invalid
-TestOwnershipOracle/seed/R06-05-projected-discard accepts-invalid
-TestOwnershipOracle/seed/R06-05-projected-read accepts-invalid
-TestOwnershipOracle/seed/R06-06-arm-constant-pruned accepts-invalid
-TestOwnershipOracle/seed/R06-06-arm-shadowed accepts-invalid
-TestOwnershipOracle/seed/R06-06-unselected-move accepts-invalid
-TestOwnershipOracle/seed/R06-07-cascade-grouped wrong-diagnostic
-TestOwnershipOracle/seed/R06-07-cascade-initializer wrong-diagnostic
-TestOwnershipOracle/seed/R06-08-target-if-darwin rejects-valid
 TestOwnershipOracle/seed/R06-09-element-sibling rejects-valid
 TestOwnershipOracle/seed/R06-09-nested-sibling rejects-valid
-TestOwnershipOracle/seed/R06-10-dead-comparison-if rejects-valid
-TestOwnershipOracle/seed/R06-10-dead-comparison-match rejects-valid
-TestOwnershipOracle/seed/R06-11-shadowed-char rejects-valid
-TestOwnershipOracle/seed/R06-11-shadowed-unit rejects-valid
 TestOwnershipOracle/seed/R06-15-const-never rejects-valid
 TestOwnershipOracle/seed/R06-15-unit-never rejects-valid

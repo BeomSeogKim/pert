@@ -1,8 +1,6 @@
 package check
 
 import (
-	"slices"
-
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
@@ -145,24 +143,11 @@ func (c *ownershipChecker) argumentResult(e syntax.Expr) argumentResult {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.MoveExpr:
 		return c.movedResults[e]
-	case *syntax.IfExpr:
-		if value, known := ownershipBool(e.Cond); known {
-			if value {
-				return c.argumentResult(e.Then)
-			}
-			return c.argumentResult(e.Else)
-		}
-		return max(c.argumentResult(e.Then), c.argumentResult(e.Else))
-	case *syntax.MatchExpr:
+	case *syntax.IfExpr, *syntax.MatchExpr:
+		arms, _ := selectedArms(c.info, c.excluded, e)
 		var result argumentResult
-		key := matchKey(c.info, e.Subject)
-		for _, arm := range e.Arms {
-			if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) })) {
-				result = max(result, c.argumentResult(arm.Value))
-				if key != "" {
-					break // S16: only the first matching arm is selected.
-				}
-			}
+		for _, arm := range arms {
+			result = max(result, c.argumentResult(arm))
 		}
 		return result
 	case *syntax.ArrayExpr:

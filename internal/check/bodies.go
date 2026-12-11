@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,6 +28,7 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 			for _, decl := range mod.File.Decls {
 				c.bodyDecl(decl)
 			}
+			c.requiredLengths()
 			local := c.diagnostics[mod]
 			sort.SliceStable(local, func(i, j int) bool {
 				return local[i].Span.(diag.Span).Start < local[j].Span.(diag.Span).Start
@@ -112,6 +114,28 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 				c.constValue(k)
 			}
 		}
+	}
+}
+
+// T9, T29, S12, S16, G9: an array length in a type is a constant
+// expression, typed and checked for coverage as a constant initializer
+// is. DeclTypes evaluated the selected arms only; check every arm of a
+// length that evaluated, so that a failed one is reported once. Enum
+// discriminants are left to the T21 vote.
+func (c *bodyChecker) requiredLengths() {
+	var lengths []*syntax.ArrayType
+	for t, typ := range c.info.TypeOf {
+		if a, ok := t.(*syntax.ArrayType); ok && a.Sp.File == c.mod.Src && a.Len != nil {
+			if _, evaluated := typ.(*types.Array); evaluated {
+				lengths = append(lengths, a)
+			}
+		}
+	}
+	slices.SortFunc(lengths, func(a, b *syntax.ArrayType) int { return a.Sp.Start - b.Sp.Start })
+	c.result, c.trusted = nil, false
+	for _, a := range lengths {
+		c.expect(a.Len, bodySize, "TYPE.0001")
+		c.finishBodyTypes(a.Len)
 	}
 }
 

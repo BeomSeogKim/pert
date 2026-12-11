@@ -157,12 +157,10 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.state = nil
 	case *syntax.DiscardStmt:
 		c.expr(s.Value, ownershipRead)
-		if t := c.info.Types[s.Value]; c.state != nil && (HasCleanup(t) || ownsResult(t)) && !c.matchBorrows(s.Value) {
+		if t := c.info.Types[s.Value]; c.state != nil && (HasCleanup(t) || ownsResult(t)) {
 			// A bare Result discard has already been diagnosed by Bodies.
-			if _, result := c.info.Types[s.Value].(*types.Result); !result {
-				c.checkCleanupResult(c.argumentResult(s.Value), s.Sp)
-			}
-			c.recordCleanup(s, Cleanup{Span: s.Sp, Type: c.info.Types[s.Value], Value: s.Value})
+			_, result := t.(*types.Result)
+			c.endValue(s, s.Value, s.Sp, !result)
 		}
 	case *syntax.ExprStmt:
 		c.expr(s.X, ownershipRead)
@@ -300,11 +298,16 @@ func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, 
 		return
 	}
 	if value, known := ownershipBool(cond); known {
-		if value {
-			then()
-		} else {
-			otherwise()
+		entry := maps.Clone(c.state)
+		selected, unselected := then, otherwise
+		if !value {
+			selected, unselected = otherwise, then
 		}
+		selected()
+		live := c.state
+		c.state = entry
+		c.shadowArm(true, unselected)
+		c.state = live
 		return
 	}
 	otherEntry := maps.Clone(c.state)
@@ -386,26 +389,23 @@ func (c *ownershipChecker) shadowArm(shadowed bool, check func()) {
 	c.state = nil
 }
 
-// S16, G10: a final `_` matches only values no earlier arm matched, so
-// for a known subject an arm after the first matching one is checked as
-// ordinary code but its transfers do not reach the join.
+// S16, G10: for a known subject only the first arm with a matching
+// pattern is selected (a final `_` matches only values no earlier arm
+// matched). Every other arm is checked as ordinary code, but its
+// transfers do not reach the join.
 func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 	if key == "" {
 		return false
 	}
-	for j := range i {
+	for j := range i + 1 {
 		if slices.ContainsFunc(pats(j), func(p syntax.Pattern) bool { return matchPatternKey(p, key) }) {
-			return true
+			return j < i
 		}
 	}
-	return false
+	return true
 }
 
 func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
-	if key := matchKey(c.info, subject); key != "" && !slices.ContainsFunc(pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) }) {
-		c.state = nil
-		return
-	}
 	c.dischargeResult(subject, pats)
 	if t := c.info.Types[subject]; !borrowed && (len(pats) > 1 || HasCleanup(t) || ownsResult(t)) {
 		c.checkIgnoredMatchPayloads(subject, pats)

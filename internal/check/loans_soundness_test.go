@@ -194,6 +194,17 @@ func TestLoansSoundness(t *testing.T) {
 		{"array element view across a later break",
 			w + "fn f(flag: bool) { var a = [0u8]; let b = [1u8]; for i in 0usize..2usize { _ = i; let vs = [a[..], if flag { if w(write a[0usize]) == 7u8 { break } else { break } } else { b[..] }]; _ = len(vs[0usize]); } }",
 			[]string{"LOAN.0001"}},
+		// T104, G10, S16: an arm a constant does not select is checked as
+		// ordinary code, but nothing in it reaches the code after it.
+		{"unselected if arm is checked",
+			w + "fn f() { var a = [0u8]; if false { let v = a[..]; _ = w(write a[0usize]); _ = len(v); } }",
+			[]string{"LOAN.0001"}},
+		{"shadowed match arm is checked",
+			w + "fn f() { var a = [0u8]; match 'x' { 'x' => {}, _ => { let v = a[..]; _ = w(write a[0usize]); _ = len(v); } } }",
+			[]string{"LOAN.0001"}},
+		{"shadowed match arm reaches no later use",
+			w + "fn f() { var a = [0u8]; let v = a[..]; match 'x' { 'x' => {}, _ => { _ = w(write a[0usize]); } } _ = len(v); }",
+			nil},
 		{"array element view with a disjoint later return",
 			w + "fn f(flag: bool) -> u8 { var a = [0u8]; var c = 0u8; let b = [1u8]; let vs = [a[..], if flag { return w(write c) } else { b[..] }]; return low_bits<u8>(len(vs[0usize])); }",
 			nil},

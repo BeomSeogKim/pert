@@ -162,6 +162,14 @@ func matchKey(info *Info, e syntax.Expr) string {
 	if v := matchKnownVariant(info, e); v != nil {
 		return v.Name()
 	}
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.UnitExpr:
+		return "()" // S16: the unit pattern
+	case *syntax.Lit:
+		if e.Kind == "char" {
+			return matchLiteralKey(e, false)
+		}
+	}
 	return matchIntegerKey(e)
 }
 
@@ -198,6 +206,8 @@ func matchPatternKey(p syntax.Pattern, key string) bool {
 		return matchLiteralKey(p.Lit, p.Neg) == key
 	case *syntax.VariantPat:
 		return p.Head.Segs[len(p.Head.Segs)-1].Name == key
+	case *syntax.UnitPat:
+		return key == "()"
 	}
 	return false
 }

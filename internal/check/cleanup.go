@@ -304,8 +304,30 @@ func (c *ownershipChecker) checkCleanupArms(at source.Span, values []syntax.Expr
 	}
 }
 
-func (c *ownershipChecker) checkCleanupProjection(base syntax.Expr) {
-	if HasCleanup(c.info.Types[base]) && !c.matchBorrows(base) {
-		c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary not supported in stage 0")
+// E4, E5, O36, O37: a value read where it ends (a discard, or a read
+// argument at call return) abandons the obligations of its owned arms; a
+// place arm contributes none of its own. A mixed cleanup arm is reported
+// by checkCleanupArms, and only an owned value is cleaned up here.
+func (c *ownershipChecker) endValue(node any, v syntax.Expr, at source.Span, checkResult bool) {
+	borrows := c.matchBorrows(v)
+	if checkResult && (!borrows || !HasCleanup(c.info.Types[v])) {
+		c.checkCleanupResult(c.argumentResult(v), at)
 	}
+	if !borrows {
+		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[v], Value: v})
+	}
+}
+
+// E4, E5, O36: projecting a component of a fresh temporary reads that
+// component in place; the whole temporary, every other component
+// included, ends with the full expression.
+func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
+	if c.matchBorrows(base) {
+		return
+	}
+	if HasCleanup(c.info.Types[base]) {
+		c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary not supported in stage 0")
+		return
+	}
+	c.checkCleanupResult(c.argumentResult(base), bodySpan(base))
 }

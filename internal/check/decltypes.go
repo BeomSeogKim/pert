@@ -253,7 +253,7 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	}
 	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
 	if fail == nil && value.typ != types.Typ[types.Usize] {
-		fail = &lengthFailure{"CONST.0002", t.Len}
+		fail = &lengthFailure{code: "CONST.0002", expr: t.Len}
 	}
 	if fail == nil {
 		return value.number.Uint64(), true
@@ -455,7 +455,7 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 	} else {
 		v, fail := c.declConst(variant.Discr, types.ByName[backing])
 		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
-			fail = &lengthFailure{"CONST.0002", variant.Discr}
+			fail = &lengthFailure{code: "CONST.0002", expr: variant.Discr}
 		}
 		if fail != nil {
 			c.reportDeclConst(fail, variant.Discr, fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing))

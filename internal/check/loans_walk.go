@@ -42,6 +42,7 @@ func (c *loanWalk) armExcluded(arm any) bool {
 }
 
 type loanLoop struct {
+	unselected  int // G10, S16: depth of unselected arms inside this loop
 	head, depth int
 	taskDepth   int
 	breaks      []int
@@ -357,10 +358,13 @@ func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
 	}
 	c.expr(cond, false)
 	if value, known := ownershipBool(cond); known {
+		entry := c.tails
 		if value {
 			yes()
+			c.unselectedArm(entry, no)
 		} else {
 			no()
+			c.unselectedArm(entry, yes)
 		}
 		return
 	}
@@ -380,23 +384,38 @@ func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.P
 	entry := c.tails
 	key := matchKey(c.info, e)
 	var joined []int
+	chosen := false
 	for i := 0; i < count; i++ {
 		pats := patterns(i)
 		if key != "" {
 			selected := slices.IndexFunc(pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) })
-			if selected < 0 {
+			if selected < 0 || chosen {
+				c.unselectedArm(entry, func() { arm(i, pats, v) })
 				continue
 			}
+			chosen = true
 			pats = pats[selected : selected+1]
 		}
 		c.tails = entry
 		arm(i, pats, v)
 		joined = append(joined, c.tails...)
-		if key != "" {
-			break
-		}
 	}
 	c.tails = joined
+}
+
+// G10, S16, I2: an arm that a constant condition or subject does not
+// select is checked as ordinary code from the entry, but neither its end
+// nor a break or continue it takes out of an enclosing loop reaches any
+// code after it.
+func (c *loanWalk) unselectedArm(entry []int, body func()) {
+	tails := c.tails
+	if c.loop != nil {
+		c.loop.unselected++
+		defer func(loop *loanLoop) { loop.unselected-- }(c.loop)
+	}
+	c.tails = entry
+	body()
+	c.tails = tails
 }
 
 // F1, O12, Y14: project each alternative's payload on its own edge, then
@@ -540,7 +559,9 @@ func (c *loanWalk) loopExit(at source.Span, repeat bool) {
 	if c.loop != nil {
 		c.finishTasks(c.loop.taskDepth, at)
 		c.dropLocals(c.loop.depth, at)
-		if repeat {
+		if c.loop.unselected > 0 {
+			// G10, S16: an unselected arm reaches no loop edge.
+		} else if repeat {
 			for _, tail := range c.tails {
 				c.edge(tail, c.loop.head)
 			}
