@@ -21,6 +21,7 @@ import (
 func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits}
 	c.info.Types = make(map[syntax.Expr]types.Type)
+	c.info.ConstantBools = make(map[syntax.Expr]bool)
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
@@ -225,6 +226,7 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		return c.expect(s.X, bodyUnit, "FLOW.0005") == bodyNever
 	case *syntax.IfStmt:
 		cond := c.expect(s.Cond, bodyBool, "TYPE.0001")
+		c.noteConstantBool(s.Cond)
 		then, otherwise := c.block(s.Then), c.stmt(s.Else)
 		return cond == bodyNever || then && otherwise
 	case *syntax.MatchStmt:
@@ -243,6 +245,7 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		// S13, S15: the body may run zero times, so the loop completes
 		// normally unless its condition diverges.
 		cond := c.expect(s.Cond, bodyBool, "TYPE.0001")
+		c.noteConstantBool(s.Cond)
 		c.loops++
 		c.block(s.Body)
 		c.loops--

@@ -297,7 +297,7 @@ func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, 
 	if c.state == nil {
 		return
 	}
-	if value, known := ownershipBool(cond); known {
+	if value, known := knownBool(c.info, cond); known {
 		entry := maps.Clone(c.state)
 		selected, unselected := then, otherwise
 		if !value {
@@ -327,6 +327,16 @@ func cleanupElseSpan(s *syntax.IfStmt) source.Span {
 	default:
 		return bodySpan(s.Cond)
 	}
+}
+
+// knownBool is the value of a Boolean that selects under I2 and G30: a
+// literal, or a value that constant evaluation established in Bodies.
+func knownBool(info *Info, e syntax.Expr) (value, known bool) {
+	if value, known := ownershipBool(e); known {
+		return value, true
+	}
+	value, known = info.ConstantBools[ungroupOwnership(e)]
+	return value, known
 }
 
 func ownershipBool(e syntax.Expr) (value, known bool) {
@@ -393,6 +403,14 @@ func (c *ownershipChecker) shadowArm(shadowed bool, check func()) {
 // pattern is selected (a final `_` matches only values no earlier arm
 // matched). Every other arm is checked as ordinary code, but its
 // transfers do not reach the join.
+// ArmUnselected reports whether arm i of a match is never selected: its
+// subject is a literal, unit or variant key that an earlier arm, or no
+// arm up to i, matches (S16, I2). The checker checks such an arm (G30);
+// lowering prunes it (C3), as the arm selection proves.
+func ArmUnselected(info *Info, subject syntax.Expr, i int, pats func(int) []syntax.Pattern) bool {
+	return matchShadowed(matchKey(info, subject), i, pats)
+}
+
 func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 	if key == "" {
 		return false
@@ -593,7 +611,7 @@ func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipSta
 	c.state = maps.Clone(head)
 	c.expr(s.Cond, ownershipRead)
 	exit := maps.Clone(c.state)
-	if value, known := ownershipBool(s.Cond); known {
+	if value, known := knownBool(c.info, s.Cond); known {
 		if !value {
 			// G9, G10, S16: the body is checked as unselected code.
 			c.shadowArm(true, func() { c.block(s.Body) })

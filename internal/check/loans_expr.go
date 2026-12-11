@@ -156,7 +156,7 @@ func (c *loanWalk) temporary(out loanSlot, at source.Span) {
 }
 
 func matchKey(info *Info, e syntax.Expr) string {
-	if value, known := ownershipBool(e); known {
+	if value, known := knownBool(info, e); known {
 		return strconv.FormatBool(value)
 	}
 	if v := matchKnownVariant(info, e); v != nil {
@@ -403,7 +403,7 @@ func (c *loanWalk) binary(e *syntax.BinaryExpr) {
 		return
 	}
 	c.expr(e.X, false)
-	if value, known := ownershipBool(e.X); known {
+	if value, known := knownBool(c.info, e.X); known {
 		if value == (e.Op == "&&") {
 			c.expr(e.Y, false)
 			return

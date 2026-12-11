@@ -51,6 +51,7 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 		return c.arrayExpr(e, want)
 	case *syntax.IfExpr:
 		cond := c.expect(e.Cond, bodyBool, "TYPE.0001")
+		c.noteConstantBool(e.Cond)
 		result := c.common([]syntax.Expr{e.Then, e.Else}, want)
 		if cond == bodyNever {
 			return bodyNever
@@ -315,6 +316,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	switch e.Op {
 	case "&&", "||":
 		x := c.expect(e.X, bodyBool, "TYPE.0004")
+		c.noteConstantBool(e.X)
 		y := c.expect(e.Y, bodyBool, "TYPE.0004")
 		if x == invalid || y == invalid {
 			return invalid

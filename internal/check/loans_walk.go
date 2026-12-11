@@ -357,7 +357,7 @@ func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
 		return
 	}
 	c.expr(cond, false)
-	if value, known := ownershipBool(cond); known {
+	if value, known := knownBool(c.info, cond); known {
 		entry := c.tails
 		if value {
 			yes()
@@ -542,7 +542,7 @@ func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
 	c.loop = loop
 	c.expr(s.Cond, false)
 	exit := c.tails
-	if value, known := ownershipBool(s.Cond); known && !value {
+	if value, known := knownBool(c.info, s.Cond); known && !value {
 		// G9, G10, S16: the body is checked as unselected code and
 		// reaches neither the head nor the exit.
 		c.unselectedArm(c.tails, func() { c.block(s.Body) })

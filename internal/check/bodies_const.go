@@ -22,6 +22,17 @@ type lengthFailure struct {
 	// outside marks a form that T29 excludes from every constant
 	// expression, as against a T29 form the stage-0 evaluator lacks.
 	outside bool
+	// gap marks a form that T29 permits, or whose status is open, and
+	// that the stage-0 evaluator lacks (V4: unsupported, UnsupportedCode).
+	gap bool
+}
+
+// gapMessage is the TOOL.0015 text at a form that stage 0 cannot evaluate.
+const gapMessage = "constant evaluation of this form not supported in stage 0"
+
+// evaluatorGap is the failure at a form that stage 0 cannot evaluate.
+func evaluatorGap(e syntax.Expr) *lengthFailure {
+	return &lengthFailure{code: UnsupportedCode, expr: e, gap: true}
 }
 
 // declConst evaluates a constant that a declaration requires: an array
@@ -49,6 +60,9 @@ func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 		return 0, false // constValue reports each constant on the cycle
 	}
 	message := "cannot evaluate required array length as a constant usize"
+	if fail.gap {
+		message = gapMessage
+	}
 	sp := bodySpan(fail.expr)
 	if sp.File != c.mod.Src {
 		// Keep the diagnostic in the using module. The reference crosses
@@ -74,6 +88,9 @@ func (c *bodyChecker) constValue(k *Const) {
 			message = "constant " + k.Name() + " depends cyclically on itself"
 		case ownConstFailure(fail, e):
 			message = "evaluation of constant " + k.Name() + " is invalid"
+		case fail.gap && within(fail.expr, e):
+			// V4: a permitted form the stage-0 evaluator lacks.
+			message = gapMessage
 		default:
 			// A form the stage-0 evaluator lacks leaves the value unknown.
 			return
@@ -246,9 +263,18 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 				return c.lengthRange(e, operand.number, target, false)
 			}
 		}
+		if c.outsideForm(e) {
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
+		}
+		if _, ok := c.info.Uses[e.Head].(*Builtin); ok && e.Head.Name != "convert" {
+			return lengthValue{}, evaluatorGap(e)
+		}
 	case *syntax.CallExpr:
 		if c.outsideForm(e) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
+		}
+		if _, builtin := c.info.Uses[lengthCallee(e)].(*Builtin); builtin {
+			return lengthValue{}, evaluatorGap(e)
 		}
 	case *syntax.IfExpr:
 		cond, fail := c.evalLength(e.Cond, bodyBool, active)
@@ -283,13 +309,39 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 func (c *typeChecker) outsideForm(e syntax.Expr) bool {
 	switch e := e.(type) {
 	case *syntax.CallExpr:
-		_, call := c.info.Uses[lengthCallee(e)].(*Func)
-		return call
+		switch o := c.info.Uses[lengthCallee(e)].(type) {
+		case *Func:
+			return true
+		case *Builtin:
+			return o.Kind == BuiltinFunc && !constantBuiltin(o.Ident)
+		}
+	case *syntax.TypedCallExpr:
+		if o, ok := c.info.Uses[e.Head].(*Builtin); ok {
+			return o.Kind == BuiltinFunc && !constantBuiltin(o.Ident)
+		}
 	case *syntax.PathExpr:
 		switch c.info.Uses[e.Path.Segs[len(e.Path.Segs)-1]].(type) {
 		case *Local, *Param:
 			return true
 		}
+	}
+	return false
+}
+
+// constantBuiltin reports the intrinsics that may appear in a constant
+// expression: the built-in scalar operations of T29 (chapter 09's
+// conversion and integer rows), and len and copy, whose status T29 leaves
+// open (R09 note 7). Every other intrinsic needs a place, a grant or an
+// effect, or never returns, and is outside every constant expression.
+func constantBuiltin(name string) bool {
+	switch name {
+	case "convert", "checked_int", "low_bits", "to_float", "trunc_int", "checked_enum",
+		"wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_neg",
+		"saturating_add", "saturating_sub", "saturating_mul", "saturating_neg",
+		"checked_add", "checked_sub", "checked_mul", "checked_neg", "checked_div", "checked_rem",
+		"rotate_left", "rotate_right", "swap_bytes", "count_ones", "leading_zeros", "trailing_zeros",
+		"len", "copy":
+		return true
 	}
 	return false
 }
@@ -362,8 +414,13 @@ func (c *typeChecker) reportConstForms(e syntax.Expr, message string) {
 // at an operation inside e. Q32, D6: one inside a constant that e names is
 // reported once, by that constant, and its dependents stay silent.
 func ownConstFailure(fail *lengthFailure, e syntax.Expr) bool {
-	sp, own := bodySpan(fail.expr), bodySpan(e)
-	return fail.code == "CONST.0003" && sp.File == own.File && sp.Start >= own.Start && sp.End <= own.End
+	return fail.code == "CONST.0003" && within(fail.expr, e)
+}
+
+// within reports whether x lies inside e.
+func within(x, e syntax.Expr) bool {
+	sp, own := bodySpan(x), bodySpan(e)
+	return sp.File == own.File && sp.Start >= own.Start && sp.End <= own.End
 }
 
 // reportedHere reports whether the evaluation of the required constant e
@@ -376,6 +433,9 @@ func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 		return false
 	case fail.code == "CONST.0003":
 		return ownConstFailure(fail, e)
+	case fail.gap:
+		// A gap inside a constant that e names is that constant's.
+		return within(fail.expr, e)
 	}
 	return true
 }
@@ -383,11 +443,25 @@ func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 // I2, T29, I19: the value of a Boolean fixed by a literal or by successful
 // constant evaluation, which decides the operands that are evaluated.
 func (c *bodyChecker) constantBool(e syntax.Expr) (value, known bool) {
-	if value, known := ownershipBool(e); known {
+	if value, known := knownBool(c.info, e); known {
 		return value, true
+	}
+	if c.info.Types[e] != bodyBool {
+		return false, false
 	}
 	v, fail := c.evalLength(e, bodyBool, make(map[*Const]bool))
 	return v.boolean, fail == nil && v.typ == bodyBool
+}
+
+// noteConstantBool records a Boolean that constant evaluation, not a
+// literal, establishes, for the walkers' selection (G30).
+func (c *bodyChecker) noteConstantBool(e syntax.Expr) {
+	if _, literal := ownershipBool(e); literal || c.info.ConstantBools == nil {
+		return
+	}
+	if value, known := c.constantBool(e); known {
+		c.info.ConstantBools[ungroupOwnership(e)] = value
+	}
 }
 
 func lengthCallee(e *syntax.CallExpr) *syntax.Ident {
@@ -437,6 +511,9 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 	var result bool
 	switch e.Op {
 	case "+", "-", "*":
+		if isFloat(x.typ) {
+			return lengthValue{}, evaluatorGap(e) // E23
+		}
 		if x.number == nil || y.number == nil {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}
@@ -450,6 +527,9 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		}
 		return c.lengthRange(e, x.number, x.typ, false)
 	case "/", "%", "&", "|", "^", "<<", ">>":
+		if isFloat(x.typ) && e.Op == "/" {
+			return lengthValue{}, evaluatorGap(e) // E23
+		}
 		if x.number == nil || y.number == nil || !types.IsInteger(x.typ) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
 		}

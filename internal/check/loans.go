@@ -286,10 +286,13 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 		root     string
 		use      source.Span
 	}
+	// The choice is a total order, independent of map iteration: priority,
+	// then the earlier surviving use, the root's name and the code.
 	record := func(priority int, code string, root any, use source.Span) {
 		name := loanRootName(root)
 		if best.priority == 0 || priority < best.priority || priority == best.priority &&
-			(use.Start < best.use.Start || use.Start == best.use.Start && name < best.root) {
+			(use.Start < best.use.Start || use.Start == best.use.Start &&
+				(name < best.root || name == best.root && code < best.code)) {
 			best.priority, best.code, best.root, best.use = priority, code, name, use
 		}
 	}
@@ -326,7 +329,9 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				case ref.kind == loanSplit:
 					record(3, "LOAN.0008", ref.root, live[slot])
 				case exclusive || ref.kind == loanExclusive || ref.kind == loanThreadWrite:
-					record(3, "LOAN.0010", ref.root, live[slot])
+					// Q4: LOAN.0010 applies only absent the more specific
+					// reborrow trigger, LOAN.0008.
+					record(4, "LOAN.0010", ref.root, live[slot])
 				}
 			}
 		}

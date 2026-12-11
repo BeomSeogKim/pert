@@ -229,3 +229,18 @@ func TestLoansSoundness(t *testing.T) {
 		})
 	}
 }
+
+// R09-6, Q4, D2: the code chosen for one conflicting access does not
+// depend on map iteration. A split reborrow touched by its parent inside a
+// later operand's exit is LOAN.0008, the more specific trigger, on every
+// run (R07 p07).
+func TestLoanCodeDeterministic(t *testing.T) {
+	src := "fn fill1(x: write Bytes) -> u8 { fill(write x, 1u8); return 1u8; }\n" +
+		"fn two(x: write Bytes, n: u8) { fill(write x, n); }\n" +
+		"fn f(xs: write Bytes, flag: bool) -> u8 { split_write(write xs, 1usize) as left, _ { two(write left, if flag { return fill1(write xs) } else { 1u8 }); } else {} return 0u8; }"
+	for i := 0; i < 50; i++ {
+		if got := oracleVerdict(observeOracle(t, oracleRow{source: src})); got != "LOAN.0008" {
+			t.Fatalf("run %d: got %s, want LOAN.0008", i, got)
+		}
+	}
+}

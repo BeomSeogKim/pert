@@ -58,6 +58,21 @@ func TestRequiredConstForms(t *testing.T) {
 		{"dependent repeat", "const N: usize = 1usize / 0usize;\nfn f() { _ = [0u8; N]; }", "CONST.0003@1usize / 0usize"},
 		{"dependent discriminant", "const N: u8 = 255u8 + 1u8;\n@repr(u8)\nenum E { A = N }", "CONST.0003@255u8 + 1u8"},
 		{"dependent on a call", g + "const N: usize = g();\nstruct S { a: [u8; N] }", "CONST.0002@g()"},
+		// R09-2: an intrinsic that is not a scalar operation is outside T29.
+		{"const unreachable", "const N: u8 = unreachable();", "CONST.0002@unreachable()"},
+		{"const skipped unreachable", "const N: u8 = if true { 1u8 } else { unreachable() };", "CONST.0002@unreachable()"},
+		{"length skipped unreachable", "struct S { a: [u8; if true { 1usize } else { unreachable() }] }", "CONST.0002@unreachable()"},
+		{"const assert", "const U: () = assert(true);", "CONST.0002@assert(true)"},
+		{"length typed memory intrinsic", "const A: [u8; 1] = [1u8];\nstruct S { a: [u8; if true { 1usize } else { load_le<usize>(A[..], 0usize) }] }", "CONST.0002@load_le<usize>(A[..], 0usize) TYPE.0006@load_le<usize>(A[..], 0usize)"},
+		// R09-4, V4: a T29 form that the stage-0 evaluator lacks is
+		// unsupported where it is evaluated, and silent where it is skipped.
+		{"const scalar operation", "const N: usize = wrapping_add(1usize, 1usize);", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"length scalar operation", "struct S { a: [u8; wrapping_add(1usize, 1usize)] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"repeat scalar operation", "fn f() { _ = [0u8; wrapping_add(1usize, 1usize)]; }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"const skipped scalar operation", "const N: usize = if true { 1usize } else { wrapping_add(1usize, 1usize) };", ""},
+		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", "TOOL.0015@0.1f64 + 0.2f64"},
+		{"dependent on a gap", "const N: usize = wrapping_add(1usize, 1usize);\nstruct S { a: [u8; N] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", "TOOL.0015@len(A)"},
 		{"own operation beside a dependency", "const N: usize = 1usize / 0usize;\nstruct S { a: [u8; 1usize - 2usize + N] }", "CONST.0003@1usize - 2usize CONST.0003@1usize / 0usize"},
 	}
 	for _, test := range tests {
@@ -115,7 +130,7 @@ func TestRequiredConstFloat(t *testing.T) {
 		{"named float constant", "const X: f64 = -1.5;\nstruct S { a: [u8; if X <= -1.5f64 { 1usize } else { 1usize / 0usize }] }", ""},
 		{"comparison selects", "struct S { a: [u8; if 2.0f64 > 1.0f64 { 1usize / 0usize } else { 1usize }] }", "CONST.0003@1usize / 0usize"},
 		{"unsuffixed float", "struct S { a: [u8; if 0.5 < 1.0 { 1usize } else { 2usize }] }", "CONST.0002@0.5"},
-		{"float arithmetic", "struct S { a: [u8; if 0.5f64 + 0.5f64 == 1.0f64 { 1usize } else { 2usize }] }", "CONST.0002@0.5f64 + 0.5f64"},
+		{"float arithmetic", "struct S { a: [u8; if 0.5f64 + 0.5f64 == 1.0f64 { 1usize } else { 2usize }] }", "TOOL.0015@0.5f64 + 0.5f64"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

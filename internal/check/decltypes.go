@@ -274,6 +274,8 @@ func (c *typeChecker) reportDeclConst(fail *lengthFailure, e syntax.Expr, messag
 		sp = bodySpan(e)
 	}
 	switch _, literal := fail.expr.(*syntax.Lit); {
+	case fail.gap:
+		message = gapMessage
 	case fail.code == UnsupportedCode:
 		message = "constant expression depending on the target not supported in a declaration in stage 0"
 	case fail.code == "CONST.0003" && literal:

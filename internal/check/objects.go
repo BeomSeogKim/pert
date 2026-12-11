@@ -211,6 +211,11 @@ type Info struct {
 	Defs map[*syntax.Ident]Object
 	// Types gives the type of each checked expression.
 	Types map[syntax.Expr]types.Type
+	// ConstantBools gives the value of each condition, short-circuit
+	// left operand and Boolean match subject that I19 constant evaluation
+	// establishes in Bodies, beyond a literal (G30). Target constants are
+	// left to G10.
+	ConstantBools map[syntax.Expr]bool
 	// TypeOf gives the type each syntax type denotes.
 	TypeOf map[syntax.Type]types.Type
 	// Discriminants gives the evaluated discriminant of each enum variant

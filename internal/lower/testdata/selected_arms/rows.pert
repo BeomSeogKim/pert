@@ -1,0 +1,16 @@
+// S11, S16, I2, G30, C3: a statement match whose constant subject selects
+// an arm that returns ends the function; the arms it does not select are
+// checked but never reached, so a value-returning function needs no
+// return after the match (R09 finding 1).
+@export("p_char") fn by_char() -> u8 { match 'x' { 'x' => { return 1u8; }, _ => {} } }
+@export("p_int") fn by_int() -> u8 { match 1u8 { 1 => { return 2u8; }, _ => {} } }
+@export("p_int_many") fn by_int_many() -> u8 { match 1u8 { 1 => { return 3u8; }, 2 => {}, _ => {} } }
+@export("p_bool") fn by_bool() -> u8 { match true { true => { return 4u8; }, false => {} } }
+@export("p_unit") fn by_unit() -> u8 { match () { () => { return 5u8; }, _ => {} } }
+@export("p_later") fn by_later() -> u32 { match 2u8 { 1 => {}, 2 => { return 6u32; }, _ => {} } }
+@export("p_value") fn by_value() -> u8 { return match 'y' { 'x' => 1u8, 'y' => 7u8, _ => 9u8 }; }
+
+// G30, I19: a named constant subject selects as a literal does, in check
+// and in lowering alike.
+const D: bool = true;
+@export("p_named") fn by_named() -> u8 { match D { true => { return 8u8; }, false => {} } }

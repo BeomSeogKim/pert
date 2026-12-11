@@ -273,7 +273,7 @@ func (b *builder) enterJoin(join *ir.Block) *ir.Value {
 
 func (b *builder) matchExpr(e *syntax.MatchExpr, t types.Type) *ir.Value {
 	return b.match(e.Subject, t, e.Sp, len(e.Arms), func(i int) []syntax.Pattern {
-		if b.excluded(e.Arms[i]) {
+		if b.excluded(e.Arms[i]) || check.ArmUnselected(b.info, e.Subject, i, func(j int) []syntax.Pattern { return e.Arms[j].Pats }) {
 			return nil
 		}
 		return e.Arms[i].Pats
@@ -284,7 +284,7 @@ func (b *builder) matchExpr(e *syntax.MatchExpr, t types.Type) *ir.Value {
 
 func (b *builder) matchStmt(s *syntax.MatchStmt) {
 	b.match(s.Subject, nil, s.Sp, len(s.Arms), func(i int) []syntax.Pattern {
-		if b.excluded(s.Arms[i]) {
+		if b.excluded(s.Arms[i]) || check.ArmUnselected(b.info, s.Subject, i, func(j int) []syntax.Pattern { return s.Arms[j].Pats }) {
 			return nil
 		}
 		return s.Arms[i].Pats

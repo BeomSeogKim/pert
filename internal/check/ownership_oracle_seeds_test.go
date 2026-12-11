@@ -326,5 +326,36 @@ func oracleSeeds() []oracleRow {
 	add("T115-non-copy-temporary", "fresh-temporary", "iteration", next, plain, ordinary, "S14,Y23",
 		"struct Cell { a: [u8; 1] } fn mk() -> [Cell; 1] { return [Cell(a: [1u8])]; } fn f() -> u8 { var n = 0u8; for item in mk() { n = item.a[0usize]; } return n; }")
 	rows[len(rows)-1].vote = "S14: may a non-copy array temporary be traversed (spilled for the loop) or is it unsupported in stage 0?"
+	// T116, R09-3, G30, I19: a condition that constant evaluation
+	// establishes selects as a literal does, in the ownership and loan
+	// walkers too; the unselected part is still checked.
+	const consts = "const D: bool = false; const T: bool = true; const N: u8 = 3u8; "
+	for _, tc := range []struct{ name, src string }{
+		{"if", "fn f() { let p = Pair(x: 1u8); if D { sink(move(p)); } see(p); }"},
+		{"and", "fn f() -> u8 { let p = Pair(x: 1u8); _ = D && tk(move(p)); return p.x; }"},
+		{"or", "fn f() -> u8 { let p = Pair(x: 1u8); _ = T || tk(move(p)); return p.x; }"},
+		{"while", "fn f() { let p = Pair(x: 1u8); while D { sink(move(p)); } see(p); }"},
+		{"computed", "fn f() { let p = Pair(x: 1u8); if N > 5u8 { sink(move(p)); } see(p); }"},
+		{"bool-match", "fn f() { let p = Pair(x: 1u8); match D { true => { sink(move(p)); }, false => {} } see(p); }"},
+	} {
+		add("T116-named-"+tc.name+"-unselected", "binding", tc.name, next, flow, "constant-pruned", "G30,G10,I19,O4",
+			uses+"fn tk(p: Pair) -> bool { _ = p.x; return true; } "+consts+tc.src)
+	}
+	for _, tc := range []struct{ name, src string }{
+		{"if", "fn f() { let p = Pair(x: 1u8); if T { sink(move(p)); } see(p); }"},
+		{"and", "fn f() -> u8 { let p = Pair(x: 1u8); _ = T && tk(move(p)); return p.x; }"},
+		{"computed", "fn f() { let p = Pair(x: 1u8); if N < 5u8 { sink(move(p)); } see(p); }"},
+	} {
+		add("T116-named-"+tc.name+"-selected", "binding", tc.name, next, flow, "constant-pruned", "G30,I19,O4",
+			uses+"fn tk(p: Pair) -> bool { _ = p.x; return true; } "+consts+tc.src, "OWN.0002")
+	}
+	add("T116-named-unselected-still-checked", "binding", "if", next, flow, "constant-pruned", "G30,G9,O4",
+		uses+"const D: bool = false; fn f() { let p = Pair(x: 1u8); if D { sink(move(p)); see(p); } }", "OWN.0002")
+	add("T116-named-unselected-loan", "element", "if", next, view, "constant-pruned", "G30,O21,I19",
+		"const D: bool = false; fn f() -> u8 { var a = [1u8, 2u8]; if D { let v = a[..]; a[0usize] = 9u8; _ = v[0usize]; } return a[0usize]; }", "LOAN.0001")
+	// T116, R09-6, Q4: the reborrow trigger is more specific than the
+	// generic overlap, on every run (R07 p07).
+	add("T116-split-reborrow-exit", "binding", "call", "return", "reborrow", ordinary, "O13,O15,Q4",
+		"fn fill1(x: write Bytes) -> u8 { fill(write x, 1u8); return 1u8; } fn two(x: write Bytes, n: u8) { fill(write x, n); } fn f(xs: write Bytes, flag: bool) -> u8 { split_write(write xs, 1usize) as left, _ { two(write left, if flag { return fill1(write xs) } else { 1u8 }); } else {} return 0u8; }", "LOAN.0008")
 	return rows
 }

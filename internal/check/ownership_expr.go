@@ -103,7 +103,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		c.arguments = c.arguments[:depth]
 	case *syntax.IfExpr:
 		if use == ownershipRead && HasCleanup(c.info.Types[e]) && !c.excluded[e.Then] && !c.excluded[e.Else] {
-			if _, known := ownershipBool(e.Cond); !known {
+			if _, known := knownBool(c.info, e.Cond); !known {
 				c.checkCleanupArms(e.Sp, []syntax.Expr{e.Then, e.Else})
 			}
 		}
@@ -159,7 +159,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 func selectedArms(info *Info, excluded map[any]bool, e syntax.Expr) (arms []syntax.Expr, ok bool) {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.IfExpr:
-		if value, known := ownershipBool(e.Cond); known {
+		if value, known := knownBool(info, e.Cond); known {
 			if value {
 				return []syntax.Expr{e.Then}, true
 			}
@@ -190,7 +190,7 @@ func selectedArms(info *Info, excluded map[any]bool, e syntax.Expr) (arms []synt
 
 func resultConstructor(info *Info, e syntax.Expr) string {
 	if branch, ok := ungroupOwnership(e).(*syntax.IfExpr); ok {
-		if value, known := ownershipBool(branch.Cond); known {
+		if value, known := knownBool(info, branch.Cond); known {
 			if value {
 				return resultConstructor(info, branch.Then)
 			}
@@ -223,7 +223,7 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 		c.expr(e.Y, ownershipRead)
 		return
 	}
-	if value, known := ownershipBool(e.X); known {
+	if value, known := knownBool(c.info, e.X); known {
 		if value == (e.Op == "&&") {
 			c.expr(e.Y, ownershipRead)
 			return
