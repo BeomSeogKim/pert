@@ -120,14 +120,14 @@ func TestOwnershipOracleDriverSeeds(t *testing.T) {
 		dir := oraclePackage(t, `,"tests":{"inputs":["Data/value"]}`)
 		oracleWrite(t, dir, "data/value", "fixture\n")
 		got := driver.Plan(dir, []string{"--write-lock"})
-		t.Logf("VOTE J3/G25/J38: want=reject got=%s codes=%v; J38 settles bindings, not generic tests.inputs", got.Outcome, got.Diagnostics)
+		// J40 (VOTE6 F4): a missing exact-spelling entry is a missing input.
 		if got.Outcome != "missing_prerequisite" || len(got.Diagnostics) != 1 ||
-			(got.Diagnostics[0].Code != "PLAN.0008" && got.Diagnostics[0].Code != "PLAN.0022") {
+			got.Diagnostics[0].Code != "PLAN.0022" {
 			kind := check.OracleWrongDiagnostic
 			if result.ExitStatus(got.Outcome) == 0 {
 				kind = check.OracleAcceptsInvalid
 			}
-			mismatch.Addf(kind, "J3: expected rejection for input with no exact directory entry")
+			mismatch.Addf(kind, "J40: want missing_prerequisite and one PLAN.0022, got %s and %v", got.Outcome, got.Diagnostics)
 		}
 		oracleNoLock(mismatch, dir)
 	})
