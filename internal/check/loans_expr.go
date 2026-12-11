@@ -282,7 +282,7 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 				refs := loanComponents(in[slot])
 				maps.Copy(refs, places(in))
 				if rootSlot >= 0 {
-					maps.Copy(refs, loanWrap(source.elementViews(in[rootSlot]), "@/*"))
+					maps.Copy(refs, loanWrap(source.sequenceViews(in[rootSlot]), "@"))
 				}
 				return refs
 			},
@@ -310,15 +310,14 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 	var rootSlot loanSlot = -1
 	source := c.splitSource(e.X)
 	if source.root != nil {
-		// O15, O20: an element of a split half is an element of the
-		// array split, at an index the half does not fix.
 		rootSlot = c.objectSlot(source.root)
 		event.uses = append(event.uses, rootSlot)
 	}
 	event.value = func(in loanState) loanRefs {
 		refs := loanProject(in[base], part)
 		if rootSlot >= 0 {
-			maps.Copy(refs, source.elementViews(in[rootSlot]))
+			index, _ := source.indexPart(part)
+			maps.Copy(refs, loanProject(source.arrayViews(in[rootSlot]), index))
 		}
 		if _, view := c.info.Types[e.X].(*types.View); view {
 			refs = loanViewElement(in[base], part, c.info.Types[e])
@@ -503,7 +502,7 @@ func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
 		refs := loanRefs{{kind: loanTemporary}: {}}
 		if e.Repeat != nil {
 			if a, ok := c.info.Types[e].(*types.Array); ok && a.Len != 0 {
-				maps.Copy(refs, loanWrap(in[elems[0]], "*"))
+				maps.Copy(refs, loanWrap(in[elems[0]], (loanIndices{end: a.Len}).part()))
 			}
 			return refs
 		}
@@ -782,10 +781,10 @@ func (c *loanWalk) sequenceContents(e syntax.Expr, refs loanRefs) loanRefs {
 func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
 	place := e.Args[0].X
 	if source := c.splitSource(place); source.root != nil {
-		// O15, O20 (T142): filling a split half stores into the array
-		// split, at indices the half does not fix.
+		// O15, O20 (T142): filling a split half stores into its range
+		// of the original array.
 		if s, ok := c.info.Types[place].(*types.Slice); ok && loanContainsView(s.Elem) {
-			c.storeViews(e.Sp, source.root, strings.Join(source.elementPath(nil), "/"), value)
+			c.storeViews(e.Sp, source.root, strings.Join(source.elementPath(source.indices.part(), nil), "/"), value)
 		}
 		return
 	}
@@ -807,7 +806,7 @@ func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
 	if root == nil {
 		return
 	}
-	c.storeViews(e.Sp, root, strings.Join(append(parts, "*"), "/"), value)
+	c.storeViews(e.Sp, root, strings.Join(append(parts, (loanIndices{end: array.Len}).part()), "/"), value)
 }
 
 // storeViews adds value's views to root's at the path prefix (K9, O20).

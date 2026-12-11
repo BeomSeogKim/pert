@@ -522,7 +522,7 @@ func loanProject(refs loanRefs, part string) loanRefs {
 		if ref.path == "?" {
 			out[ref] = struct{}{}
 		}
-		if ok && (part == first || part == "*" || first == "*") {
+		if ok && loanPartsOverlap(part, first) {
 			ref.path = rest
 			out[ref] = struct{}{}
 		}

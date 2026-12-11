@@ -283,9 +283,8 @@ func (c *loanWalk) takeReserved(e syntax.Expr, hold loanSlot) loanSlot {
 
 // O13, O14, O21, I3, I4, I6: a field or element destination is reserved
 // before its RHS; storing is then an exclusive access to that place. The
-// stored value replaces the views the aggregate held in that field (O20);
-// an element is one of several places a path may select, so storing into
-// one adds its views to those already held.
+// stored value replaces the views at an exact destination (O20); a
+// computed index adds its views to those already held.
 func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 	if !c.typed(s.Target) || !c.typed(s.Value) {
 		return
@@ -299,19 +298,20 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
 		places: func(in loanState) loanRefs { return loanPlace(in[place]) },
 	}
-	if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
-		slot, prefix := c.objectSlot(root), strings.Join(fields, "/")+"/"
+	if root, parts, exact := c.fieldPath(s.Target); root != nil && s.Op == "=" {
+		slot, path := c.objectSlot(root), strings.Join(parts, "/")
 		store.def = slot
 		store.uses = append(store.uses, slot)
 		store.value = func(in loanState) loanRefs {
 			refs := make(loanRefs)
 			for ref := range in[slot] {
-				if !element && (ref.kind == loanView || ref.kind == loanPointer) && strings.HasPrefix(ref.path, prefix) {
-					continue
+				if exact && (ref.kind == loanView || ref.kind == loanPointer) {
+					loanKeepOtherComponents(refs, ref, parts, "")
+				} else {
+					refs[ref] = struct{}{}
 				}
-				refs[ref] = struct{}{}
 			}
-			maps.Copy(refs, loanWrap(in[value], strings.TrimSuffix(prefix, "/")))
+			maps.Copy(refs, loanWrap(in[value], path))
 			return refs
 		}
 	}
@@ -319,11 +319,11 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 }
 
 // fieldPath returns the root object of a projected destination, the path
-// components that select the destination within it (as index and field
-// name them), and whether an element index selects it.
+// components that select the destination within it, and whether they
+// identify a single place.
 func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 	var parts []string
-	element := false
+	exact := true
 	for {
 		switch x := ungroupOwnership(e).(type) {
 		case *syntax.SelectExpr:
@@ -332,19 +332,23 @@ func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 			continue
 		case *syntax.IndexExpr:
 			if source := c.splitSource(x.X); source.root != nil && x.Index != nil {
-				// O15, O20: an element of a split half is an element of
-				// the array split, at an index the half does not fix.
-				return source.root, source.elementPath(parts), true
+				part, known := source.indexPart(loanIndexPart(x.Index))
+				return source.root, source.elementPath(part, parts), exact && source.exactPath && known
 			}
-			if _, array := c.info.Types[x.X].(*types.Array); !array {
+			array, ok := c.info.Types[x.X].(*types.Array)
+			if !ok || x.Index == nil {
 				return nil, nil, false // an element of borrowed storage
 			}
-			parts = append([]string{loanIndexPart(x.Index)}, parts...)
-			element = true
+			part := loanIndexPart(x.Index)
+			if part == "*" {
+				part = (loanIndices{end: array.Len}).part()
+				exact = false
+			}
+			parts = append([]string{part}, parts...)
 			e = x.X
 			continue
 		case *syntax.PathExpr:
-			return c.object(x), parts, element
+			return c.object(x), parts, exact
 		}
 		return nil, nil, false
 	}
@@ -620,7 +624,10 @@ func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanR
 	case *types.View:
 		return loanRefs{{root: root, kind: loanView}: {}}
 	case *types.Array:
-		return loanWrap(loanTypeRefs(t.Elem, root, active), "*")
+		if t.Len == 0 {
+			return nil
+		}
+		return loanWrap(loanTypeRefs(t.Elem, root, active), (loanIndices{end: t.Len}).part())
 	case *types.Option:
 		return loanWrap(loanTypeRefs(t.Elem, root, active), "Some")
 	case *types.Result:

@@ -4,28 +4,82 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
 )
 
-// O15, O20: both halves store views into the same array, at offsets
-// that the component tracker treats as unknown indices.
+// O15, O20: both halves store into the same array. The bounds describe
+// their possible root-relative indices, with a known offset when available.
 type splitSource struct {
-	root  Object
-	parts []string
+	root       Object
+	parts      []string
+	exactPath  bool
+	indices    loanIndices
+	knownStart bool
 }
 
-func (s splitSource) elementPath(tail []string) []string {
-	return slices.Concat(s.parts, []string{"*"}, tail)
+func (s splitSource) half(at uint64, known, right bool) splitSource {
+	if !s.knownStart || !known {
+		s.knownStart = s.knownStart && !right
+		return s
+	}
+	mid := s.indices.start + min(at, s.indices.end-s.indices.start)
+	if right {
+		s.indices.start = mid
+	} else {
+		s.indices.end = mid
+	}
+	return s
 }
 
-func (s splitSource) elementViews(refs loanRefs) loanRefs {
+func (s splitSource) indexPart(part string) (string, bool) {
+	if index, ok := loanIndexRange(part); ok && s.knownStart && index.end <= s.indices.end-s.indices.start {
+		return (loanIndices{s.indices.start + index.start, s.indices.start + index.end}).part(), true
+	}
+	return s.indices.part(), false
+}
+
+func (s splitSource) elementPath(part string, tail []string) []string {
+	return slices.Concat(s.parts, []string{part}, tail)
+}
+
+func (s splitSource) arrayViews(refs loanRefs) loanRefs {
 	for _, part := range s.parts {
 		refs = loanProject(refs, part)
 	}
-	return loanProject(refs, "*")
+	return refs
+}
+
+// O15, O20: uses of a whole half carry only the views in its range, at
+// indices relative to the half.
+func (s splitSource) sequenceViews(refs loanRefs) loanRefs {
+	out := make(loanRefs)
+	rangePart := s.indices.part()
+	for ref := range s.arrayViews(refs) {
+		part, rest, ok := strings.Cut(ref.path, "/")
+		if ref.path == "?" {
+			out[ref] = struct{}{}
+		}
+		if !ok || !loanPartsOverlap(part, rangePart) {
+			continue
+		}
+		if s.knownStart {
+			r, indexed := loanIndexRange(part)
+			if !indexed {
+				r = s.indices
+			}
+			part = (loanIndices{max(r.start, s.indices.start) - s.indices.start,
+				min(r.end, s.indices.end) - s.indices.start}).part()
+		} else {
+			part = "*"
+		}
+		ref.path = part + "/" + rest
+		out[ref] = struct{}{}
+	}
+	return out
 }
 
 // O15: both half-loans originate in the same place, but range identity
@@ -39,18 +93,21 @@ func (c *loanWalk) split(s *syntax.SplitStmt) {
 	c.expr(s.Index, false)
 	source := c.splitSource(place)
 	if wholeArrayPlace(s.Place) {
-		root, parts, _ := c.fieldPath(place)
-		if _, local := root.(*Local); local {
-			source = splitSource{root: root, parts: parts}
+		root, parts, exact := c.fieldPath(place)
+		array, isArray := c.info.Types[place].(*types.Array)
+		if _, local := root.(*Local); local && isArray {
+			source = splitSource{root: root, parts: parts, exactPath: exact,
+				indices: loanIndices{end: array.Len}, knownStart: true}
 		}
 	}
 	if source.root != nil {
 		if c.splitSources == nil {
 			c.splitSources = make(map[Object]splitSource)
 		}
-		for _, id := range []*syntax.Ident{s.A, s.B} {
+		mid, known := constantIndex(s.Index)
+		for i, id := range []*syntax.Ident{s.A, s.B} {
 			if obj, ok := c.info.Defs[id].(*Local); ok {
-				c.splitSources[obj] = source
+				c.splitSources[obj] = source.half(mid, known, i == 1)
 			}
 		}
 	}
