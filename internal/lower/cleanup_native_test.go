@@ -14,8 +14,9 @@ import (
 	"pert/internal/syntax"
 )
 
-// O22–O24, O28, I5, I14: the C allocator observes both the order and the
-// identity/size of every release. Only the test bridge receives the grant.
+// O22–O24, O28, I5, I14, H2, H12, E4: the C allocator observes the order
+// and identity/size of each release and the worker's Result cleanup thread.
+// Only the test bridge receives the grant.
 func TestCleanupNative(t *testing.T) {
 	code, err := os.ReadFile("testdata/cleanup/paths.pert")
 	if err != nil {
@@ -79,8 +80,8 @@ func TestCleanupNative(t *testing.T) {
 			if out, err := exec.Command(exe, "allocation_failure").CombinedOutput(); err != nil || len(out) != 0 {
 				t.Fatalf("allocation failure: %v, output %q", err, out)
 			}
-			if out, err := exec.Command(exe, "threaded").CombinedOutput(); err != nil || string(out) != "ywx" {
-				t.Fatalf("thread cleanup: %v, output %q, want ywx", err, out)
+			if out, err := exec.Command(exe, "threaded").CombinedOutput(); err != nil || string(out) != "ABCDEFywx" {
+				t.Fatalf("thread cleanup: %v, output %q, want ABCDEFywx", err, out)
 			}
 			cmd := exec.Command(exe, "trap")
 			var stderr strings.Builder

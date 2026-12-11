@@ -65,6 +65,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 		for i, arg := range s.Args {
 			p := worker.Type.Params[i]
 			var actual types.Type
+			results := noThreadResults
 			switch p.Mode {
 			case syntax.Read:
 				actual = c.readArg(arg, p.Type)
@@ -72,6 +73,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 				actual = c.writeArg(arg, p.Type)
 			default:
 				actual = c.expect(arg.X, p.Type, "TYPE.0001")
+				results = ownedThreadResults // H2, E4, E31
 			}
 			argsDiverge = argsDiverge || actual == bodyNever
 			if actual == invalid || actual == bodyNever {
@@ -84,7 +86,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 					code = "THREAD.0005"
 				}
 				c.report(code, arg.Sp, "worker argument cannot cross threads at "+bad)
-			} else if part := unsupportedThreadComponent(p.Type, false, make(map[*types.TypeName]bool)); part != "" {
+			} else if part := unsupportedThreadComponent(p.Type, results, make(map[*types.TypeName]bool)); part != "" {
 				c.unsupported(arg.Sp, "worker argument containing "+part)
 			}
 		}
@@ -92,7 +94,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 			result = c.unsupported(s.Fn.Sp, "worker result of type "+result.String())
 		} else if bad := firstThreadComponent(result, false, make(map[*types.TypeName]bool)); bad != "" {
 			c.report("THREAD.0004", s.Fn.Sp, "worker result cannot cross threads at "+bad)
-		} else if part := unsupportedThreadComponent(result, true, make(map[*types.TypeName]bool)); part != "" {
+		} else if part := unsupportedThreadComponent(result, outerThreadResult, make(map[*types.TypeName]bool)); part != "" {
 			c.unsupported(s.Fn.Sp, "worker result containing "+part)
 		} else {
 			result = c.callResult(worker.Type, s.Args)
@@ -220,26 +222,39 @@ func (c *bodyChecker) joinTask(e *syntax.CallExpr, drop bool) types.Type {
 	return result
 }
 
-// H7-H12 classify these types, but their obligation analysis, native
-// storage or cleanup is outside the stage-0 implementation.
-func unsupportedThreadComponent(t types.Type, allowResult bool, active map[*types.TypeName]bool) string {
+type threadResultSupport uint8
+
+const (
+	noThreadResults threadResultSupport = iota
+	outerThreadResult
+	ownedThreadResults
+)
+
+// H2, E4, E31: by-value arguments carry obligations through owned components.
+// H5: stage 0 supports the outer Result of a joined return value.
+// H7-H12: borrowed Results and nominal enum payloads remain fenced.
+func unsupportedThreadComponent(t types.Type, results threadResultSupport, active map[*types.TypeName]bool) string {
+	nested := results
+	if results == outerThreadResult {
+		nested = noThreadResults
+	}
 	switch t := t.(type) {
 	case *types.Array:
-		return unsupportedThreadComponent(t.Elem, false, active)
+		return unsupportedThreadComponent(t.Elem, nested, active)
 	case *types.Slice:
-		return unsupportedThreadComponent(t.Elem, false, active)
+		return unsupportedThreadComponent(t.Elem, noThreadResults, active)
 	case *types.View:
-		return unsupportedThreadComponent(t.Seq, false, active)
+		return unsupportedThreadComponent(t.Seq, noThreadResults, active)
 	case *types.Option:
-		return unsupportedThreadComponent(t.Elem, false, active)
+		return unsupportedThreadComponent(t.Elem, nested, active)
 	case *types.Result:
-		if !allowResult {
+		if results == noThreadResults {
 			return "a nested or transferred Result obligation"
 		}
-		if bad := unsupportedThreadComponent(t.Ok, false, active); bad != "" {
+		if bad := unsupportedThreadComponent(t.Ok, nested, active); bad != "" {
 			return bad
 		}
-		return unsupportedThreadComponent(t.Err, false, active)
+		return unsupportedThreadComponent(t.Err, nested, active)
 	case *types.Named:
 		if active[t.Obj] {
 			return ""
@@ -247,7 +262,7 @@ func unsupportedThreadComponent(t types.Type, allowResult bool, active map[*type
 		active[t.Obj] = true
 		defer delete(active, t.Obj)
 		for _, field := range t.Obj.Fields {
-			if bad := unsupportedThreadComponent(field.Type, false, active); bad != "" {
+			if bad := unsupportedThreadComponent(field.Type, nested, active); bad != "" {
 				return bad
 			}
 		}

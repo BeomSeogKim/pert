@@ -135,6 +135,66 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 			} } else (_) {} }`, ""},
 		{"worker result handling obligation", `fn w() -> Result<u8, bool> { return Ok(1); }
 			fn f(t: Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, "RESULT.0001"},
+		// H1, H2, E4: only successful dispatch transfers the obligation.
+		{"worker takes a Result", `
+			fn w(r: Result<u8, bool>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads, r: Result<u8, bool>) {
+				thread::spawn(t, w(move(r))) as _ {} else (_) { w(move(r)); }
+			}`, ""},
+		{"worker takes a struct containing a Result", `
+			struct Input { r: Result<u8, bool> }
+			fn w(i: Input) { match move(i).r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads) { thread::spawn(t, w(Input(r: Ok(1)))) as _ {} else (_) {} }`, ""},
+		{"worker matches an owned Result field in place", `
+			struct Input { r: Result<u8, bool> }
+			fn w(i: Input) { match i.r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads) { thread::spawn(t, w(Input(r: Ok(1)))) as _ {} else (_) {} }`, ""},
+		{"matching a Result field leaves a sibling pending", `
+			struct Input { r: Result<u8, bool>, sibling: Result<u8, bool> }
+			fn w(i: Input) { match i.r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads) { thread::spawn(t, w(Input(r: Ok(1), sibling: Err(true)))) as _ {} else (_) {} }`, "RESULT.0001"},
+		{"worker takes a nested Result", `
+			fn w(r: Result<Result<u8, bool>, bool>) {
+				match move(r) {
+					Ok(inner) => { match move(inner) { Ok(_) => {}, Err(_) => {} } },
+					Err(_) => {},
+				}
+			}
+			fn f(t: Threads) { thread::spawn(t, w(Ok(Ok(1)))) as _ {} else (_) {} }`, ""},
+		{"worker takes an Option containing a Result", `
+			fn w(o: Option<Result<u8, bool>>) {
+				match move(o) {
+					Some(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } },
+					None => {},
+				}
+			}
+			fn f(t: Threads) { thread::spawn(t, w(Some(Ok(1)))) as _ {} else (_) {} }`, ""},
+		// H2, E4, E5, E31: the received obligation must be handled in the worker.
+		{"worker abandons a received Result", `
+			fn w(r: Result<u8, bool>) { _ = move(r); }
+			fn f(t: Threads) { thread::spawn(t, w(Ok(1))) as _ {} else (_) {} }`, "RESULT.0001"},
+		{"worker abandons a possible nested Result", `
+			fn w(o: Option<Result<u8, bool>>) { _ = move(o); }
+			fn f(t: Threads) { thread::spawn(t, w(Some(Ok(1)))) as _ {} else (_) {} }`, "RESULT.0001"},
+		// H2, O4: the success arm cannot use a transferred Result.
+		{"parent reuses a transferred Result", `
+			fn w(r: Result<u8, bool>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads, r: Result<u8, bool>) {
+				thread::spawn(t, w(move(r))) as _ { w(move(r)); } else (_) { w(move(r)); }
+			}`, "OWN.0002"},
+		// H1, E4: a failed reservation leaves the pending Result in the parent.
+		{"parent abandons a Result on reservation failure", `
+			fn w(r: Result<u8, bool>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: Threads, r: Result<u8, bool>) {
+				thread::spawn(t, w(move(r))) as _ {} else (_) {}
+			}`, "RESULT.0001"},
+		// H2, I5, E2, E31: no worker inherits an argument on an early exit.
+		{"propagation abandons a pending worker argument before dispatch", `
+			fn w(r: Result<u8, bool>, n: u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = n; }
+			fn f(t: Threads, r: Result<u8, bool>, n: Result<u8, bool>) -> Result<u8, bool> {
+				thread::spawn(t, w(move(r), move(n)?)) as _ { return Ok(1); }
+				else (_) { w(move(r), 0); return move(n); }
+			}`, "RESULT.0001"},
 		// T102, I5: a worker's read loan from an earlier argument is live
 		// when a later argument writes the place and returns.
 		{"earlier read argument across a later return", `fn both(x: read u8, n: u8) { _ = x; _ = n; }

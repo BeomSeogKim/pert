@@ -129,13 +129,11 @@ func (c *ownershipChecker) dischargeResult(subject syntax.Expr, pats []syntax.Pa
 		c.setResult(obj, status)
 		return
 	}
-	// A field whose obligation is known is discharged on its own; its
-	// siblings keep theirs.
+	// E30, E31: discharge the selected part even when a received owner
+	// has no prior state for it; siblings keep their obligations.
 	if root, levels, ok := c.fieldPart(subject); ok && len(levels) > 1 {
-		if _, known := c.partState(root, levels[len(levels)-1].path); known {
-			c.updateResultPart(root, levels, status)
-			return
-		}
+		c.updateResultPart(root, levels, status)
+		return
 	}
 	c.setResult(obj, unknownArgumentResult)
 }

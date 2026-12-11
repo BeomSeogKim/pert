@@ -381,7 +381,8 @@ are the evidence for each item.
     local variable, such as `split_write(write h.v[..], 1usize)` for a
     field `v: [View<Bytes>; 2]` of a local `h`;
   - a worker argument or result that holds an enum payload, such as
-    `thread::spawn(t, work(E::A(1u8)))` for an enum `E` with a payload, or
+    `thread::spawn(t, work(E::A(1u8)))` for an enum `E` with a payload;
+  - a worker argument that borrows a `Result`, or a worker return value
     that holds a `Result` nested in another type.
 
   The list is not complete. The step that lowers a checked package to IR

@@ -82,6 +82,8 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 	b.ifArms(ready, nil, func() *ir.Value {
 		depth := len(b.tasks)
 		b.tasks = append(b.tasks, threadContext{spawn: s, value: context, worker: callee})
+		// H2, E4: dispatch transfers by-value arguments, including their
+		// pending Results, to the worker's ordinary parameter storage.
 		// H9, K17: a read parameter the worker lends by address receives
 		// the caller's storage, as a direct call passes it.
 		args := b.lentArguments(s.Args, worker.Type)

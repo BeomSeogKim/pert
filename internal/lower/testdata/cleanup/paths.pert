@@ -215,8 +215,63 @@ fn read_worker(b: read Buffer) { worker_observed(b.bytes[0]); }
 
 fn dispose_worker(b: Buffer) { assert(len(b) == 1); }
 
+struct ResultInput { result: Result<Buffer, u8> }
+
+fn take_result(r: Result<Buffer, Buffer>) {
+    match move(r) {
+        Ok(b) => { assert(b.bytes[0usize] == 65u8); },
+        Err(b) => { assert(b.bytes[0usize] == 66u8); },
+    }
+}
+
+fn take_result_input(input: ResultInput) {
+    match input.result {
+        Ok(b) => { assert(b.bytes[0usize] == 67u8); },
+        Err(_) => { unreachable(); },
+    }
+}
+
+fn take_nested_result(r: Result<Result<Buffer, u8>, u8>) {
+    match move(r) {
+        Ok(inner) => {
+            match move(inner) {
+                Ok(b) => { assert(b.bytes[0usize] == 68u8); },
+                Err(_) => { unreachable(); },
+            }
+        },
+        Err(_) => { unreachable(); },
+    }
+}
+
+fn take_optional_result(o: Option<Result<Buffer, u8>>) {
+    match move(o) {
+        Some(r) => {
+            match move(r) {
+                Ok(b) => { assert(b.bytes[0usize] == 69u8); },
+                Err(_) => { unreachable(); },
+            }
+        },
+        None => {},
+    }
+}
+
+fn take_result_array(rs: [Result<Buffer, u8>; 1]) {
+    match rs[0usize] {
+        Ok(b) => { assert(b.bytes[0usize] == 70u8); },
+        Err(_) => { unreachable(); },
+    }
+}
+
 @test
 fn threaded_cleanup(t: read Threads, a: read Allocator) {
+    let r: Result<Buffer, Buffer> = Ok(make(a, 65));
+    thread::spawn(t, take_result(move(r))) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_result(Err(make(a, 66)))) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_result_input(ResultInput(result: Ok(make(a, 67))))) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_nested_result(Ok(Ok(make(a, 68))))) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_optional_result(Some(Ok(make(a, 69))))) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_optional_result(None)) as _ {} else (_) { unreachable(); }
+    thread::spawn(t, take_result_array([Ok(make(a, 70))])) as _ {} else (_) { unreachable(); }
     thread::spawn(t, dispose_worker(make(a, 121))) as _ {
     } else (spawn_error) { _ = spawn_error; unreachable(); }
     let outer = make(a, 120);
