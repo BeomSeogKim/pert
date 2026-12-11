@@ -358,11 +358,6 @@ are the evidence for each item.
 - **Language.** Known cases where the checker reports `TOOL.0015` include
   the following.
 
-  - A conditional with a place arm and an owned arm whose type requires
-    cleanup in a conditionally evaluated position, such as the right
-    operand of `||` in
-    `k || (if k { s } else { make_s(a) }).n > 5u8` or an arm of another
-    conditional.
   - A layout query that requires an opaque grant layout missing from
     stage 0, such as `sizeof(Threads)` or `offsetof(S, n)` when `S` also
     has a `Threads` field.

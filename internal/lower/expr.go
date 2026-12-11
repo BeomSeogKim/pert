@@ -21,9 +21,8 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 		b.setFlag(slot, true, e) // an owned arm made the value
 	}
 	if slot := b.condFlags[e]; slot != nil && b.live() {
-		// T161: this path made the temporary; keep it for the release at
-		// the end of the full expression, which this path need not
-		// dominate.
+		// O36, O37, I2: keep the selected value for cleanup beyond this
+		// path. For a mixed conditional, only an owned arm sets the flag.
 		held := b.condValues[e]
 		if held == nil {
 			held = &ir.Slot{ID: len(b.fn.Slots), Type: v.Type}
@@ -34,7 +33,9 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 			b.condValues[e] = held
 		}
 		b.emit(ir.Op{Kind: ir.Store, Slot: held, Args: []*ir.Value{v}}, nil, check.ExprSpan(e))
-		b.setFlag(slot, true, e)
+		if b.cleanup.Mixed[e] == nil {
+			b.setFlag(slot, true, e)
+		}
 	}
 	if _, tracked := b.temporaries[e]; tracked {
 		b.temporaries[e] = v

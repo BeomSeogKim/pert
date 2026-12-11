@@ -236,7 +236,8 @@ type builder struct {
 	// value (T142).
 	mixedFlags map[syntax.Expr]*ir.Slot
 	// condFlags holds, for each temporary of CleanupPlan.Conditional, the
-	// slot recording that it was made and not yet released (T161).
+	// slot recording that it was made and not yet released. A mixed
+	// conditional shares this slot with its owned arms (O36, O37, I2).
 	condFlags map[syntax.Expr]*ir.Slot
 	// condValues holds each such temporary's value once a path made it.
 	condValues map[syntax.Expr]*ir.Slot

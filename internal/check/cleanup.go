@@ -36,8 +36,8 @@ type CleanupPlan struct {
 	// (T142, O36, F1, O37). Keys and arms are ungrouped.
 	Mixed map[syntax.Expr][]syntax.Expr
 	// Conditional holds the temporaries read in place in a conditional
-	// operand: each is released at its full expression's end only on a
-	// path that made it (O37, T161).
+	// operand, including mixed conditionals. Each is released at its full
+	// expression's end only on a path that made it (O36, O37, I2).
 	Conditional map[syntax.Expr]bool
 }
 
@@ -182,12 +182,26 @@ func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 	}
 	// O37: an exit inside a full expression ends its pending temporaries.
 	for _, temp := range slices.Backward(c.fullTemps) {
-		if !propagation {
-			c.checkCleanupResult(c.tempResult(temp), at)
+		if !propagation || c.mixed(temp) != nil {
+			c.checkFullTempResult(temp, at)
 		}
 		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp], Value: temp})
 	}
 	c.releaseOwners(node, at, depth)
+}
+
+// E4, O37: a mixed temporary can reach cleanup on several paths. Report
+// its obligation once at its source, including on propagation.
+func (c *ownershipChecker) checkFullTempResult(temp syntax.Expr, at source.Span) {
+	status := c.tempResult(temp)
+	if c.mixed(temp) != nil {
+		if status == noArgumentResult || c.solvingLoop || c.abandoned[temp] {
+			return
+		}
+		c.abandoned[temp] = true
+		at = bodySpan(temp)
+	}
+	c.checkCleanupResult(status, at)
 }
 
 // E4, E5, F2, E31: ending ownership cannot silently discharge a Result
@@ -316,10 +330,9 @@ func (c *ownershipChecker) checkLoopHead(at, body source.Span, entry, head owner
 }
 
 // O36, F1, O37: a conditional read in place whose arms are a place on some
-// paths and an owned value on others. Where it ends at a known edge (a
-// read call argument or a discard, allowMixed) its owned value is released
-// only on the paths that made it (CleanupPlan.Mixed); any other read
-// context keeps the stage-0 boundary.
+// paths and an owned value on others. Where allowMixed establishes its
+// cleanup edge, its owned value is released only on the paths that made
+// it (CleanupPlan.Mixed).
 func (c *ownershipChecker) checkCleanupArms(e syntax.Expr, at source.Span) {
 	e = ungroupOwnership(e)
 	owned := c.mixedOwned(e)
@@ -340,23 +353,20 @@ func (c *ownershipChecker) checkCleanupArms(e syntax.Expr, at source.Span) {
 }
 
 // mixedLeaves lists the value-producing leaves of a conditional's selected
-// arms, through nested conditionals, and those nested conditionals.
-func (c *ownershipChecker) mixedLeaves(e syntax.Expr) (leaves, nested []syntax.Expr) {
+// arms, through nested conditionals.
+func (c *ownershipChecker) mixedLeaves(e syntax.Expr) []syntax.Expr {
 	arms, ok := selectedArms(c.info, c.excluded, e)
 	if !ok {
-		return []syntax.Expr{ungroupOwnership(e)}, nil
+		return []syntax.Expr{ungroupOwnership(e)}
 	}
+	var leaves []syntax.Expr
 	for _, arm := range arms {
 		if !c.typed(arm) || c.info.Types[arm] == bodyNever {
 			continue
 		}
-		if _, conditional := selectedArms(c.info, c.excluded, arm); conditional {
-			nested = append(nested, ungroupOwnership(arm))
-		}
-		l, n := c.mixedLeaves(arm)
-		leaves, nested = append(leaves, l...), append(nested, n...)
+		leaves = append(leaves, c.mixedLeaves(arm)...)
 	}
-	return leaves, nested
+	return leaves
 }
 
 // mixedOwned returns the owned leaves of a conditional with cleanup whose
@@ -376,10 +386,9 @@ func (c *ownershipChecker) placeOrOwned(e syntax.Expr) []syntax.Expr {
 	if _, ok := selectedArms(c.info, c.excluded, e); !ok {
 		return nil
 	}
-	leaves, _ := c.mixedLeaves(e)
 	var owned []syntax.Expr
 	borrows := false
-	for _, leaf := range leaves {
+	for _, leaf := range c.mixedLeaves(e) {
 		if c.matchBorrows(leaf) {
 			borrows = true
 		} else {
@@ -392,21 +401,36 @@ func (c *ownershipChecker) placeOrOwned(e syntax.Expr) []syntax.Expr {
 	return owned
 }
 
-// allowMixed admits a mixed conditional e, read where it ends, with the
-// conditionals nested in its arms (checkCleanupArms).
-func (c *ownershipChecker) allowMixed(e syntax.Expr) {
+// allowMixed establishes a cleanup edge for a conditional read where its
+// value ends. It reports whether the selected paths can yield either an
+// owned value or a place (O36, O37).
+func (c *ownershipChecker) allowMixed(e syntax.Expr) bool {
+	if !HasCleanup(c.info.Types[e]) {
+		return false
+	}
+	c.allowMixedArms(e, false)
+	return c.mixedOwned(ungroupOwnership(e)) != nil
+}
+
+// G30: nested value arms share the cleanup edge during checking, including
+// arms the controlling value skips. Only selected leaves feed the cleanup plan.
+func (c *ownershipChecker) allowMixedArms(e syntax.Expr, nested bool) {
 	e = ungroupOwnership(e)
-	if c.mixedOwned(e) == nil {
+	switch e := e.(type) {
+	case *syntax.IfExpr:
+		c.allowMixedArms(e.Then, true)
+		c.allowMixedArms(e.Else, true)
+	case *syntax.MatchExpr:
+		for _, arm := range e.Arms {
+			c.allowMixedArms(arm.Value, true)
+		}
+	default:
 		return
 	}
 	if c.mixedOK == nil {
 		c.mixedOK, c.mixedInner = make(map[syntax.Expr]bool), make(map[syntax.Expr]bool)
 	}
-	c.mixedOK[e] = true
-	_, nested := c.mixedLeaves(e)
-	for _, n := range nested {
-		c.mixedOK[n], c.mixedInner[n] = true, true
-	}
+	c.mixedOK[e], c.mixedInner[e] = true, nested
 }
 
 // mixed returns the owned arms of a mixed conditional admitted at v.
@@ -443,16 +467,10 @@ func (c *ownershipChecker) endValue(node any, v syntax.Expr, at source.Span, che
 // component in place; the whole temporary, every other component
 // included, ends with the full expression.
 func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
-	if c.mixedOwned(ungroupOwnership(base)) != nil && c.conditional == 0 {
-		// O36, O37 (T153): a mixed base's owned value ends with the full
-		// expression, on the path that made it.
-		c.allowMixed(base)
-		if !slices.Contains(c.fullTemps, base) {
-			c.fullTemps = append(c.fullTemps, base)
-		}
-		return
-	}
-	if c.matchBorrows(base) {
+	if c.mixed(base) != nil {
+		// O36, O37: address lowering evaluates the ungrouped conditional.
+		base = ungroupOwnership(base)
+	} else if c.matchBorrows(base) {
 		return
 	}
 	if HasCleanup(c.info.Types[base]) {
@@ -461,9 +479,8 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 			return // the temporary this projects is the one that ends
 		}
 		if c.conditional > 0 {
-			// O37 (T161): the temporary exists on the paths of its operand
-			// only; it ends with the full expression, released on the path
-			// that made it (CleanupPlan.Conditional).
+			// O36, O37, I2: the full expression can finish on a path
+			// that never made this temporary (CleanupPlan.Conditional).
 			if c.cleanup.Conditional == nil {
 				c.cleanup.Conditional = make(map[syntax.Expr]bool)
 			}
@@ -500,7 +517,7 @@ func (c *ownershipChecker) endFull(node any, depth int) {
 	for i := len(c.fullTemps) - 1; i >= depth; i-- {
 		temp := c.fullTemps[i]
 		if c.state != nil {
-			c.checkCleanupResult(c.tempResult(temp), bodySpan(temp))
+			c.checkFullTempResult(temp, bodySpan(temp))
 			c.recordCleanup(FullExpression{node}, Cleanup{Span: bodySpan(temp), Type: c.info.Types[temp], Value: temp})
 		}
 	}

@@ -68,6 +68,63 @@ fn dynamic_store(i: usize) -> bool {
     return match rs[i] { Some(_) => false, None => true };
 }
 
+// O36, O37, I2 (T187): only an owned arm adds a release. The caller
+// retains the place arm's Buffer through all calls.
+fn mixed_or(a: read Allocator, s: read S, skip: bool, use_place: bool) -> bool {
+    return skip || (if use_place { s } else { mks(a, 77u8) }).n == 7u8;
+}
+fn mixed_and(a: read Allocator, s: read S, run: bool, use_place: bool) -> bool {
+    return run && (if use_place { s } else { mks(a, 78u8) }).n == 7u8;
+}
+fn mixed_if(a: read Allocator, s: read S, run: bool, use_place: bool) -> u8 {
+    return if run {
+        first(((if true { if use_place { s } else { mks(a, 79u8) } }
+            else { if use_place { s } else { mks(a, 83u8) } })).b)
+    } else { 0u8 };
+}
+fn mixed_match(a: read Allocator, s: read S, run: bool, use_place: bool) -> u8 {
+    return match run {
+        true => (match use_place { true => s, false => mks(a, 80u8) }).n,
+        false => 0u8
+    };
+}
+fn mixed_try(a: read Allocator, s: read S, run: bool, use_place: bool) -> Result<u8, u8> {
+    let n = if run { (if use_place { s } else { mks(a, 81u8) }).n + fail(3u8)? } else { 0u8 };
+    return Ok(n);
+}
+fn mixed_loop(a: read Allocator, s: read S) -> u8 {
+    var n = 0u8;
+    for i in 0u8..3u8 {
+        n += if i < 2u8 { (if i == 1u8 { s } else { mks(a, 82u8) }).n } else { 0u8 };
+    }
+    return n;
+}
+fn mixed_conditional(a: read Allocator) {
+    let s = mks(a, 90u8);
+    if !mixed_or(a, s, false, false) { unreachable(); }
+    mark();
+    if !mixed_or(a, s, false, true) || !mixed_or(a, s, true, false) { unreachable(); }
+    mark();
+    if !mixed_and(a, s, true, false) { unreachable(); }
+    mark();
+    if !mixed_and(a, s, true, true) || mixed_and(a, s, false, false) { unreachable(); }
+    mark();
+    if mixed_if(a, s, true, false) != 79u8 { unreachable(); }
+    mark();
+    if mixed_if(a, s, true, true) != 90u8 || mixed_if(a, s, false, false) != 0u8 { unreachable(); }
+    mark();
+    if mixed_match(a, s, true, false) != 7u8 { unreachable(); }
+    mark();
+    if mixed_match(a, s, true, true) != 7u8 || mixed_match(a, s, false, false) != 0u8 { unreachable(); }
+    mark();
+    match mixed_try(a, s, true, false) { Ok(_) => { unreachable(); }, Err(e) => { if e != 3u8 { unreachable(); } } }
+    mark();
+    match mixed_try(a, s, true, true) { Ok(_) => { unreachable(); }, Err(e) => { if e != 3u8 { unreachable(); } } }
+    mark();
+    if mixed_loop(a, s) != 14u8 || first(s.b) != 90u8 { unreachable(); }
+    mark();
+}
+
 fn conditional(a: read Allocator) {
     if arm_field(a, true) != 65u8 { unreachable(); }
     mark();
@@ -105,4 +162,5 @@ fn conditional(a: read Allocator) {
     mark();
     match arm_try(a, false) { Ok(n) => { if n != 0u8 { unreachable(); } }, Err(_) => { unreachable(); } }
     mark();
+    mixed_conditional(a);
 }

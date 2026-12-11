@@ -73,6 +73,82 @@ func TestCleanupOwnership(t *testing.T) {
 	}
 }
 
+// O36, O37, I2, G30: the owned path of a mixed projection ends with
+// its full expression, including in a conditionally evaluated position.
+func TestMixedConditionalCleanup(t *testing.T) {
+	const declarations = `
+struct S { b: Buffer, n: u8 }
+fn make(a: read Allocator) -> S {
+    return match alloc_bytes(a, 1usize, 0u8) { Ok(b) => S(b: move(b), n: 7u8), Err(_) => unreachable() };
+}
+`
+	for _, tc := range []struct{ name, result, expr string }{
+		{"or", "bool", "k || (if j { s } else { make(a) }).n > 5u8"},
+		{"and", "bool", "k && (if j { s } else { make(a) }).n > 5u8"},
+		{"if arm", "u8", "if k { (if j { s } else { make(a) }).n } else { 0u8 }"},
+		{"match arm", "u8", "match k { true => (match j { true => s, false => make(a) }).n, false => 0u8 }"},
+		{"selected inner conditional", "bool", "k && (if true { if j { s } else { make(a) } } else { s }).n > 5u8"},
+		{"unselected mixed if arm", "bool", "k && (if true { s } else { if j { s } else { make(a) } }).n > 5u8"},
+		{"unselected mixed match arm", "bool", "k && (match true { true => s, false => if j { s } else { make(a) } }).n > 5u8"},
+		{"statically skipped operand", "bool", "true || (if j && k { s } else { make(a) }).n > 5u8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := declarations + "fn f(a: read Allocator, s: read S, k: bool, j: bool) -> " + tc.result + " { return " + tc.expr + "; }"
+			assertOwnershipCodes(t, ownershipSource(t, src), nil)
+		})
+	}
+}
+
+// E4, G30: a skipped operand is still checked, including an obligation
+// abandoned by the owned path of a mixed conditional in that operand.
+func TestMixedConditionalCleanupPendingResult(t *testing.T) {
+	const declarations = `
+struct S { b: Buffer, r: Option<Result<u8, u8>>, n: u8 }
+fn make(a: read Allocator) -> S {
+    return match alloc_bytes(a, 1usize, 0u8) {
+        Ok(b) => S(b: move(b), r: Some(Ok(1u8)), n: 7u8), Err(_) => unreachable()
+    };
+}
+`
+	const projection = "(if j && k { s } else { make(a) }).n > 5u8"
+	for _, tc := range []struct{ name, expr string }{
+		{"runtime operand", "k || " + projection},
+		{"statically skipped operand", "true || " + projection},
+		{"statically skipped arm with no outer join", "if true { return false } else { " + projection + " }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := declarations + "fn f(a: read Allocator, s: read S, k: bool, j: bool) -> bool { return " +
+				tc.expr + "; }"
+			assertOwnershipCodes(t, ownershipSource(t, src), []string{"RESULT.0001"})
+		})
+	}
+	for _, tc := range []struct{ name, try string }{
+		{"propagation without continuation", "Err(3u8)?"},
+		{"propagation and normal completion", "fail()?"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := declarations + `
+fn fail() -> Result<u8, u8> { return Err(3u8); }
+fn f(a: read Allocator, s: read S, j: bool) -> Result<u8, u8> {
+    let n = if true { (if j { s } else { make(a) }).n + ` + tc.try + ` } else { 0u8 };
+    return Ok(n);
+}
+`
+			assertOwnershipCodes(t, ownershipSource(t, src), []string{"RESULT.0001"})
+		})
+	}
+	t.Run("propagation cannot abandon a sibling's temporary", func(t *testing.T) {
+		src := declarations + `
+fn fail() -> Result<u8, u8> { return Err(3u8); }
+fn f(a: read Allocator, s: read S, j: bool, k: bool) -> Result<u8, u8> {
+    let n = if k { (if j { s } else { make(a) }).n + unreachable() } else { fail()? };
+    return Ok(n);
+}
+`
+		assertOwnershipCodes(t, ownershipSource(t, src), nil)
+	})
+}
+
 // H2, H4, O22: reserve before argument evaluation, then join between
 // inner and enclosing owners on a normal exit from the parent block.
 func TestCleanupPlanThreadEdges(t *testing.T) {

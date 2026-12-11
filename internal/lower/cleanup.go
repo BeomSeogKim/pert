@@ -23,7 +23,7 @@ func (b *builder) cleanups(edge any) {
 			b.closeTask(site.Task, site.Span)
 			continue
 		case site.Binding == nil && b.condFlags[site.Value] != nil:
-			// O37 (T161): release a temporary of a conditional operand
+			// O36, O37, I2: release a temporary of a conditional operand
 			// only after a path that made it, and once.
 			slot, held := b.condFlags[site.Value], b.condValues[site.Value]
 			if held == nil {
@@ -78,8 +78,8 @@ func (b *builder) release(value *ir.Value, site source.Span) {
 	b.emit(ir.Op{Kind: ir.Release, Args: []*ir.Value{value}}, nil, site)
 }
 
-// mixedFlag returns the flag slot of the mixed conditional e, made on its
-// first evaluation and shared with its owned arms (T142).
+// mixedFlag returns the flag slot shared by the mixed conditional e and
+// its owned arms (O36, O37).
 func (b *builder) mixedFlag(e syntax.Expr, owned []syntax.Expr) *ir.Slot {
 	if slot := b.mixedFlags[e]; slot != nil {
 		return slot
@@ -118,7 +118,7 @@ func (b *builder) lentValue(site check.Cleanup) *ir.Value {
 }
 
 // conditionalFlags makes, at function entry, a cleared flag slot for each
-// temporary of a conditional operand (CleanupPlan.Conditional, T161).
+// temporary of a conditional operand (CleanupPlan.Conditional, I2).
 func (b *builder) conditionalFlags() {
 	for _, site := range b.cleanup.Sites {
 		if site.Value == nil || !b.cleanup.Conditional[site.Value] || b.condFlags[site.Value] != nil {
@@ -127,8 +127,13 @@ func (b *builder) conditionalFlags() {
 		if b.condFlags == nil {
 			b.condFlags = make(map[syntax.Expr]*ir.Slot)
 		}
-		slot := &ir.Slot{ID: len(b.fn.Slots), Type: boolean}
-		b.fn.Slots = append(b.fn.Slots, slot)
+		var slot *ir.Slot
+		if owned := b.cleanup.Mixed[site.Value]; owned != nil {
+			slot = b.mixedFlag(site.Value, owned)
+		} else {
+			slot = &ir.Slot{ID: len(b.fn.Slots), Type: boolean}
+			b.fn.Slots = append(b.fn.Slots, slot)
+		}
 		b.condFlags[site.Value] = slot
 		b.setFlag(slot, false, site.Value)
 	}

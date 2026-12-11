@@ -119,10 +119,8 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		}
 		c.arguments = c.arguments[:depth]
 	case *syntax.IfExpr:
-		if use == ownershipRead && HasCleanup(c.info.Types[e]) && !c.excluded[e.Then] && !c.excluded[e.Else] {
-			if _, known := knownBool(c.info, e.Cond); !known {
-				c.checkCleanupArms(e, e.Sp)
-			}
+		if use == ownershipRead {
+			c.checkCleanupArms(e, e.Sp)
 		}
 		c.branch(e.Cond, bodySpan(e.Then), bodySpan(e.Else), func() {
 			if !c.armExcluded(e.Then) {
@@ -265,9 +263,13 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 // the state where the left one has run, joins it with skip, the state
 // where it does not run, and returns the state where it has run.
 func (c *ownershipChecker) chainRight(e *syntax.BinaryExpr, skip ownershipState) ownershipState {
+	depth := len(c.fullTemps)
 	c.conditional++
 	c.expr(e.Y, ownershipRead)
 	c.conditional--
+	if c.state == nil {
+		c.fullTemps = c.fullTemps[:depth]
+	}
 	full := maps.Clone(c.state)
 	c.state = c.join(e.Sp, bodySpan(e.X), bodySpan(e.Y), skip, c.state)
 	return full
@@ -456,15 +458,15 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	case *syntax.PathExpr:
 		return c.readObject(c.placeObject(e), e.Sp)
 	case *syntax.IndexExpr:
-		moved := c.endProjectedBefore(e, e.X)
+		after := c.endProjectedBefore(e, e.X)
 		ready := c.readPlace(e.X)
-		c.endProjectedAfter(e.X, moved)
+		c.endProjectedAfter(e.X, after)
 		c.expr(e.Index, ownershipRead)
 		return ready && c.state != nil
 	case *syntax.SelectExpr:
-		moved := c.endProjectedBefore(e, e.X)
+		after := c.endProjectedBefore(e, e.X)
 		ready := c.readPlace(e.X)
-		c.endProjectedAfter(e.X, moved)
+		c.endProjectedAfter(e.X, after)
 		return ready
 	default:
 		c.expr(e, ownershipRead)
@@ -484,9 +486,9 @@ func (c *ownershipChecker) readObject(obj Object, span source.Span) bool {
 	return true
 }
 
-// endProjectedBefore ends the temporary a projection reads (O36, E4),
-// except a move(x) base: its obligation is x's, known only once the move
-// is evaluated, so endProjectedAfter ends it (E31, T148; R13-delta 3).
+// endProjectedBefore tracks the temporary a projection reads (O36, E4).
+// Track a move or mixed conditional after evaluation: the move then has
+// its obligation, and the conditional has yielded its selected owner.
 func (c *ownershipChecker) endProjectedBefore(projection, base syntax.Expr) bool {
 	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved && onChain(c.matched, projection) {
 		// E5, E30 (T161): a match subject handles the part it projects
@@ -501,12 +503,15 @@ func (c *ownershipChecker) endProjectedBefore(projection, base syntax.Expr) bool
 	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved {
 		return true
 	}
+	if c.allowMixed(base) {
+		return true
+	}
 	c.endProjectedTemporary(base)
 	return false
 }
 
-func (c *ownershipChecker) endProjectedAfter(base syntax.Expr, moved bool) {
-	if moved && c.state != nil {
+func (c *ownershipChecker) endProjectedAfter(base syntax.Expr, after bool) {
+	if after && c.state != nil {
 		c.endProjectedTemporary(base)
 	}
 }

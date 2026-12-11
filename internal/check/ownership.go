@@ -90,9 +90,8 @@ type ownershipChecker struct {
 	// partWork counts the part entries the analysis reads and writes; it
 	// follows the parts a program names, never an array's length (T146).
 	partWork int
-	// mixedOK holds the conditionals, with every conditional nested in
-	// their arms, read where they end: a read call argument or a discard
-	// (T142, O36, O37). A mixed one there is released by its flag.
+	// mixedOK holds the conditionals, including their nested value arms,
+	// read where a cleanup edge is known (O36, O37).
 	mixedOK, mixedInner map[syntax.Expr]bool
 	// ranges are the enclosing integer-range loops (E32).
 	ranges []*rangeLoop
@@ -108,7 +107,7 @@ type ownershipChecker struct {
 	fullCond syntax.Expr
 	// conditional counts the conditional arms and operands of the current
 	// full expression being walked; a temporary there may not exist on
-	// every path, so its full-expression end is not supported (endFull).
+	// every path, so its full-expression end is guarded (endFull).
 	conditional  int
 	owners       []cleanupOwner
 	cleanup      CleanupPlan
@@ -116,7 +115,7 @@ type ownershipChecker struct {
 	borrowed     map[Object]bool
 	arguments    []ownershipTemporary                // I1, I5: evaluated temporaries awaiting their enclosing operation
 	movedResults map[*syntax.MoveExpr]argumentResult // E4: an evaluated move transfers the source's obligation
-	abandoned    map[syntax.Expr]bool                // I5: an evaluated operand already reported at an exit
+	abandoned    map[syntax.Expr]bool                // I5, O37: an evaluated temporary already reported at cleanup
 	loop         *ownershipLoop
 	solvingLoop  bool
 	diagnostics  []diag.Occurrence
@@ -354,6 +353,7 @@ func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, 
 	}
 	c.conditional++
 	defer func() { c.conditional-- }()
+	depth = len(c.fullTemps)
 	if value, known := knownBool(c.info, cond); known {
 		entry := maps.Clone(c.state)
 		selected, unselected := then, otherwise
@@ -362,17 +362,32 @@ func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, 
 		}
 		selected()
 		live := c.state
+		temps := c.takeBranchTemps(depth, nil)
 		c.state = entry
 		c.shadowArm(true, unselected)
+		c.fullTemps = append(c.fullTemps, temps...)
 		c.state = live
 		return
 	}
 	otherEntry := maps.Clone(c.state)
 	then()
 	first := c.state
+	temps := c.takeBranchTemps(depth, nil)
 	c.state = otherEntry
 	otherwise()
+	temps = c.takeBranchTemps(depth, temps)
+	c.fullTemps = append(c.fullTemps, temps...)
 	c.state = c.join(bodySpan(cond), thenAt, elseAt, first, c.state)
+}
+
+// I2, E4: only continuing arms contribute their evaluated temporaries
+// to the join, and an exit in one arm cannot abandon a sibling's owner.
+func (c *ownershipChecker) takeBranchTemps(depth int, continuing []syntax.Expr) []syntax.Expr {
+	if c.state != nil {
+		continuing = append(continuing, c.fullTemps[depth:]...)
+	}
+	c.fullTemps = c.fullTemps[:depth]
+	return continuing
 }
 
 func cleanupElseSpan(s *syntax.IfStmt) source.Span {
@@ -448,16 +463,20 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 		return
 	}
 	borrowed := c.matchBorrows(subject)
+	depth = len(c.fullTemps)
+	var temps []syntax.Expr
 	var joined ownershipState
 	var previous source.Span
 	for i := 0; i < count; i++ {
 		c.state = maps.Clone(base)
 		at := arm(i, borrowed)
+		temps = c.takeBranchTemps(depth, temps)
 		joined = c.join(bodySpan(subject), previous, at, joined, c.state)
 		if c.state != nil {
 			previous = at
 		}
 	}
+	c.fullTemps = append(c.fullTemps, temps...)
 	c.state = joined
 }
 
@@ -473,7 +492,17 @@ func (c *ownershipChecker) shadowArm(shadowed bool, check func()) {
 	if loop != nil {
 		loop.shadowed++
 	}
+	depth := len(c.fullTemps)
 	check()
+	// G30, E4: check temporaries made inside the unselected code, even
+	// when the selected path cannot finish the enclosing full expression.
+	depth = min(depth, len(c.fullTemps))
+	if c.state != nil {
+		for _, temp := range slices.Backward(c.fullTemps[depth:]) {
+			c.checkFullTempResult(temp, bodySpan(temp))
+		}
+	}
+	c.fullTemps = c.fullTemps[:depth]
 	if loop != nil {
 		loop.shadowed--
 	}

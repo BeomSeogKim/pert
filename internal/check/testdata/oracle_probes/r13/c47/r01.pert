@@ -1,4 +1,4 @@
-// want: TOOL.0015
+// want: accept
 fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
 struct S { b: Buffer, n: u8 }
 fn make_s(a: read Allocator) -> S { return S(b: make(a, 1u8), n: 1u8); }

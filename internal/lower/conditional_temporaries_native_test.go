@@ -11,8 +11,8 @@ import (
 	"pert/internal/source"
 )
 
-// O37, E4, E5, E30 (T161): a temporary of a conditional operand is
-// released once, only on its path, and a matched part discharges its Result, at -O0 and -O2.
+// O36, O37, E4, E5, E30, I2: a temporary of a conditional operand is
+// released once, only on its path, and a matched part discharges its Result.
 func TestConditionalTemporariesNative(t *testing.T) {
 	code, err := os.ReadFile("testdata/conditional_temporaries/rows.pert")
 	if err != nil {
@@ -40,7 +40,8 @@ func TestConditionalTemporariesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "A!" + "!" + "B!" + "!" + "DC!" + "!" + "E!" + "F!" + "!" + "G!" + "H!" + "I!" + "J!" + "!" + "K!" + "L!" + "!" + "!"
+	const want = "A!" + "!" + "B!" + "!" + "DC!" + "!" + "E!" + "F!" + "!" + "G!" + "H!" + "I!" + "J!" + "!" + "K!" + "L!" + "!" + "!" +
+		"M!!N!!O!!P!!Q!!R!Z"
 	for _, opt := range []string{"-O0", "-O2"} {
 		t.Run(opt, func(t *testing.T) {
 			exe := buildHarness(t, ll, string(harness), opt)
