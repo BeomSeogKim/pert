@@ -1,4 +1,4 @@
 result 1.1 explain explained
 plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="unavailable"	selectors=["TYPE.0001"]
-explain	code="TYPE.0001"	status="active"	meaning="A context requires one type and the supplied expression has another, including a mismatched initializer."	trigger={"unavailable":"not_observable"}	fails={"unavailable":"not_observable"}	passes={"unavailable":"not_observable"}	rules=["T1","T4","T27","T31","S7","S13","S26","E25","E26"]	occurrence={"unavailable":"not_requested"}
+explain	code="TYPE.0001"	status="active"	meaning="A context requires one type and the supplied expression has another, including a mismatched initializer."	trigger={"unavailable":"not_observable"}	fails={"unavailable":"not_observable"}	passes={"unavailable":"not_observable"}	rules=["T1","T4","T27","T31","S7","S13","S26","E25","E26","T37","S39","O40"]	occurrence={"unavailable":"not_requested"}
 end	complete=true	errors=0	reports=0	omitted=0
