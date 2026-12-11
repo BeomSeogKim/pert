@@ -147,7 +147,8 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"out-of-subset statement", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", "TOOL.0015"},
 		{"uncertain unsupported completion", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) -> u8 { for x in g(move(b)).a { return 1; } }", "TOOL.0015"},
 		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
-		{"out-of-subset assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TOOL.0015"},
+		// S38 (T130): a slice destination is TYPE.0028, no longer TOOL.0015.
+		{"slice-place assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TYPE.0028"},
 		{"multi-payload declaration", "enum E { A(u8, u16) }", ""},
 		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", ""},
 	}

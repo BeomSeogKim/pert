@@ -302,11 +302,19 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		c.unsupported(s.Sp, "assignment form")
 		return false
 	}
-	if wholeArrayPlace(s.Target) {
-		c.unsupported(s.Sp, "assignment to a whole-array place")
+	t := c.expr(s.Target, nil)
+	if v, ok := t.(*types.View); ok && wholeArrayPlace(s.Target) {
+		t = v.Seq // O18, Y23: the place a[..] has the slice type
+	}
+	if _, slice := t.(*types.Slice); slice {
+		// S38: a destination of slice type, Bytes included, is not
+		// assignable; fill and copy_bytes write elements. The value is
+		// still checked, and the walkers skip the rejected statement (D6).
+		c.report("TYPE.0028", bodySpan(s.Target), "cannot assign to a place of slice type "+t.String())
+		c.expr(s.Value, nil)
+		c.info.Types[s.Target] = invalid
 		return false
 	}
-	t := c.expr(s.Target, nil)
 	if op == "" {
 		return c.expect(s.Value, t, "TYPE.0001") == bodyNever
 	}

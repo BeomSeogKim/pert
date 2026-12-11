@@ -543,5 +543,23 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T129-split-views-"+tc.name, "element", "split", next, view, ordinary, "O15,O20,O21", strings.Replace(split, "$body", tc.body, 1), tc.codes...)
 	}
+	// T130, S38 (VOTE7): an assignment whose destination has slice type,
+	// Bytes included, is TYPE.0028 at the destination; element writes,
+	// whole-array assignment and fill stay valid.
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"whole-array-view", "fn f() -> u8 { var a = [1u8, 2u8]; a[..] = [3u8, 4u8]; return a[0usize]; }", []string{"TYPE.0028"}},
+		{"whole-array-view-compound", "fn f(t: read Bytes) -> u8 { var a = [1u8, 2u8]; a[..] += t; return a[0usize]; }", []string{"TYPE.0028"}},
+		{"write-parameter", "fn f(s: write Bytes, t: read Bytes) { s = t; }", []string{"TYPE.0028"}},
+		{"write-parameter-compound", "fn f(s: write Bytes, t: read Bytes) { s += t; }", []string{"TYPE.0028"}},
+		{"buffer-bytes", "fn f(b: write Buffer, t: read Bytes) { b.bytes = t; }", []string{"TYPE.0028"}},
+		{"fill", "fn f() -> u8 { var a = [1u8, 2u8]; fill(write a[..], 7u8); return a[0usize]; }", nil},
+		{"element", "fn f() -> u8 { var a = [1u8, 2u8]; a[0usize] = 3u8; return a[0usize]; }", nil},
+		{"whole-array", "fn f() -> u8 { var a = [1u8, 2u8]; a = [3u8, 4u8]; return a[0usize]; }", nil},
+	} {
+		add("T130-slice-destination-"+tc.name, "element", "assignment-rhs", next, plain, ordinary, "S38,T10,Y23", tc.src, tc.codes...)
+	}
 	return rows
 }

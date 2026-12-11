@@ -59,6 +59,9 @@ func TestDeclDiagnostics(t *testing.T) {
 		{"fn f() { 1 + ; }", "SYN.0001"},
 		{"fn f() { if a b }", "SYN.0001"},
 		{"fn f() { _ += 1; }", "SYN.0001"},
+		// S38 (VOTE7): a range index is not a place form; it stays a
+		// parse error, not TYPE.0028.
+		{"fn f() { var a = [1u8, 2u8]; a[0usize..1usize] = [3u8]; }", "SYN.0001"},
 		{"const x: i32 = 1", "SYN.0001"},
 		{"}", "SYN.0001"},
 		{"@a", "SYN.0001"},
