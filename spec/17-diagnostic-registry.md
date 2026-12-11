@@ -158,7 +158,7 @@ contracts of the other chapters.
 | LOAN.0008 | error | M | An exclusive parent loan touches a part during its live reborrow. | O13, O15 |
 | LOAN.0009 | error | M | Computing a right operand invalidates the reserved destination before the write. | I3, I6 |
 | LOAN.0010 | error | M | Live loans or accesses overlap incompatibly, absent a more specific view, reborrow or reserved-destination trigger. | O13, O14, I5, I6 |
-| RESULT.0001 | error | M | A pending Result is discarded, overwritten or abandoned on normal exit, directly or inside another value. | E4, E5, E28, F1, F2, I5, E30 |
+| RESULT.0001 | error | M | A pending Result is discarded, overwritten or abandoned on normal exit, directly or inside another value. | E4, E5, E28, F1, F2, I5, E30, E31, Q38 |
 | RESULT.0002 | error | M | Propagation is applied to a non-Result or outside a function returning Result. | E2, E6 |
 | RESULT.0003 | error | M | Propagation cannot preserve the enclosing Result's identical error type. | E2, E3 |
 | AUTH.0001 | error | M | A capability is fabricated or widened without an authorized input. | A1, A3 |
@@ -322,6 +322,11 @@ contracts of the other chapters.
   references that reach the cycle from outside it as dependent
   failures under D6 with optional D2 related spans (T29, T34, I19,
   V16, V20).
+- **Q38.** When an owned temporary is abandoned under E31 with one
+  or more pending `Result` obligations, the checker reports one
+  `RESULT.0001` for that abandonment at the expression that
+  produced the temporary, retaining independent errors under D6
+  (D2, O36, Q2, Q6).
 - **Q6.** An occurrence points at the offending expression, token, attribute,
   declaration or plan field as applicable, a conflicting loan points at the new
   access with O33's surviving use attached, and a rule violation points at the

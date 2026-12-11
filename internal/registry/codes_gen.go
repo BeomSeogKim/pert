@@ -146,7 +146,7 @@ func init() {
 		{"LOAN.0008", "error", "M", "An exclusive parent loan touches a part during its live reborrow.", []string{"O13", "O15"}},
 		{"LOAN.0009", "error", "M", "Computing a right operand invalidates the reserved destination before the write.", []string{"I3", "I6"}},
 		{"LOAN.0010", "error", "M", "Live loans or accesses overlap incompatibly, absent a more specific view, reborrow or reserved-destination trigger.", []string{"O13", "O14", "I5", "I6"}},
-		{"RESULT.0001", "error", "M", "A pending Result is discarded, overwritten or abandoned on normal exit, directly or inside another value.", []string{"E4", "E5", "E28", "F1", "F2", "I5", "E30"}},
+		{"RESULT.0001", "error", "M", "A pending Result is discarded, overwritten or abandoned on normal exit, directly or inside another value.", []string{"E4", "E5", "E28", "F1", "F2", "I5", "E30", "E31", "Q38"}},
 		{"RESULT.0002", "error", "M", "Propagation is applied to a non-Result or outside a function returning Result.", []string{"E2", "E6"}},
 		{"RESULT.0003", "error", "M", "Propagation cannot preserve the enclosing Result's identical error type.", []string{"E2", "E3"}},
 		{"AUTH.0001", "error", "M", "A capability is fabricated or widened without an authorized input.", []string{"A1", "A3"}},
