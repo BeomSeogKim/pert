@@ -164,6 +164,8 @@ type checkRun struct {
 	expected      string     // P19: the --expect-policy digest, owner run only
 	factSource    FactSource // nil: the Pert source stages produce the facts
 	factSets      map[string]*facts.Set
+
+	missingFixtureSource bool
 }
 
 // V6–V12: check and commands that depend on it report the same input evidence.
@@ -238,7 +240,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(c.plan.Dependencies) != 0 {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
 	}
-	lock, outcome, ds := c.readLock()
+	lock, outcome, ds := c.readLock(nil)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
 		return outcome, ds
@@ -281,14 +283,12 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	}
 	c.complete = loaded && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
 		(len(policies) == 0 || c.policy != nil) && fixturesComplete
-	if len(c.missingPins) != 0 || c.missingSource {
-		return "missing_prerequisite", ds
-	}
-	// Files used only for V6 input evidence have no later reader to report
-	// an error. Other inputs have their own pin, fixture, policy or source diagnostics.
-	if inputErr != nil && !hasError(ds) {
+	if inputErr != nil && !c.inputErrorReported(inputErr, ds) {
 		c.complete = false
 		return "missing_prerequisite", append(ds, declaredInputError(inputErr)...)
+	}
+	if len(c.missingPins) != 0 || c.missingSource || c.missingFixtureSource {
+		return "missing_prerequisite", ds
 	}
 	// V4: an unsupported construct precedes the other errors.
 	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Code == check.UnsupportedCode }) {
@@ -413,12 +413,16 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 	return ds
 }
 
-func (c *checkRun) readLock() (*plan.Lock, string, []diag.Occurrence) {
+// J15, J36: validate the on-disk lock or the candidate about to be published.
+func (c *checkRun) readLock(data []byte) (*plan.Lock, string, []diag.Occurrence) {
 	defer c.measure("lock")()
 	const name = "build.lock.json"
-	data, err := fs.ReadFile(c.fs, name)
-	if err != nil {
-		return nil, "missing_prerequisite", inputError(inputCode(err, "PLAN.0020"), "missing_prerequisite", "Cannot read build.lock.json.")
+	if data == nil {
+		var err error
+		data, err = fs.ReadFile(c.fs, name)
+		if err != nil {
+			return nil, "missing_prerequisite", inputError(inputCode(err, "PLAN.0020"), "missing_prerequisite", "Cannot read build.lock.json.")
+		}
 	}
 	l, ds := plan.ParseLock(&source.File{Path: c.plan.Package + "/" + name, Bytes: data})
 	if len(ds) == 0 {

@@ -104,10 +104,10 @@ func isCode(s string) bool {
 	return false
 }
 
-// isPath reports path := component ("/" component)* under G25: no empty,
+// ValidPath reports path := component ("/" component)* under G25: no empty,
 // "." or ".." component and no control character U+0000 to U+001F or
 // U+007F to U+009F.
-func isPath(s string) bool {
+func ValidPath(s string) bool {
 	for _, c := range strings.Split(s, "/") {
 		if c == "" || c == "." || c == ".." {
 			return false
@@ -126,7 +126,7 @@ func isDepPath(s string) bool {
 	for strings.HasPrefix(s, "../") {
 		s = s[3:]
 	}
-	return isPath(s)
+	return ValidPath(s)
 }
 
 // trimZeros drops leading zeros of a digit string.

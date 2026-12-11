@@ -54,7 +54,7 @@ type Bindings map[string][]Signature
 // DecodeBindings reads a package or platform binding: the file's syntax,
 // schema and target keys. A present target key with [] records a catalog
 // that supplies no symbols for that target. The signatures of one target are
-// validated by For, so an invalid section affects only its target (G13).
+// validated by For, so an invalid signature affects only its target (G28).
 func DecodeBindings(data []byte) (Bindings, error) {
 	var f struct {
 		Schema  string   `json:"schema"`
@@ -107,6 +107,7 @@ func (s Signature) validate(d Descriptor) error {
 	default:
 		return fmt.Errorf("invalid calling convention for %q", s.Symbol)
 	}
+	// G29: omitted availability fields impose no minimum.
 	if s.hasMinOS && !Version(s.MinOS) || s.hasMinLibc && (d.MinLibc == "" || !Version(s.MinLibc)) {
 		return fmt.Errorf("invalid availability for %q", s.Symbol)
 	}

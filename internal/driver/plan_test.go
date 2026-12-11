@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
-	"pert/internal/diag"
 	"pert/internal/golden"
 	"pert/internal/result"
 )
@@ -114,50 +112,74 @@ func TestPlanWriteLockBindings(t *testing.T) {
 	}
 }
 
-// J3, G25: a binding path keeps its spelling on a case-folding file system
-// and cannot leave the package through a symlinked directory.
+// J3, G25, J38: a valid path with a missing exact entry differs from a
+// wrong-kind entry or symlink, and all differ from an invalid written path.
 func TestPlanBindingPathConfined(t *testing.T) {
-	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
-	dir := t.TempDir()
-	planText := `{"schema": "1.0", "package": "hello", "bindings": ["include/Hello.h"],
- "targets": [{"id": "aarch64-apple-darwin"}], "toolchain": "milestone"}`
-	files := map[string]string{
-		"build.plan.json": planText,
-		"include/hello.h": "unsigned hello_add(unsigned, unsigned);\n",
-		"src/math.pert":   "fn add(a: u32, b: u32) -> u32 {\n    return a + b;\n}\n",
-	}
-	for name, text := range files {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if r := Plan(dir, []string{"--write-lock"}); r.Outcome == "resolved" {
-		t.Errorf("plan --write-lock accepts another spelling: %+v", r.Diagnostics)
-	}
-
-	// Lock the exact spelling, then move the directory out of the package.
-	planText = strings.Replace(planText, "Hello.h", "hello.h", 1)
-	os.WriteFile(filepath.Join(dir, "build.plan.json"), []byte(planText), 0o644)
-	if r := Plan(dir, []string{"--write-lock"}); r.Outcome != "resolved" {
-		t.Fatalf("plan --write-lock: %s %+v", r.Outcome, r.Diagnostics)
-	}
-	outside := filepath.Join(t.TempDir(), "include")
-	if err := os.Rename(filepath.Join(dir, "include"), outside); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, "include")); err != nil {
-		t.Skip(err)
-	}
-	c := Check(dir)
-	if c.Outcome == "satisfied" || !slices.ContainsFunc(c.Diagnostics, func(d diag.Occurrence) bool { return d.Code == "PLAN.0008" }) {
-		t.Errorf("check through a symlinked directory: %s %+v", c.Outcome, c.Diagnostics)
-	}
-	if r := Plan(dir, []string{"--write-lock"}); r.Outcome == "resolved" || r.Diagnostics[0].Code != "PLAN.0008" {
-		t.Errorf("plan --write-lock through a symlinked directory: %s %+v", r.Outcome, r.Diagnostics)
+	fixtureToolchain(t)
+	const binding = "include/catalog.json"
+	planText := strings.TrimSuffix(fixturePlan, "}") + `,"bindings":["` + binding + `"]}`
+	for _, tc := range []struct {
+		name, path, code string
+	}{
+		{"missing-file", binding, "PLAN.0020"},
+		{"different-file-case", binding, "PLAN.0020"},
+		{"different-directory-case", "include", "PLAN.0020"},
+		{"directory-as-file", binding, "PLAN.0008"},
+		{"file-as-directory", "include", "PLAN.0008"},
+		{"symlink-file", binding, "PLAN.0008"},
+		{"symlink-directory", "include", "PLAN.0008"},
+		{"written-traversal", binding, "PLAN.0008"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			makeRuleFixture(t, dir, ".", "fn a() {}\n")
+			planName := filepath.Join(dir, "build.plan.json")
+			writeFile(t, planName, planText)
+			if err := os.Mkdir(filepath.Join(dir, "include"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, binding), "{}")
+			if got := Plan(dir, []string{"--write-lock"}); got.Outcome != "resolved" {
+				t.Fatalf("locking valid binding: %s %v", got.Outcome, got.Diagnostics)
+			}
+			outcome := "missing_prerequisite"
+			name := filepath.Join(dir, tc.path)
+			switch tc.name {
+			case "written-traversal":
+				writeFile(t, planName, strings.Replace(planText, binding, "../catalog.json", 1))
+				outcome = "invalid_invocation"
+			case "symlink-file", "symlink-directory":
+				moveToSymlink(t, dir, tc.path)
+			case "missing-file", "directory-as-file", "file-as-directory":
+				if err := os.RemoveAll(name); err != nil {
+					t.Fatal(err)
+				}
+				switch tc.name {
+				case "directory-as-file":
+					if err := os.Mkdir(name, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				case "file-as-directory":
+					writeFile(t, name, "not a directory")
+				}
+			case "different-file-case", "different-directory-case":
+				// Move through a temporary name so a case-folding file system
+				// changes the spelling stored in the directory entry.
+				temporary := name + ".original"
+				if err := os.Rename(name, temporary); err != nil {
+					t.Fatal(err)
+				}
+				replacement := filepath.Join(filepath.Dir(name), strings.ToUpper(filepath.Base(name)))
+				if err := os.Rename(temporary, replacement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, r := range []*result.Result{Check(dir), Plan(dir, []string{"--write-lock"})} {
+				if r.Outcome != outcome || r.End.Complete || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != tc.code {
+					t.Errorf("%v: want %s with %s; got %s (complete %t), %v", r.Command, outcome, tc.code, r.Outcome, r.End.Complete, r.Diagnostics)
+				}
+			}
+		})
 	}
 }
 

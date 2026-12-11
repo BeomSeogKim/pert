@@ -2,6 +2,7 @@ package driver
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -14,8 +15,8 @@ import (
 
 // Plan runs pert plan on the package whose build.plan.json is in dir
 // (X12): it resolves the plan and its lock and shows the inputs. With
-// --write-lock it first writes build.lock.json from the plan and the
-// installed toolchain (J36, J37). Plain plan neither writes the lock nor
+// --write-lock it writes build.lock.json after resolving its inputs
+// (J36, J37). Plain plan neither writes the lock nor
 // verifies its pins: J17 does not list plan.
 func Plan(dir string, args []string) *result.Result {
 	writeLock := false
@@ -66,8 +67,8 @@ func Plan(dir string, args []string) *result.Result {
 	return r
 }
 
-// resolve reads the plan, writes the lock when asked (J36), reads the lock
-// against the plan (J15, J16) and computes the identities (V6-V8, P18). The
+// resolve validates the plan and lock (J15, J16), computes the identities
+// (V6-V8, P18), and publishes the requested lock after resolution (J36). The
 // failure is the D22 evidence of an internal failure.
 func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *result.Failure, []diag.Occurrence) {
 	if ds := c.readPlan(); len(ds) != 0 {
@@ -86,16 +87,15 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		return "internal_failure", nil, failure("dependencies", "dependencies-unsupported"),
 			inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
 	}
+	var candidate []byte
 	if writeLock {
-		if outcome, ds := c.writeLock(); len(ds) != 0 {
-			var f *result.Failure
-			if outcome == "internal_failure" {
-				f = failure("write_lock", "lock-write-failed")
-			}
-			return outcome, nil, f, ds
+		var ds []diag.Occurrence
+		candidate, ds = c.prepareLock()
+		if len(ds) != 0 {
+			return "missing_prerequisite", nil, nil, ds
 		}
 	}
-	lock, outcome, ds := c.readLock()
+	lock, outcome, ds := c.readLock(candidate)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
 		return outcome, nil, nil, ds
@@ -106,10 +106,20 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
 		return "missing_prerequisite", nil, nil, declaredInputError(err)
 	}
-	c.ruleSetID, err = policyDigest(c.fs, c.plan, c.lockDigest)
+	ruleSetID, err := policyDigest(c.fs, c.plan, c.lockDigest)
 	if err != nil {
 		return "missing_prerequisite", nil, nil, declaredInputError(err)
 	}
+	if writeLock {
+		if outcome, ds := c.writeLock(candidate); len(ds) != 0 {
+			var f *result.Failure
+			if outcome == "internal_failure" {
+				f = failure("write_lock", "lock-write-failed")
+			}
+			return outcome, nil, f, ds
+		}
+	}
+	c.ruleSetID = ruleSetID
 	c.inputHash = plan.TreeDigest(files)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	c.complete = true
@@ -117,29 +127,33 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 	return "resolved", &view, nil, nil
 }
 
-// J36, J37: write build.lock.json from the plan and the installed
-// toolchain. Nothing is written unless every digest was computed.
-func (c *checkRun) writeLock() (string, []diag.Occurrence) {
+// J36–J38: compute all pins from the plan and the installed toolchain.
+func (c *checkRun) prepareLock() ([]byte, []diag.Occurrence) {
 	defer c.measure("write_lock")()
 	tc, root, ds := openToolchain(c.plan.Toolchain, c.dir)
 	if len(ds) != 0 {
-		return "missing_prerequisite", ds
+		return nil, ds
 	}
 	p := *c.plan
 	p.Bindings = logicalBindings(c.plan)
 	b, err := toolchain.WriteLock(&p, tc, c.dir)
 	if err != nil {
-		// J17, PLAN.0020: an input the lock pins is absent or unreadable;
-		// J3, PLAN.0008: a binding path leaves the package directory.
+		// J38: absence differs from a symlink or an entry of the wrong kind.
 		code := "PLAN.0020"
 		if errors.Is(err, inputfs.ErrPath) {
 			code = "PLAN.0008"
 		}
-		return "missing_prerequisite", localPinDiagnostics([]diag.Occurrence{{
+		return nil, localPinDiagnostics([]diag.Occurrence{{
 			Code: code, Sev: diag.Error, Span: unavailable("missing_prerequisite"),
 			Msg: "cannot write the lock: " + err.Error() + " (J36)",
 		}}, c.dir, root, "")
 	}
+	return b, nil
+}
+
+// J36: publish the validated candidate only after its inputs resolve.
+func (c *checkRun) writeLock(b []byte) (string, []diag.Occurrence) {
+	defer c.measure("write_lock")()
 	pkg, err := os.OpenRoot(c.dir)
 	if err != nil {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")
@@ -147,8 +161,14 @@ func (c *checkRun) writeLock() (string, []diag.Occurrence) {
 	defer pkg.Close()
 	// J15, J36: the lock is beside the root plan, including when replaced.
 	const name = "build.lock.json"
-	if info, err := pkg.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "missing_prerequisite", inputError("PLAN.0008", "missing_prerequisite", "Cannot write through a symbolic link at build.lock.json.")
+	if info, err := pkg.Lstat(name); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "missing_prerequisite", inputError("PLAN.0008", "missing_prerequisite", "Cannot write through a symbolic link at build.lock.json.")
+		}
+		// A case-folding host can find a different directory entry in Lstat.
+		if _, err := fs.Stat(c.fs, name); errors.Is(err, fs.ErrNotExist) {
+			return "missing_prerequisite", inputError("PLAN.0020", "missing_prerequisite", "Cannot write build.lock.json with the required spelling.")
+		}
 	}
 	if err := pkg.WriteFile(name, b, 0o644); err != nil {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")

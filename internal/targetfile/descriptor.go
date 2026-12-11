@@ -61,9 +61,21 @@ func Default(id string) Descriptor { return defaults[id] }
 // DecodeDescriptor checks the fixed v0 ABI and deployment facts before a
 // descriptor is used with the stage-0 checker or the native backend.
 func DecodeDescriptor(data []byte, id string) (Descriptor, error) {
-	var d Descriptor
-	if err := decode(data, &d); err != nil {
-		return d, err
+	var raw struct {
+		Descriptor
+		MinLibc *string `json:"min_libc"`
+	}
+	if err := decode(data, &raw); err != nil {
+		return raw.Descriptor, err
+	}
+	d := raw.Descriptor
+	// G29: a present minimum must be dotted, even when the target has no
+	// libc floor and an omitted field would decode as the empty string.
+	if !Version(d.MinOS) || raw.MinLibc != nil && !Version(*raw.MinLibc) {
+		return d, fmt.Errorf("invalid descriptor availability for %q", id)
+	}
+	if raw.MinLibc != nil {
+		d.MinLibc = *raw.MinLibc
 	}
 	if expected := Default(id); expected.ID == "" || d != expected {
 		return d, fmt.Errorf("descriptor for %q does not state the supported v0 target facts", id)
@@ -134,7 +146,7 @@ func uniqueKeys(dec *json.Decoder, open json.Delim, depth int) error {
 		if err != nil {
 			return err
 		}
-		// No value of the format is null; decoding would take it for an
+		// G29: no value of the format is null; decoding would take it for an
 		// omitted field.
 		if t == nil {
 			return fmt.Errorf("unexpected JSON null")

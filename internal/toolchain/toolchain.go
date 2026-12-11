@@ -226,7 +226,7 @@ func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 	return plan.FileDigest(data), nil
 }
 
-// J3, G25: the binding's logical path has the package prefix, followed by
+// J3, G25, J38: the binding's logical path has the package prefix, followed by
 // a regular file path spelled exactly as it appears under the package root.
 func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
 	rest, ok := strings.CutPrefix(logical, p.Package+"/")

@@ -249,7 +249,7 @@ func (c *checker) path(n *node, dep bool) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if dep && !isDepPath(s) || !dep && !isPath(s) {
+	if dep && !isDepPath(s) || !dep && !ValidPath(s) {
 		c.at("PLAN.0008", n, quote(s)+" breaks the constraints on a path (G25, J3)")
 		return "", false
 	}

@@ -172,6 +172,51 @@ func TestRuleFixturesRunWhenOwnerSourceFails(t *testing.T) {
 	}
 }
 
+// J39: once a fixture plan and root are validated, an unreadable source
+// is a missing prerequisite of that item and does not decide its contract.
+func TestRuleFixtureUnreadableSource(t *testing.T) {
+	fixtureToolchain(t)
+	for _, name := range []string{"hot-pass", "hot-fail"} {
+		t.Run(name, func(t *testing.T) {
+			dir := copyPolicyPackage(t)
+			writeFile(t, filepath.Join(dir, "src", "a.pert"), "@noalloc\nfn a() {}\n")
+			id := "fixtures/" + name
+			file := filepath.Join(dir, id, "src", "a.pert")
+			if err := os.Chmod(file, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(file, 0o644) })
+			if _, err := os.ReadFile(file); !os.IsPermission(err) {
+				t.Skip("test requires a filesystem that enforces file read permissions")
+			}
+			r := Check(dir)
+			if r.Outcome != "missing_prerequisite" || result.ExitStatus(r.Outcome) != 2 || r.End.Complete || len(r.Diagnostics) != 0 {
+				t.Errorf("check: %s, end %+v, diagnostics %v", r.Outcome, r.End, r.Diagnostics)
+			}
+			items := r.Evidence.(result.CheckEvidence).Items.([]result.CheckFixture)
+			if len(items) != 2 {
+				t.Fatalf("items: %+v", items)
+			}
+			for _, item := range items {
+				if item.ID != "app/"+id {
+					if !item.Entered || item.Outcome != "pass" {
+						t.Errorf("unaffected item: %+v", item)
+					}
+					continue
+				}
+				if !item.Entered || item.Outcome != "unavailable" || item.Reason != "missing_prerequisite" ||
+					len(item.Occurrences) != 0 || len(item.Diagnostics) != 1 || item.Diagnostics[0].Code != "PLAN.0022" ||
+					item.Diagnostics[0].Target != item.Target || item.Diagnostics[0].ID == "" {
+					t.Errorf("unreadable item: %+v", item)
+				}
+			}
+			if stage := r.Targets[0].(result.Target).Stages.Check; stage.Outcome != "ok" {
+				t.Errorf("owner check stage: %+v", stage)
+			}
+		})
+	}
+}
+
 func TestRuleFixtureDiagnosticUsesEnvelopeIdentity(t *testing.T) {
 	fixtureToolchain(t)
 	dir := copyPolicyPackage(t)

@@ -1,12 +1,14 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
 	"strings"
 
+	"pert/internal/diag"
 	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/source"
@@ -169,8 +171,39 @@ func addTreeDigests(fsys fs.FS, files map[string]string, prefix, root, suffix st
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, suffix) {
 			return nil
 		}
+		// G25, J21: fixture trees include files whose names were not in the plan.
+		if suffix == "" && !plan.ValidPath(path) {
+			return &fs.PathError{Op: "validate", Path: path, Err: inputfs.ErrPath}
+		}
 		return addFileDigests(fsys, files, prefix, []string{path})
 	})
+}
+
+// D6, V6: prefer the source or policy reader's occurrence when it already
+// reports this path and failure. A rule fixture keeps its own occurrences.
+func (c *checkRun) inputErrorReported(err error, ds []diag.Occurrence) bool {
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) || pathErr.Op == "validate" {
+		return false
+	}
+	logical := c.plan.Package + "/" + pathErr.Path
+	code := inputCode(err, "PLAN.0022")
+	sourceMsg := fmt.Sprintf("%q cannot be read: %v", logical, err)
+	policyMsg := "Cannot read policy file " + logical + "."
+	rootKindMsg := fmt.Sprintf("source root %q is not a directory", logical)
+	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool {
+		return d.Code == code && (d.Msg == sourceMsg || d.Msg == policyMsg || d.Msg == rootKindMsg)
+	}) {
+		return true
+	}
+	for _, item := range c.items {
+		if slices.ContainsFunc(item.Diagnostics, func(d diag.Occurrence) bool {
+			return d.Code == code && d.Msg == sourceMsg
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // V8, V10, J18: the record identifies the pinned components even when J17

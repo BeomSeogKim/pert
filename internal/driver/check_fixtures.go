@@ -108,6 +108,10 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 		return nil, false
 	}
 	loaded, findings := child.sourceStages(targets, files)
+	// J39 applies to every entered target when source acquisition fails.
+	sourceUnavailable := child.missingSource && slices.ContainsFunc(findings, func(d diag.Occurrence) bool {
+		return d.Code == "PLAN.0022"
+	})
 	actual := scopeDiagnostics(findings, targets)
 	var expected []fixtureMarker
 	var harness []diag.Occurrence
@@ -131,6 +135,9 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 			// lacks a prerequisite; the fixture contract was not decided.
 			item.Outcome, item.Reason = "unavailable", "missing_prerequisite"
 			c.missingPins[item.Target] = true
+		case sourceUnavailable:
+			item.Outcome, item.Reason = "unavailable", "missing_prerequisite"
+			c.missingFixtureSource = true
 		case child.missingSource:
 			item.Outcome = "fail"
 		case f.witness == "" && (len(errors) != 0 || !certainRule(child.policy, item.Target)):

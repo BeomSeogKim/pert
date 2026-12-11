@@ -164,7 +164,7 @@ func ParseLock(f *source.File) (*Lock, []diag.Occurrence) {
 		})
 	}
 	if v := got["bindings"]; v != nil {
-		l.keys["bindings"] = c.entries(v, isPath, "PLAN.0008", "a path (G25)", func(path string, bv *node) {
+		l.keys["bindings"] = c.entries(v, ValidPath, "PLAN.0008", "a path (G25)", func(path string, bv *node) {
 			if d, ok := digest(bv); ok {
 				l.Bindings[path] = d
 			}
