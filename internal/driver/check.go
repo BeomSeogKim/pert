@@ -292,7 +292,9 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	c.complete = loaded && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
 		(len(policies) == 0 || c.policy != nil) && fixturesComplete
 	inputErrs = slices.DeleteFunc(inputErrs, func(err error) bool { return c.inputErrorReported(err, ds) })
-	if len(inputErrs) != 0 {
+	// J40, V4: a policy acquisition failure still determines the outcome
+	// when its diagnostic already covers the input identity error.
+	if len(inputErrs) != 0 || slices.ContainsFunc(policyErrors, unreadablePlanInput) {
 		c.complete = false
 		return "missing_prerequisite", append(ds, declaredInputErrors(inputErrs...)...)
 	}
@@ -332,7 +334,7 @@ func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*ch
 	ds := frontEnd
 	c.failed = make(map[string]bool)
 	c.checked = make(map[string]bool)
-	c.missingSource = slices.ContainsFunc(frontEnd, unreadableSource)
+	c.missingSource = slices.ContainsFunc(frontEnd, unreadablePlanInput)
 	if !c.missingSource {
 		if hasError(frontEnd) {
 			for _, target := range verified {
@@ -454,8 +456,8 @@ func inputError(code, reason, msg string) []diag.Occurrence {
 	return []diag.Occurrence{{Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}}
 }
 
-// J3, G25: a wrong kind or symlink is a path violation. An absent exact
-// spelling keeps the diagnostic for an unavailable input, as for pins in J17.
+// J40, J38: an exact entry of the wrong kind or a forbidden symlink is a
+// path violation. An absent exact entry keeps the input-specific code.
 func inputCode(err error, missing string) string {
 	if errors.Is(err, inputfs.ErrPath) {
 		return "PLAN.0008"
@@ -471,7 +473,7 @@ func declaredInputErrors(errs ...error) []diag.Occurrence {
 	return ds
 }
 
-func unreadableSource(d diag.Occurrence) bool {
+func unreadablePlanInput(d diag.Occurrence) bool {
 	return d.Code == "PLAN.0022" || d.Code == "PLAN.0008"
 }
 

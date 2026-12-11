@@ -2,8 +2,10 @@ package driver
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,6 +58,65 @@ func TestDeclaredInputSpelling(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "build.plan.json"), strings.TrimSuffix(fixturePlan, "}")+`,"tests":{"inputs":["`+path+`"]}}`)
 			assertInputDiagnostic(t, Plan(dir, nil), "PLAN.0022")
 			assertInputDiagnostic(t, Check(dir), "PLAN.0022")
+		})
+	}
+}
+
+// J40, V4, X14: distinguish absence, a constraint violation during
+// resolution, and an invalid written path at the CLI boundary.
+func TestJ40CLI(t *testing.T) {
+	fixtureToolchain(t)
+	bin := filepath.Join(t.TempDir(), "pert")
+	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/pert").CombinedOutput(); err != nil {
+		t.Fatalf("build pert: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		name, fields, code, outcome string
+		symlink                     bool
+	}{
+		{"test-input-wrong-case", `,"tests":{"inputs":["Data/value"]}`, "PLAN.0022", "missing_prerequisite", false},
+		{"test-input-symlink", `,"tests":{"inputs":["data/value"]}`, "PLAN.0008", "missing_prerequisite", true},
+		{"test-input-written-traversal", `,"tests":{"inputs":["../value"]}`, "PLAN.0008", "invalid_invocation", false},
+		{"policy-wrong-case", `,"policy":["Data/value"]`, "PLAN.0022", "missing_prerequisite", false},
+		{"policy-symlink", `,"policy":["data/value"]`, "PLAN.0008", "missing_prerequisite", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			makeRuleFixture(t, dir, ".", "fn a() {}\n")
+			if r := Plan(dir, []string{"--write-lock"}); r.Outcome != "resolved" {
+				t.Fatalf("lock setup: %s %v", r.Outcome, r.Diagnostics)
+			}
+			if err := os.Mkdir(filepath.Join(dir, "data"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, "data", "value"), "schema 1.0;\n")
+			if tc.symlink {
+				moveToSymlink(t, dir, "data")
+			}
+			writeFile(t, filepath.Join(dir, "build.plan.json"), strings.TrimSuffix(fixturePlan, "}")+tc.fields+"}")
+
+			for _, command := range []string{"plan", "check"} {
+				t.Run(command, func(t *testing.T) {
+					cmd := exec.Command(bin, command, "--json")
+					cmd.Dir = dir
+					out, err := cmd.Output()
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+						t.Fatalf("want exit 2, got %v\n%s", err, out)
+					}
+					var got struct {
+						Outcome     string
+						Diagnostics []struct{ Code string }
+						End         struct{ Complete bool }
+					}
+					if err := json.Unmarshal(out, &got); err != nil {
+						t.Fatalf("decode result: %v\n%s", err, out)
+					}
+					if got.Outcome != tc.outcome || got.End.Complete || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != tc.code {
+						t.Fatalf("want %s with %s and incomplete evidence, got %+v", tc.outcome, tc.code, got)
+					}
+				})
+			}
 		})
 	}
 }

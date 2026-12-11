@@ -166,7 +166,7 @@ func TestCheckAllocationContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = Check(dir)
-	if r.Outcome != "violated" || r.End.Errors != 1 || r.End.Reports != 1 || r.Diagnostics[0].Code != "PLAN.0022" ||
+	if r.Outcome != "missing_prerequisite" || r.End.Complete || r.End.Errors != 1 || r.End.Reports != 1 || r.Diagnostics[0].Code != "PLAN.0022" ||
 		r.Diagnostics[1].Code != "NAME.0009" || r.Diagnostics[1].Sev != diag.Report {
 		t.Fatalf("missing policy and report: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
 	}

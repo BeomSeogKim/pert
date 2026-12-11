@@ -177,7 +177,7 @@ func (c *checkRun) fmtModules() ([]fmtInput, string, []diag.Occurrence) {
 		}
 	}
 	modules, ds := load.Modules(fmtPackageFS{c.fs, excluded}, p.Package, p.SourceRoot)
-	if slices.ContainsFunc(ds, unreadableSource) {
+	if slices.ContainsFunc(ds, unreadablePlanInput) {
 		return nil, "missing_prerequisite", ds
 	}
 	if len(ds) != 0 {
