@@ -92,7 +92,7 @@ func (c *checkRun) readPolicies() ([]*policy.File, []diag.Occurrence) {
 		b, err := fs.ReadFile(c.fs, path)
 		if err != nil {
 			// P1, Q10: a missing listed policy is a check error.
-			ds = append(ds, inputError("PLAN.0022", "not_observable", "Cannot read policy file "+logical+".")...)
+			ds = append(ds, inputError(inputCode(err, "PLAN.0022"), "not_observable", "Cannot read policy file "+logical+".")...)
 			continue
 		}
 		file, findings := policy.Parse(&source.File{Path: logical, Bytes: b})

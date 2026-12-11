@@ -1,22 +1,25 @@
 package driver
 
 import (
+	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/source"
 )
 
 // V6, J20: this check slice resolves only the root package. Hash the source
 // tree before module-name filtering, and use owner paths for fixture trees.
-func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) string {
+func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (string, error) {
 	files, err := inputFiles(fsys, p, planDigest, lockDigest)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return plan.TreeDigest(files)
+	return plan.TreeDigest(files), nil
 }
 
 // inputFiles maps the logical path of every V6 input file to its digest.
@@ -36,7 +39,8 @@ func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[st
 	if err := addTreeDigests(fsys, files, prefix, p.SourceRoot, ".pert"); err != nil {
 		return nil, err
 	}
-	for _, f := range p.Fixtures {
+	for _, rule := range slices.Sorted(maps.Keys(p.Fixtures)) {
+		f := p.Fixtures[rule]
 		for _, dir := range []string{f.Pass, f.Fail} {
 			if err := addTreeDigests(fsys, files, prefix, dir, ""); err != nil {
 				return nil, err
@@ -54,10 +58,15 @@ func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[st
 // P18, J35: the three groups are sorted separately. A rule fixture has its
 // own package-relative paths and inherits the owner's lock, policy and bindings.
 func policyIdentity(fsys fs.FS, p *plan.Plan, lockDigest string) string {
+	digest, _ := policyDigest(fsys, p, lockDigest)
+	return digest
+}
+
+func policyDigest(fsys fs.FS, p *plan.Plan, lockDigest string) (string, error) {
 	prefix := p.Package + "/"
 	files := make(map[string]string)
-	if addFileDigests(fsys, files, prefix, p.Policy) != nil {
-		return ""
+	if err := addFileDigests(fsys, files, prefix, p.Policy); err != nil {
+		return "", err
 	}
 	fileLines := make([]string, 0, len(files))
 	for path, digest := range files {
@@ -65,20 +74,35 @@ func policyIdentity(fsys fs.FS, p *plan.Plan, lockDigest string) string {
 	}
 	var fixtureLines, witnessLines []string
 	if len(p.Fixtures) != 0 {
-		if lockDigest == "" || addFileDigests(fsys, files, prefix, p.Bindings) != nil {
-			return ""
+		if lockDigest == "" {
+			return "", nil
+		}
+		if err := addFileDigests(fsys, files, prefix, p.Bindings); err != nil {
+			return "", err
 		}
 		files[prefix+"build.lock.json"] = lockDigest
 	}
-	for rule, f := range p.Fixtures {
+	complete := true
+	for _, rule := range slices.Sorted(maps.Keys(p.Fixtures)) {
+		f := p.Fixtures[rule]
 		id := p.Package + "::" + rule
-		pass := ruleFixtureIdentity(fsys, f.Pass, prefix, files)
-		fail := ruleFixtureIdentity(fsys, f.Fail, prefix, files)
+		pass, err := ruleFixtureIdentity(fsys, f.Pass, prefix, files)
+		if err != nil {
+			return "", err
+		}
+		fail, err := ruleFixtureIdentity(fsys, f.Fail, prefix, files)
+		if err != nil {
+			return "", err
+		}
 		if pass == "" || fail == "" {
-			return ""
+			complete = false
+			continue
 		}
 		fixtureLines = append(fixtureLines, "fixture "+id+" pass "+pass+"\n", "fixture "+id+" fail "+fail+"\n")
 		witnessLines = append(witnessLines, "witness "+id+" "+f.Witness+"\n")
+	}
+	if !complete {
+		return "", nil
 	}
 	// P15, P18: stage 0 implements fact schema 1.0 and uses evaluator version 0.
 	var record strings.Builder
@@ -89,34 +113,34 @@ func policyIdentity(fsys fs.FS, p *plan.Plan, lockDigest string) string {
 			record.WriteString(line)
 		}
 	}
-	return plan.FileDigest([]byte(record.String()))
+	return plan.FileDigest([]byte(record.String())), nil
 }
 
-func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]string) string {
+func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]string) (string, error) {
 	fixture, err := fs.Sub(fsys, dir)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	name := prefix + "build.plan.json"
 	b, err := fs.ReadFile(fixture, "build.plan.json")
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("fixture %q: %w", dir, err)
 	}
 	p, ds := plan.Parse(&source.File{Path: name, Bytes: b})
 	if len(ds) != 0 {
-		return ""
+		return "", nil
 	}
 	files := map[string]string{name: plan.FileDigest(b)}
-	if addTreeDigests(fixture, files, prefix, p.SourceRoot, ".pert") != nil {
-		return ""
+	if err := addTreeDigests(fixture, files, prefix, p.SourceRoot, ".pert"); err != nil {
+		return "", fmt.Errorf("fixture %q: %w", dir, err)
 	}
 	for path, digest := range inherited {
 		if prior, ok := files[path]; ok && prior != digest {
-			return "" // P18 has one record per distinct logical input path.
+			return "", nil // P18 has one record per distinct logical input path.
 		}
 		files[path] = digest
 	}
-	return plan.TreeDigest(files)
+	return plan.TreeDigest(files), nil
 }
 
 func addFileDigests(fsys fs.FS, files map[string]string, prefix string, paths []string) error {
@@ -140,7 +164,7 @@ func addTreeDigests(fsys fs.FS, files map[string]string, prefix, root, suffix st
 			return err
 		}
 		if path == root && !d.IsDir() {
-			return fs.ErrInvalid
+			return &fs.PathError{Op: "open", Path: path, Err: inputfs.ErrPath}
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, suffix) {
 			return nil

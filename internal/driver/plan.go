@@ -3,10 +3,10 @@ package driver
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"pert/internal/diag"
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
 	"pert/internal/toolchain"
@@ -31,7 +31,7 @@ func Plan(dir string, args []string) *result.Result {
 		writeLock = true
 	}
 	c := checkRun{
-		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		dir: dir, fs: inputfs.Dir(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, view, failure, findings := c.resolve(writeLock, args)
@@ -101,12 +101,14 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		return outcome, nil, nil, ds
 	}
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
-	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
 	files, err := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
 	if err != nil {
-		// J3, PLAN.0022: as in check, an input the plan declares is absent.
-		return "missing_prerequisite", nil, nil, inputError("PLAN.0022", "missing_prerequisite",
-			"Cannot read a declared input: "+err.Error()+".")
+		c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
+		return "missing_prerequisite", nil, nil, declaredInputError(err)
+	}
+	c.ruleSetID, err = policyDigest(c.fs, c.plan, c.lockDigest)
+	if err != nil {
+		return "missing_prerequisite", nil, nil, declaredInputError(err)
 	}
 	c.inputHash = plan.TreeDigest(files)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
@@ -130,7 +132,7 @@ func (c *checkRun) writeLock() (string, []diag.Occurrence) {
 		// J17, PLAN.0020: an input the lock pins is absent or unreadable;
 		// J3, PLAN.0008: a binding path leaves the package directory.
 		code := "PLAN.0020"
-		if errors.Is(err, toolchain.ErrBindingPath) {
+		if errors.Is(err, inputfs.ErrPath) {
 			code = "PLAN.0008"
 		}
 		return "missing_prerequisite", localPinDiagnostics([]diag.Occurrence{{
@@ -138,7 +140,17 @@ func (c *checkRun) writeLock() (string, []diag.Occurrence) {
 			Msg: "cannot write the lock: " + err.Error() + " (J36)",
 		}}, c.dir, root, "")
 	}
-	if err := os.WriteFile(filepath.Join(c.dir, "build.lock.json"), b, 0o644); err != nil {
+	pkg, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")
+	}
+	defer pkg.Close()
+	// J15, J36: the lock is beside the root plan, including when replaced.
+	const name = "build.lock.json"
+	if info, err := pkg.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "missing_prerequisite", inputError("PLAN.0008", "missing_prerequisite", "Cannot write through a symbolic link at build.lock.json.")
+	}
+	if err := pkg.WriteFile(name, b, 0o644); err != nil {
 		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")
 	}
 	return "", nil

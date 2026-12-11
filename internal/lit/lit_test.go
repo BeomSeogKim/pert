@@ -3,6 +3,8 @@ package lit
 import (
 	"math"
 	"math/big"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -98,6 +100,69 @@ func TestFloatEdges(t *testing.T) {
 	v, _, _ = Float("0.0", false, "f64")
 	if math.Signbit(v) {
 		t.Errorf("+0 gained a sign")
+	}
+}
+
+// T3, Y5: an exponent can offset an arbitrarily long significand.
+func TestFloatExactScale(t *testing.T) {
+	zeros := strings.Repeat("0", 9999)
+	for _, c := range []struct {
+		name, text, typ string
+		neg             bool
+		want            float64
+		ok              bool
+	}{
+		{"overflow", "0." + zeros + "1e100001", "f64", false, 0, false},
+		{"signed underflow", "1" + zeros + "0e-100001", "f32", true, math.Copysign(0, -1), true},
+		{"finite with negative exponent", "1" + zeros + "0E-10_000", "f64", false, 1, true},
+		{"finite with positive exponent", "0." + strings.Repeat("0", 99999) + "1E+100_000", "f32", false, 1, true},
+		{"zero with unbounded exponent", "0e" + strings.Repeat("9", 30), "f64", true, math.Copysign(0, -1), true},
+		// This is above the binary32 midpoint even though binary64 rounds to the midpoint.
+		{"binary32 rounds once", "1.000000059604644775390625" + strings.Repeat("0", 900) + "1f32", "f32", false, 1.00000011920928955078125, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, _, ok := Float(c.text, c.neg, c.typ)
+			if ok != c.ok || math.Float64bits(got) != math.Float64bits(c.want) {
+				t.Errorf("got (%v, %v), want (%v, %v)", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+// T3, Y5: the exact midpoints at underflow and overflow round to the even endpoint.
+func TestFloatRoundingBoundaries(t *testing.T) {
+	for _, c := range []struct {
+		typ                        string
+		zeroExp, infExp, precision int
+		smallest, largest          float64
+	}{
+		{"f32", 150, 128, 24, math.SmallestNonzeroFloat32, math.MaxFloat32},
+		{"f64", 1075, 1024, 53, math.SmallestNonzeroFloat64, math.MaxFloat64},
+	} {
+		t.Run(c.typ, func(t *testing.T) {
+			// 2^-zeroExp is exactly 5^zeroExp * 10^-zeroExp.
+			halfMin := new(big.Int).Exp(big.NewInt(5), big.NewInt(int64(c.zeroExp)), nil)
+			exp := "e-" + strconv.Itoa(c.zeroExp)
+			if got, _, ok := Float(halfMin.String()+exp, true, c.typ); !ok || got != 0 || !math.Signbit(got) {
+				t.Errorf("underflow midpoint = (%v, %v), want (-0, true)", got, ok)
+			}
+			halfMin.Add(halfMin, big.NewInt(1))
+			if got, _, ok := Float(halfMin.String()+exp, false, c.typ); !ok || got != c.smallest {
+				t.Errorf("above underflow midpoint = (%v, %v), want (%v, true)", got, ok, c.smallest)
+			}
+
+			// The overflow midpoint is half an ulp above the largest finite number.
+			halfOverflow := new(big.Int).Lsh(big.NewInt(1), uint(c.infExp))
+			halfULP := new(big.Int).Lsh(big.NewInt(1), uint(c.infExp-c.precision-1))
+			halfOverflow.Sub(halfOverflow, halfULP)
+			if got, _, ok := Float(halfOverflow.String()+c.typ, false, c.typ); ok {
+				t.Errorf("overflow midpoint = %v, want range error", got)
+			}
+			halfOverflow.Sub(halfOverflow, big.NewInt(1))
+			if got, _, ok := Float(halfOverflow.String()+c.typ, false, c.typ); !ok || got != c.largest {
+				t.Errorf("below overflow midpoint = (%v, %v), want (%v, true)", got, ok, c.largest)
+			}
+		})
 	}
 }
 

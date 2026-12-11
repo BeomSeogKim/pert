@@ -3,8 +3,8 @@ package driver
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"pert/internal/diag"
 	"pert/internal/facts"
 	"pert/internal/format"
+	"pert/internal/inputfs"
 	"pert/internal/lex"
 	"pert/internal/load"
 	"pert/internal/plan"
@@ -41,7 +42,7 @@ func CheckWith(dir string, opts Options, args ...string) *result.Result {
 		return r
 	}
 	c := checkRun{
-		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		dir: dir, fs: inputfs.Dir(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool), expected: expected,
 		factSource: opts.FactSource,
 	}
@@ -247,7 +248,8 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	verified, pins := c.verifyLock(lock)
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
 	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
-	c.inputHash = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
+	var inputErr error
+	c.inputHash, inputErr = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	if len(verified) == 0 && len(pins) != 0 {
 		return "missing_prerequisite", pins // V13: no later target stage was reached.
@@ -282,6 +284,12 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	if len(c.missingPins) != 0 || c.missingSource {
 		return "missing_prerequisite", ds
 	}
+	// Files used only for V6 input evidence have no later reader to report
+	// an error. Other inputs have their own pin, fixture, policy or source diagnostics.
+	if inputErr != nil && !hasError(ds) {
+		c.complete = false
+		return "missing_prerequisite", append(ds, declaredInputError(inputErr)...)
+	}
 	// V4: an unsupported construct precedes the other errors.
 	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Code == check.UnsupportedCode }) {
 		return "unsupported", ds
@@ -309,7 +317,7 @@ func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*ch
 	ds := frontEnd
 	c.failed = make(map[string]bool)
 	c.checked = make(map[string]bool)
-	c.missingSource = slices.ContainsFunc(frontEnd, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" })
+	c.missingSource = slices.ContainsFunc(frontEnd, unreadableSource)
 	if !c.missingSource {
 		if hasError(frontEnd) {
 			for _, target := range verified {
@@ -379,7 +387,7 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 	const name = "build.plan.json"
 	data, err := fs.ReadFile(c.fs, name)
 	if err != nil {
-		return inputError("PLAN.0022", "invalid_invocation", "Cannot read build.plan.json.")
+		return inputError(inputCode(err, "PLAN.0022"), "invalid_invocation", "Cannot read build.plan.json.")
 	}
 	f := &source.File{Path: name, Bytes: data}
 	p, ds := plan.Parse(f)
@@ -410,7 +418,7 @@ func (c *checkRun) readLock() (*plan.Lock, string, []diag.Occurrence) {
 	const name = "build.lock.json"
 	data, err := fs.ReadFile(c.fs, name)
 	if err != nil {
-		return nil, "missing_prerequisite", inputError("PLAN.0020", "missing_prerequisite", "Cannot read build.lock.json.")
+		return nil, "missing_prerequisite", inputError(inputCode(err, "PLAN.0020"), "missing_prerequisite", "Cannot read build.lock.json.")
 	}
 	l, ds := plan.ParseLock(&source.File{Path: c.plan.Package + "/" + name, Bytes: data})
 	if len(ds) == 0 {
@@ -425,6 +433,23 @@ func (c *checkRun) readLock() (*plan.Lock, string, []diag.Occurrence) {
 
 func inputError(code, reason, msg string) []diag.Occurrence {
 	return []diag.Occurrence{{Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}}
+}
+
+// J3, G25: a wrong kind or symlink is a path violation. An absent exact
+// spelling keeps the diagnostic for an unavailable input, as for pins in J17.
+func inputCode(err error, missing string) string {
+	if errors.Is(err, inputfs.ErrPath) {
+		return "PLAN.0008"
+	}
+	return missing
+}
+
+func declaredInputError(err error) []diag.Occurrence {
+	return inputError(inputCode(err, "PLAN.0022"), "missing_prerequisite", "Cannot read a declared input: "+err.Error()+".")
+}
+
+func unreadableSource(d diag.Occurrence) bool {
+	return d.Code == "PLAN.0022" || d.Code == "PLAN.0008"
 }
 
 // G14, V13: check produces no file. The later stages are not requested.

@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +8,7 @@ import (
 	"pert/internal/check"
 	"pert/internal/diag"
 	"pert/internal/facts"
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
 	"pert/internal/syntax"
@@ -60,7 +60,7 @@ func Query(dir string, args []string) *result.Result {
 	}
 
 	c := checkRun{
-		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		dir: dir, fs: inputfs.Dir(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()

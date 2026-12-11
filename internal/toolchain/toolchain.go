@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"pert/internal/diag"
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 )
 
@@ -217,16 +218,6 @@ func (t *Toolchain) readTree(rel string, keep map[string][]byte) (string, error)
 	return plan.TreeDigest(files), nil
 }
 
-// bindingFile is the file a binding's logical path names (G25): the path
-// without the leading "<package>/", below pkgDir.
-func bindingFile(p *plan.Plan, pkgDir, logical string) (string, error) {
-	rest, ok := strings.CutPrefix(logical, p.Package+"/")
-	if !ok || !isPath(rest) {
-		return "", fmt.Errorf("%q is not a logical path of package %q", logical, p.Package)
-	}
-	return filepath.Join(pkgDir, filepath.FromSlash(rest)), nil
-}
-
 func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 	data, err := readBinding(p, pkgDir, logical)
 	if err != nil {
@@ -235,48 +226,14 @@ func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 	return plan.FileDigest(data), nil
 }
 
-// ErrBindingPath marks a binding path that leaves the package directory or
-// names something other than a regular file (J3, G25: PLAN.0008).
-var ErrBindingPath = errors.New("breaks the constraints on a path")
-
-// readBinding reads a binding file. J3, G25: each component is looked up
-// among its directory's entries with exactly the plan's spelling, so a
-// case-folding file system cannot match another name (absent: fs.ErrNotExist),
-// and no component may be a symbolic link, so the path cannot leave pkgDir.
+// J3, G25: the binding's logical path has the package prefix, followed by
+// a regular file path spelled exactly as it appears under the package root.
 func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
-	file, err := bindingFile(p, pkgDir, logical)
-	if err != nil {
-		return nil, err
+	rest, ok := strings.CutPrefix(logical, p.Package+"/")
+	if !ok || !isPath(rest) {
+		return nil, fmt.Errorf("%q is not a logical path of package %q: %w", logical, p.Package, inputfs.ErrPath)
 	}
-	rel, _ := filepath.Rel(pkgDir, file)
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	dir := pkgDir
-	for i, part := range parts {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		var entry fs.DirEntry
-		for _, e := range entries {
-			if e.Name() == part {
-				entry = e
-				break
-			}
-		}
-		next := filepath.Join(dir, part)
-		switch {
-		case entry == nil:
-			return nil, &fs.PathError{Op: "open", Path: next, Err: fs.ErrNotExist}
-		case entry.Type()&fs.ModeSymlink != 0:
-			return nil, fmt.Errorf("%s is a symbolic link: %w", next, ErrBindingPath)
-		case i == len(parts)-1 && !entry.Type().IsRegular():
-			return nil, fmt.Errorf("%s is not a regular file: %w", next, ErrBindingPath)
-		case i < len(parts)-1 && !entry.IsDir():
-			return nil, fmt.Errorf("%s is not a directory: %w", next, ErrBindingPath)
-		}
-		dir = next
-	}
-	return os.ReadFile(file)
+	return inputfs.Dir(pkgDir).ReadFile(rest)
 }
 
 // Verify recomputes every pinned digest of lock against tc and the
@@ -352,7 +309,7 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetF
 			continue
 		}
 		data, err := readBinding(p, pkgDir, path)
-		if errors.Is(err, ErrBindingPath) {
+		if errors.Is(err, inputfs.ErrPath) {
 			add("PLAN.0008", "the binding file "+quote(path)+" "+err.Error()+" (J3, G25)")
 			continue
 		}

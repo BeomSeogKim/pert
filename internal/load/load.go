@@ -3,12 +3,14 @@
 package load
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
 	"strings"
 
 	"pert/internal/diag"
+	"pert/internal/inputfs"
 	"pert/internal/lex"
 	"pert/internal/source"
 )
@@ -36,7 +38,11 @@ func Modules(fsys fs.FS, pkg, srcRoot string) ([]Module, []diag.Occurrence) {
 		}})
 	}
 	unreadable := func(p string, err error) {
-		report("PLAN.0022", pkg+"/"+p, fmt.Sprintf("%q cannot be read: %v", pkg+"/"+p, err))
+		code := "PLAN.0022"
+		if errors.Is(err, inputfs.ErrPath) {
+			code = "PLAN.0008"
+		}
+		report(code, pkg+"/"+p, fmt.Sprintf("%q cannot be read: %v", pkg+"/"+p, err))
 	}
 
 	info, err := fs.Stat(fsys, srcRoot)
@@ -45,7 +51,7 @@ func Modules(fsys fs.FS, pkg, srcRoot string) ([]Module, []diag.Occurrence) {
 		return nil, sorted(finds)
 	}
 	if !info.IsDir() {
-		report("PLAN.0022", pkg+"/"+srcRoot, fmt.Sprintf("source root %q is not a directory", pkg+"/"+srcRoot))
+		report("PLAN.0008", pkg+"/"+srcRoot, fmt.Sprintf("source root %q is not a directory", pkg+"/"+srcRoot))
 		return nil, sorted(finds)
 	}
 

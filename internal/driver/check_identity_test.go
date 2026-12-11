@@ -57,7 +57,11 @@ func TestInputAndPolicyIdentities(t *testing.T) {
 		}
 	}
 	inputLines = append(inputLines, fileLine("app/build.plan.json", planBytes), fileLine("app/build.lock.json", lockBytes))
-	inputs := func() string { return inputIdentity(files, p, digest(planBytes), digest(lockBytes)) }
+	identity := func(planBytes, lockBytes string) string {
+		id, _ := inputIdentity(files, p, digest(planBytes), digest(lockBytes))
+		return id
+	}
+	inputs := func() string { return identity(planBytes, lockBytes) }
 	if got, want := inputs(), digest(sorted(inputLines)); got != want {
 		t.Fatalf("V6 identity got %q, want %q", got, want)
 	}
@@ -81,8 +85,8 @@ func TestInputAndPolicyIdentities(t *testing.T) {
 	}
 	baseInput, basePolicy := inputs(), policy()
 	changed := digest("changed")
-	if inputIdentity(files, p, changed, digest(lockBytes)) == baseInput ||
-		inputIdentity(files, p, digest(planBytes), changed) == baseInput ||
+	if identity("changed", lockBytes) == baseInput ||
+		identity(planBytes, "changed") == baseInput ||
 		policyIdentity(files, p, changed) == basePolicy {
 		t.Fatal("V6 must include the root plan and lock, and P18 fixtures must include the inherited lock")
 	}

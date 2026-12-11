@@ -90,17 +90,50 @@ func Float(text string, neg bool, typ string) (value float64, suffix string, ok 
 	if typ == "f32" {
 		bitSize = 32
 	}
-	v, err := strconv.ParseFloat(text, bitSize)
-	if math.IsInf(v, 0) {
-		return 0, suffix, false
-	}
-	if err != nil {
-		panic("lit: malformed float literal")
-	}
 	if neg {
-		v = -v
+		text = "-" + text
 	}
-	return v, suffix, true
+	v, ok := DecimalFloat(text, bitSize)
+	return v, suffix, ok
+}
+
+// DecimalFloat rounds a decimal numeral without separators to binary32 or
+// binary64, to nearest with ties to even (T3, Y5, J14). It reports whether
+// the rounded value is finite. Compute the scale exactly before calling
+// strconv.ParseFloat, which can saturate a long exponent before accounting
+// for the position of the first significant digit.
+func DecimalFloat(text string, bitSize int) (float64, bool) {
+	sign := 1.0
+	if strings.HasPrefix(text, "-") {
+		text = text[1:]
+		sign = -1
+	}
+	exp := "0"
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		text, exp = text[:i], text[i+1:]
+	}
+	whole, frac, _ := strings.Cut(text, ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return math.Copysign(0, sign), true
+	}
+	// The magnitude is 0.<digits> * 10^scale.
+	scale, ok := new(big.Int).SetString(exp, 10)
+	if !ok {
+		return 0, false
+	}
+	scale.Add(scale, big.NewInt(int64(len(digits)-len(frac))))
+	switch {
+	case scale.Cmp(big.NewInt(400)) > 0:
+		return 0, false // beyond the largest finite binary64
+	case scale.Cmp(big.NewInt(-400)) < 0:
+		return math.Copysign(0, sign), true // rounds to zero in either type
+	}
+	v, err := strconv.ParseFloat("0."+digits+"e"+scale.String(), bitSize)
+	if err != nil {
+		return 0, false
+	}
+	return math.Copysign(v, sign), true
 }
 
 // Char returns the one scalar a Char token denotes (Y6).

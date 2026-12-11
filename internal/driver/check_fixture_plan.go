@@ -95,36 +95,6 @@ func (c *checkRun) validateFixtures() []diag.Occurrence {
 	return ds
 }
 
-// J3, G25: inspect directory entries to enforce exact spelling even on a
-// case-insensitive filesystem, and keep fixture inputs inside their roots.
-func exactFixturePath(fsys fs.FS, name string, directory bool) bool {
-	parts := strings.Split(name, "/")
-	dir := "."
-	for i, part := range parts {
-		entries, err := fs.ReadDir(fsys, dir)
-		if err != nil {
-			return false
-		}
-		index := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == part })
-		if index < 0 {
-			return false
-		}
-		entry := entries[index]
-		if i == len(parts)-1 && !directory {
-			return entry.Type().IsRegular()
-		}
-		if !entry.IsDir() {
-			return false
-		}
-		if dir == "." {
-			dir = part
-		} else {
-			dir += "/" + part
-		}
-	}
-	return true
-}
-
 func within(path, dir string) bool {
 	return path == dir || dir == "." || strings.HasPrefix(path, dir+"/")
 }
@@ -149,9 +119,6 @@ func (c *checkRun) ownerPath(path string) string {
 func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence {
 	const name = "build.plan.json"
 	planPath := f.path + "/" + name
-	if !exactFixturePath(c.fs, planPath, false) {
-		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Fixture "+f.path+" needs a local "+name+".")}
-	}
 	data, err := fs.ReadFile(c.fs, planPath)
 	if err != nil {
 		return []diag.Occurrence{planFinding("PLAN.0024", c.planFile, "Cannot read the plan of fixture "+f.path+".")}
@@ -185,7 +152,7 @@ func (c *checkRun) readFixture(f *ruleFixture, paths []string) []diag.Occurrence
 		p.Targets[i] = c.plan.Targets[index]
 	}
 	ownerSourceRoot := f.path + "/" + p.SourceRoot
-	if !exactFixturePath(c.fs, ownerSourceRoot, true) {
+	if info, err := fs.Stat(c.fs, ownerSourceRoot); err != nil || !info.IsDir() {
 		return []diag.Occurrence{planFinding("PLAN.0024", file, "The fixture source root must be a local directory under the fixture.")}
 	}
 	for _, other := range paths {

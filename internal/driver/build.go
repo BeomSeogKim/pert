@@ -3,11 +3,11 @@ package driver
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"slices"
 
 	"pert/internal/check"
 	"pert/internal/diag"
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
 )
@@ -26,7 +26,7 @@ func Build(dir string, args []string) *result.Result {
 	}
 
 	c := checkRun{
-		dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64),
+		dir: dir, fs: inputfs.Dir(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()

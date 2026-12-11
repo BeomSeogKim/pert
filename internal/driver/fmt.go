@@ -12,6 +12,7 @@ import (
 
 	"pert/internal/diag"
 	"pert/internal/format"
+	"pert/internal/inputfs"
 	"pert/internal/load"
 	"pert/internal/result"
 	"pert/internal/source"
@@ -25,7 +26,7 @@ type fmtInput struct {
 // Fmt runs the format command (X13, M28–M30), using the plan only for
 // implicit module selection.
 func Fmt(dir string, args []string) *result.Result {
-	c := checkRun{fs: os.DirFS(dir), elapsed: make(map[string]float64)}
+	c := checkRun{fs: inputfs.Dir(dir), elapsed: make(map[string]float64)}
 	evidence := fmtEvidence{Files: []fmtFile{}}
 	inputs, check, outcome, findings := c.selectFmtInputs(args)
 	reason := outcome
@@ -131,13 +132,9 @@ func (c *checkRun) selectFmtInputs(args []string) ([]fmtInput, bool, string, []d
 	defer c.measure("load")()
 	inputs := make([]fmtInput, 0, len(paths))
 	for _, name := range paths {
-		info, err := fs.Lstat(c.fs, name)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, check, "invalid_invocation", inputError("PLAN.0022", "invalid_invocation", "Cannot read source file "+name+".")
-		}
 		data, err := fs.ReadFile(c.fs, name)
 		if err != nil {
-			return nil, check, "invalid_invocation", inputError("PLAN.0022", "invalid_invocation", "Cannot read source file "+name+".")
+			return nil, check, "invalid_invocation", inputError(inputCode(err, "PLAN.0022"), "invalid_invocation", "Cannot read source file "+name+".")
 		}
 		f := &source.File{Path: name, Bytes: data}
 		if path.Ext(name) != ".pert" && !format.HasMarker(f) {
@@ -172,7 +169,7 @@ func (c *checkRun) fmtModules() ([]fmtInput, string, []diag.Occurrence) {
 		}
 	}
 	modules, ds := load.Modules(fmtPackageFS{c.fs, excluded}, p.Package, p.SourceRoot)
-	if slices.ContainsFunc(ds, func(d diag.Occurrence) bool { return d.Code == "PLAN.0022" }) {
+	if slices.ContainsFunc(ds, unreadableSource) {
 		return nil, "missing_prerequisite", ds
 	}
 	if len(ds) != 0 {
@@ -189,6 +186,8 @@ type fmtPackageFS struct {
 	fs.FS
 	excluded map[string]bool
 }
+
+func (f fmtPackageFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(f.FS, name) }
 
 func (f fmtPackageFS) ReadDir(dir string) ([]fs.DirEntry, error) {
 	entries, err := fs.ReadDir(f.FS, dir)

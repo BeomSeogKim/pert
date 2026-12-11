@@ -65,7 +65,7 @@ func TestGivenMissingRoot(t *testing.T) {
 		t.Errorf("got %v %v", mods, ds)
 	}
 	mods, ds = Modules(fstest.MapFS{"src": {Data: []byte("file")}}, "app", "src")
-	if len(mods) != 0 || len(ds) != 1 || ds[0].Code != "PLAN.0022" {
+	if len(mods) != 0 || len(ds) != 1 || ds[0].Code != "PLAN.0008" {
 		t.Errorf("file as root: got %v %v", mods, ds)
 	}
 }
