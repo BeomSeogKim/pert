@@ -184,6 +184,11 @@ func writeHoldsView(t types.Type) bool {
 	return loanContainsView(t)
 }
 
+// MaxRepeatElements is the longest repeat array literal stage 0 lowers:
+// lowering passes one operand per element (T133). Lowering uses the same
+// bound, so check never accepts a repeat that build refuses.
+const MaxRepeatElements = 1 << 16
+
 // UnsupportedCode reports a construct that the specification defines and
 // stage 0 does not support (V4, X14).
 const UnsupportedCode = "TOOL.0015"

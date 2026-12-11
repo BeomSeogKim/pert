@@ -338,9 +338,10 @@ func (b *builder) array(e *syntax.ArrayExpr, t types.Type) *ir.Value {
 			return nil
 		}
 		n := array.Len
-		// MakeArray carries an operand per element. Bound the expansion.
-		if n > 1<<16 {
-			b.unsupported(e.Sp, "repeat array with %d elements (IR operand limit is %d)", n, 1<<16)
+		// MakeArray carries an operand per element. Guard: check answers
+		// TOOL.0015 beyond this bound (check.MaxRepeatElements).
+		if n > check.MaxRepeatElements {
+			b.unsupported(e.Sp, "repeat array with %d elements (IR operand limit is %d)", n, check.MaxRepeatElements)
 			return nil
 		}
 		value := elems[0]

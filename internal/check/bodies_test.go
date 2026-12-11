@@ -147,6 +147,10 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"out-of-subset statement", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", "TOOL.0015"},
 		{"uncertain unsupported completion", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) -> u8 { for x in g(move(b)).a { return 1; } }", "TOOL.0015"},
 		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
+		// T9, V4 (T133): a repeat beyond lowering's operand bound is
+		// unsupported at check, not a failure at build.
+		{"repeat beyond the lowering bound", "fn f(i: usize) -> u8 { var a = [7u8; 65537]; a[i] = 1u8; return a[0usize]; }", "TOOL.0015"},
+		{"repeat at the lowering bound", "fn f(i: usize) -> u8 { var a = [7u8; 65536]; a[i] = 1u8; return a[0usize]; }", ""},
 		// S38 (T130): a slice destination is TYPE.0028, no longer TOOL.0015.
 		{"slice-place assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TYPE.0028"},
 		{"multi-payload declaration", "enum E { A(u8, u16) }", ""},

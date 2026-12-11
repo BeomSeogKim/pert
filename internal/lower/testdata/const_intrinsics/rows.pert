@@ -1,0 +1,28 @@
+// T29, E17, E22, T6 (T133): each constant is computed by the checker's
+// evaluator; each function computes the same operation at run time on
+// operands the C harness passes, and both must agree.
+const WADD: u8 = wrapping_add(250u8, 10u8);
+const WSUB: u8 = wrapping_sub(3u8, 5u8);
+const WMUL: i8 = wrapping_mul(-100i8, 3i8);
+const SADD: u8 = saturating_add(250u8, 10u8);
+const SMUL: i8 = saturating_mul(-100i8, 2i8);
+const WNEG: i8 = wrapping_neg(-128i8);
+const SNEG: i8 = saturating_neg(-128i8);
+const ROTL: i8 = rotate_left(-127i8, 9usize);
+const ROTR: u16 = rotate_right(0x8001u16, 1usize);
+const SWAP: i16 = swap_bytes(-2i16);
+const ONES: usize = count_ones(-1i32);
+const LEAD: usize = leading_zeros(1u64);
+const TRAIL: usize = trailing_zeros(0u16);
+const LOW: i8 = low_bits<i8>(0x1FFu16);
+
+@export("p_wadd") fn wadd(x: u8, y: u8) -> bool { return wrapping_add(x, y) == WADD; }
+@export("p_wsub") fn wsub(x: u8, y: u8) -> bool { return wrapping_sub(x, y) == WSUB; }
+@export("p_wmul") fn wmul(x: i8, y: i8) -> bool { return wrapping_mul(x, y) == WMUL; }
+@export("p_sadd") fn sadd(x: u8, y: u8) -> bool { return saturating_add(x, y) == SADD; }
+@export("p_smul") fn smul(x: i8, y: i8) -> bool { return saturating_mul(x, y) == SMUL; }
+@export("p_neg") fn neg(x: i8) -> bool { return wrapping_neg(x) == WNEG && saturating_neg(x) == SNEG; }
+@export("p_rot") fn rot(x: i8, y: u16, n: usize) -> bool { return rotate_left(x, n) == ROTL && rotate_right(y, n - 8usize) == ROTR; }
+@export("p_swap") fn swap(x: i16) -> bool { return swap_bytes(x) == SWAP; }
+@export("p_counts") fn counts(x: i32, y: u64, z: u16) -> bool { return count_ones(x) == ONES && leading_zeros(y) == LEAD && trailing_zeros(z) == TRAIL; }
+@export("p_low") fn low(x: u16) -> bool { return low_bits<i8>(x) == LOW; }

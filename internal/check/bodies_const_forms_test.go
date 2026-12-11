@@ -67,12 +67,13 @@ func TestRequiredConstForms(t *testing.T) {
 		{"length typed memory intrinsic", "const A: [u8; 1] = [1u8];\nstruct S { a: [u8; if true { 1usize } else { load_le<usize>(A[..], 0usize) }] }", "CONST.0002@load_le<usize>(A[..], 0usize) TYPE.0006@load_le<usize>(A[..], 0usize)"},
 		// R09-4, V4: a T29 form that the stage-0 evaluator lacks is
 		// unsupported where it is evaluated, and silent where it is skipped.
-		{"const scalar operation", "const N: usize = wrapping_add(1usize, 1usize);", "TOOL.0015@wrapping_add(1usize, 1usize)"},
-		{"length scalar operation", "struct S { a: [u8; wrapping_add(1usize, 1usize)] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
-		{"repeat scalar operation", "fn f() { _ = [0u8; wrapping_add(1usize, 1usize)]; }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"const scalar operation", "const N: usize = wrapping_add(1usize, 1usize);", ""}, // T133
+		{"const checked operation", "const N: Option<usize> = checked_add(1usize, 1usize);", "TOOL.0015@checked_add(1usize, 1usize)"},
+		{"length scalar operation", "struct S { a: [u8; wrapping_add(1usize, 1usize)] }", ""},  // T133
+		{"repeat scalar operation", "fn f() { _ = [0u8; wrapping_add(1usize, 1usize)]; }", ""}, // T133
 		{"const skipped scalar operation", "const N: usize = if true { 1usize } else { wrapping_add(1usize, 1usize) };", ""},
 		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", "TOOL.0015@0.1f64 + 0.2f64"},
-		{"dependent on a gap", "const N: usize = wrapping_add(1usize, 1usize);\nstruct S { a: [u8; N] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
+		{"dependent on a gap", "const N: Option<usize> = checked_add(1usize, 1usize);\nstruct S { a: [u8; match N { Some(_) => 1usize, None => 2usize }] }", "TOOL.0015@checked_add(1usize, 1usize)"},
 		// T35 (VOTE6 F2): constant arrays and their selections and len.
 		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", ""},
 		// R09-10, D6: a cycle is reported at each constant on it; a length
@@ -116,6 +117,11 @@ func TestRequiredConstForms(t *testing.T) {
 		{"whole-array borrow of a constant", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A[..]);", "CONST.0002@A[..]"},
 		{"free function value", "fn g() -> u8 { return 1u8; }\nconst F: fn() -> u8 = g;", "CONST.0002@g"},
 		{"selected and skipped free function values", "fn g() -> u8 { return 1u8; }\nconst F: fn() -> u8 = if true { g } else { g };", "CONST.0002@g CONST.0002@g"},
+		// T133, E17, E22, T6: the built-in scalar operations evaluate in a
+		// required constant; the length is valid only if every value holds.
+		{"scalar operations evaluate", "struct S { a: [u8; if wrapping_add(250u8, 10u8) == 4u8 && saturating_add(250u8, 10u8) == 255u8 && wrapping_sub(3u8, 5u8) == 254u8 && saturating_sub(5u8, 10u8) == 0u8 && wrapping_mul(16u8, 17u8) == 16u8 && saturating_mul(-100i8, 2i8) == -128i8 && wrapping_neg(-128i8) == -128i8 && saturating_neg(-128i8) == 127i8 && wrapping_add(127i8, 1i8) == -128i8 && rotate_left(0x81u8, 1usize) == 3u8 && rotate_right(1u8, 9usize) == 128u8 && rotate_left(-128i8, 1usize) == 1i8 && swap_bytes(0x1234u16) == 0x3412u16 && swap_bytes(-2i16) == -257i16 && count_ones(0xF0u8) == 4usize && count_ones(-1i32) == 32usize && leading_zeros(1u32) == 31usize && trailing_zeros(0u16) == 16usize && leading_zeros(0u64) == 64usize && trailing_zeros(8usize) == 3usize && low_bits<u8>(0x1FFu16) == 255u8 && low_bits<i8>(0xFFu16) == -1i8 { 1usize } else { 1usize / 0usize }] }", ""},
+		{"scalar operation selects", "struct S { a: [u8; if saturating_add(200u8, 100u8) == 44u8 { 1usize } else { 1usize / 0usize }] }", "CONST.0003@1usize / 0usize"},
+		{"scalar operation in a skipped arm", "const N: usize = if true { 1usize } else { wrapping_add(1usize, 1usize) };", ""},
 		{"own operation beside a dependency", "const N: usize = 1usize / 0usize;\nstruct S { a: [u8; 1usize - 2usize + N] }", "CONST.0003@1usize - 2usize CONST.0003@1usize / 0usize"},
 	}
 	for _, test := range tests {

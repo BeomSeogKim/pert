@@ -810,6 +810,12 @@ func (c *bodyChecker) arrayExpr(e *syntax.ArrayExpr, want types.Type) types.Type
 		if !ok {
 			return invalid
 		}
+		if n > MaxRepeatElements && c.result != nil {
+			// T9, V4: lowering passes one operand per element of a repeat
+			// evaluated at run time (a constant's is static storage); a
+			// longer one is a stage-0 limit, never a failure at build.
+			return c.unsupported(e.Sp, fmt.Sprintf("repeat array literal with more than %d elements", MaxRepeatElements))
+		}
 		return &types.Array{Elem: value, Len: n}
 	}
 	if length == 0 {

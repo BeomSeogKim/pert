@@ -378,6 +378,21 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		if c.outsideForm(e) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 		}
+		if e.Head.Name == "low_bits" && len(e.TArgs) == 1 && len(e.Args) == 1 {
+			// T6: the low bits of a wider integer, read with the
+			// destination's signedness.
+			target := c.lengthHint(e)
+			if !types.IsInteger(target) {
+				target = c.typeOf(e.TArgs[0])
+			}
+			x, fail := c.evalLength(e.Args[0].X, c.lengthHint(e.Args[0].X), active)
+			if fail != nil {
+				return x, fail
+			}
+			if x.number != nil && types.IsInteger(x.typ) && types.IsInteger(target) && c.intWidth(x.typ) > c.intWidth(target) {
+				return lengthValue{typ: target, number: c.fromBits(c.toBits(x.number, target), target)}, nil
+			}
+		}
 		if _, ok := c.info.Uses[e.Head].(*Builtin); ok && e.Head.Name != "convert" {
 			return lengthValue{}, evaluatorGap(e)
 		}
@@ -387,6 +402,12 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		}
 		switch o := c.info.Uses[lengthCallee(e)].(type) {
 		case *Builtin:
+			if v, done, fail := c.scalarIntrinsic(o.Ident, e.Args, want, active); done {
+				if fail != nil {
+					return v, fail
+				}
+				return v, nil
+			}
 			if o.Ident == "len" && len(e.Args) == 1 {
 				// B2, T35, I1: the operand is evaluated, then measured.
 				v, fail := c.evalLength(e.Args[0].X, c.lengthHint(e.Args[0].X), active)
@@ -970,4 +991,167 @@ func (v *ConstValue) written() uint64 {
 		n *= v.Repeat
 	}
 	return n
+}
+
+// toBits is the two's-complement bit pattern of n in the width of t.
+func (c *bodyChecker) toBits(n *big.Int, t types.Type) *big.Int {
+	modulus := new(big.Int).Lsh(big.NewInt(1), uint(c.intWidth(t)))
+	return new(big.Int).Mod(n, modulus)
+}
+
+// fromBits reads a bit pattern of the width of t with t's signedness.
+func (c *bodyChecker) fromBits(bits *big.Int, t types.Type) *big.Int {
+	width := c.intWidth(t)
+	n := new(big.Int).Set(bits)
+	if types.IsSigned(t) && n.Bit(width-1) == 1 {
+		n.Sub(n, new(big.Int).Lsh(big.NewInt(1), uint(width)))
+	}
+	return n
+}
+
+// intRange is the representable interval of the integer type t.
+func (c *bodyChecker) intRange(t types.Type) (lo, hi *big.Int) {
+	width := uint(c.intWidth(t))
+	if types.IsSigned(t) {
+		hi = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), width-1), big.NewInt(1))
+		lo = new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), width-1))
+		return lo, hi
+	}
+	return big.NewInt(0), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), width), big.NewInt(1))
+}
+
+// scalarIntrinsic evaluates the built-in scalar operations of E17 and E22
+// that return their operand type or usize, never trapping (T29, T133). done
+// is false for any other name or operand, which stays an evaluator gap.
+func (c *bodyChecker) scalarIntrinsic(name string, args []*syntax.Arg, want types.Type, active map[*Const]bool) (lengthValue, bool, *lengthFailure) {
+	operand := func(i int, t types.Type) (lengthValue, *lengthFailure) {
+		if t == nil {
+			t = c.lengthHint(args[i].X)
+		}
+		return c.evalLength(args[i].X, t, active)
+	}
+	binary := func(op func(x, y *big.Int) *big.Int, saturate bool) (lengthValue, bool, *lengthFailure) {
+		hint := c.lengthHint(args[0].X)
+		if !types.IsInteger(hint) {
+			hint = want
+		}
+		x, fail := operand(0, hint)
+		if fail != nil {
+			return x, true, fail
+		}
+		y, fail := operand(1, x.typ)
+		if fail != nil {
+			return y, true, fail
+		}
+		if x.number == nil || y.number == nil || !types.IsInteger(x.typ) || !types.Identical(x.typ, y.typ) {
+			return lengthValue{}, false, nil
+		}
+		exact := op(new(big.Int).Set(x.number), y.number)
+		if saturate {
+			lo, hi := c.intRange(x.typ)
+			if exact.Cmp(lo) < 0 {
+				exact = lo
+			} else if exact.Cmp(hi) > 0 {
+				exact = hi
+			}
+			return lengthValue{typ: x.typ, number: exact}, true, nil
+		}
+		return lengthValue{typ: x.typ, number: c.fromBits(c.toBits(exact, x.typ), x.typ)}, true, nil
+	}
+	unary := func() (lengthValue, bool) {
+		hint := c.lengthHint(args[0].X)
+		if !types.IsInteger(hint) {
+			hint = want
+		}
+		x, fail := operand(0, hint)
+		if fail != nil || x.number == nil || !types.IsInteger(x.typ) {
+			return x, false
+		}
+		return x, true
+	}
+	add := func(x, y *big.Int) *big.Int { return x.Add(x, y) }
+	sub := func(x, y *big.Int) *big.Int { return x.Sub(x, y) }
+	mul := func(x, y *big.Int) *big.Int { return x.Mul(x, y) }
+	switch name {
+	case "wrapping_add":
+		return binary(add, false)
+	case "wrapping_sub":
+		return binary(sub, false)
+	case "wrapping_mul":
+		return binary(mul, false)
+	case "saturating_add":
+		return binary(add, true)
+	case "saturating_sub":
+		return binary(sub, true)
+	case "saturating_mul":
+		return binary(mul, true)
+	case "wrapping_neg", "saturating_neg":
+		x, ok := unary()
+		if !ok {
+			return x, false, nil
+		}
+		n := new(big.Int).Neg(x.number)
+		if name == "saturating_neg" {
+			if _, hi := c.intRange(x.typ); n.Cmp(hi) > 0 {
+				n = hi
+			}
+			return lengthValue{typ: x.typ, number: n}, true, nil
+		}
+		return lengthValue{typ: x.typ, number: c.fromBits(c.toBits(n, x.typ), x.typ)}, true, nil
+	case "rotate_left", "rotate_right":
+		x, ok := unary()
+		if !ok {
+			return x, false, nil
+		}
+		count, fail := operand(1, bodySize)
+		if fail != nil {
+			return count, true, fail
+		}
+		if count.number == nil {
+			return lengthValue{}, false, nil
+		}
+		width := uint(c.intWidth(x.typ))
+		k := uint(new(big.Int).Mod(count.number, big.NewInt(int64(width))).Uint64())
+		if name == "rotate_right" {
+			k = (width - k) % width
+		}
+		bits, mask := c.toBits(x.number, x.typ), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), width), big.NewInt(1))
+		rotated := new(big.Int).Or(new(big.Int).Lsh(bits, k), new(big.Int).Rsh(bits, width-k))
+		return lengthValue{typ: x.typ, number: c.fromBits(rotated.And(rotated, mask), x.typ)}, true, nil
+	case "swap_bytes":
+		x, ok := unary()
+		if !ok {
+			return x, false, nil
+		}
+		bytes := c.intWidth(x.typ) / 8
+		bits, swapped := c.toBits(x.number, x.typ), new(big.Int)
+		for i := 0; i < bytes; i++ {
+			b := new(big.Int).And(new(big.Int).Rsh(bits, uint(8*i)), big.NewInt(0xff))
+			swapped.Or(swapped, b.Lsh(b, uint(8*(bytes-1-i))))
+		}
+		return lengthValue{typ: x.typ, number: c.fromBits(swapped, x.typ)}, true, nil
+	case "count_ones", "leading_zeros", "trailing_zeros":
+		x, ok := unary()
+		if !ok {
+			return x, false, nil
+		}
+		width := c.intWidth(x.typ)
+		bits := c.toBits(x.number, x.typ)
+		var n int
+		switch name {
+		case "count_ones":
+			for i := 0; i < width; i++ {
+				n += int(bits.Bit(i))
+			}
+		case "leading_zeros":
+			n = width - bits.BitLen()
+		default:
+			n = width // E22: a zero operand's count is its width
+			if bits.Sign() != 0 {
+				n = int(bits.TrailingZeroBits())
+			}
+		}
+		return lengthValue{typ: bodySize, number: big.NewInt(int64(n))}, true, nil
+	}
+	return lengthValue{}, false, nil
 }
