@@ -1,8 +1,10 @@
 package driver
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -39,6 +41,13 @@ fn a(first: Buffer, second: Buffer, old: Buffer, new: Buffer) {
 
 func TestCleanupAllocatorGrant(t *testing.T) {
 	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+	// The rewritten source no longer declares the original deadline's test.
+	path := filepath.Join(dir, "build.plan.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, strings.ReplaceAll(string(data), "app::cases::passes", "app::cases::allocates"))
 	writeFile(t, filepath.Join(dir, "src", "cases.pert"), `@noalloc
 fn zero(a: read Allocator) {
     match alloc_bytes(a, 0, 7) {

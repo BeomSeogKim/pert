@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"strings"
 
 	"pert/internal/diag"
 	"pert/internal/inputfs"
@@ -79,7 +78,7 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		return &result.Failure{
 			Stage: stage, Fingerprint: fingerprint,
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
-			Replay: strings.Join(append([]string{"pert", "plan"}, args...), " "),
+			Replay: replayInvocation("plan", args),
 		}
 	}
 	if len(c.plan.Dependencies) != 0 {

@@ -64,7 +64,7 @@ func TestQueryGoldens(t *testing.T) {
 		{"noalloc-witness", "mutant", "query", "answered", []string{"noalloc-witness", "app::os::decoder_abi::decode_c"}, false},
 		{"trusted-sites", "clean", "query", "answered", []string{"trusted-sites", "app"}, true},
 		{"absent", "mutant", "query", "absent", []string{"facts", "app::codec::hot::missing"}, false},
-		{"unavailable", "mutant", "query", "unavailable", []string{"references", "app::codec::hot::decode"}, true},
+		{"unavailable", "mutant", "query", "unavailable", append([]string{"type-at"}, at("520")...), true},
 		{"stale", "mutant", "query", "invalid_invocation", []string{"symbol-at", "--path", "app/src/os/decoder_abi.pert", "--digest", milestoneDigest(t, "clean", "src/codec/hot.pert"), "--offset", "520"}, false},
 		{"explain-code", "mutant", "explain", "explained", []string{"TYPE.0001"}, true},
 		{"explain-occurrence", "mutant", "explain", "explained", []string{typeError}, true},
@@ -109,10 +109,7 @@ func TestQueryUnavailableKinds(t *testing.T) {
 	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
 	dir := filepath.Join(milestoneDir, "clean")
 	for _, args := range [][]string{
-		{"references", "app::codec::hot::decode"},
 		{"type-at", "--path", "app/src/codec/hot.pert", "--digest", milestoneDigest(t, "clean", "src/codec/hot.pert"), "--offset", "0"},
-		{"view-loans", "app::codec::hot::decode"},
-		{"test-ids"},
 		{"std", "load_be"},
 		{"ir", "app::codec::hot::decode"},
 		{"asm", "app::codec::hot::decode"},
@@ -157,7 +154,7 @@ func TestQueryPlanOutcomes(t *testing.T) {
 		{"deps", "internal_failure", "internal_failure"},
 		{"badplan", "invalid_invocation", "invalid_invocation"},
 		{"nolock", "missing_prerequisite", "missing_prerequisite"},
-		{"syntax", "unavailable", "absent"},
+		{"syntax", "answered", "absent"},
 	} {
 		dir := filepath.Join("testdata", tc.dir)
 		q := Query(dir, []string{"facts", "app"})
@@ -174,9 +171,9 @@ func TestQueryPlanOutcomes(t *testing.T) {
 				t.Errorf("%s: failure evidence %+v, %+v", tc.dir, qf, ef)
 			}
 		}
-		if tc.query == "unavailable" {
+		if tc.query == "answered" {
 			rows := q.Evidence.(queryEvidence).Rows
-			if len(rows) != 1 || rows[0].ID != unavailable("stage_not_reached") {
+			if len(rows) != 0 {
 				t.Errorf("%s: rows %+v", tc.dir, rows)
 			}
 		}

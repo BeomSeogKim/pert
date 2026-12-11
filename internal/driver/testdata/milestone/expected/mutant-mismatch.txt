@@ -1,5 +1,5 @@
 result 1.1 check violated
-plan	id="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555"	inputs="sha256:92d631e670915e1416b538a8343109e77d71440e30d559418c5197dd8d8dfa45"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"
+plan	id="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555"	inputs="sha256:92d631e670915e1416b538a8343109e77d71440e30d559418c5197dd8d8dfa45"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"	selectors=["--config","debug","--expect-policy","sha256:0000000000000000000000000000000000000000000000000000000000000000"]
 policy	identity="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	expected="sha256:0000000000000000000000000000000000000000000000000000000000000000"	baseline="differs"	rule_result="violated"	report="mismatch"	exemptions=0
 rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
 rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="violated"	subjects=1	uncertain=0	violations=1	exempted=0

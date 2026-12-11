@@ -93,7 +93,7 @@ func Query(dir string, args []string) *result.Result {
 		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
-			Replay: strings.Join(append([]string{"pert", "query"}, args...), " "),
+			Replay: replayInvocation("query", args),
 		}
 	case "invalid_invocation", "missing_prerequisite":
 	default:
@@ -172,6 +172,11 @@ func parseQueryArgs(args []string) (kind, config, target string, sel querySelect
 	if (kind == "test-ids") == (sel.explicit || sel.position) {
 		return
 	}
+	// D18, V4: these lookups require a source position even when a
+	// prerequisite is missing.
+	if (kind == "symbol-at" || kind == "callee-at") && !sel.position {
+		return
+	}
 	return kind, config, target, sel, true
 }
 
@@ -187,6 +192,22 @@ type queryRun struct {
 // answer returns the V4 outcome, the rows, whether the collection is known
 // to be whole (D20, D21), and the findings extended by any selector error.
 func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
+	if q.kind == "test-ids" {
+		// X29: discovery enumerates the X9 set without emitting or running
+		// test code. It does not require a native runner.
+		rows := []queryRow{}
+		complete := q.c.program != nil && q.c.format != "unavailable"
+		if complete {
+			for _, tc := range discoverTests(q.c.plan, q.c.program) {
+				var span any = unavailable("not_observable")
+				if tc.fn != nil {
+					span = diag.FromSource(tc.fn.Name.Sp)
+				}
+				rows = append(rows, q.row(tc.id, span, map[string]any{"kind": tc.kind}))
+			}
+		}
+		return "answered", rows, complete, findings
+	}
 	if !q.c.checked[q.target] || q.c.program == nil || q.c.program.Info == nil {
 		return q.unavailable("stage_not_reached", findings)
 	}
@@ -205,11 +226,6 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return q.unavailable("not_observable", findings)
 	}
 	q.set = check.Facts(q.c.program, q.target)
-
-	if !q.sel.position && (q.kind == "symbol-at" || q.kind == "callee-at") {
-		return "invalid_invocation", []queryRow{}, false, append(findings,
-			inputError("TOOL.0001", "invalid_invocation", "query "+q.kind+" takes --path, --digest and --offset.")...)
-	}
 
 	if q.kind == "callee-at" {
 		outcome, rows := q.calleeAt()
@@ -300,6 +316,11 @@ func (q *queryRun) releaseRows(d facts.Decl) []queryRow {
 }
 
 func (q *queryRun) unavailable(reason string, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
+	// D21, V4: an incomplete collection is still an answer.
+	switch q.kind {
+	case "references", "callers", "view-loans", "releases", "trusted-sites", "facts", "parameter-authority":
+		return "answered", []queryRow{}, false, findings
+	}
 	u := unavailable(reason)
 	return "unavailable", []queryRow{{Kind: q.kind, ID: u, Span: u, Scope: q.scope, Data: map[string]any{}}}, false, findings
 }

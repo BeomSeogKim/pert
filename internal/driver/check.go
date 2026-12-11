@@ -55,7 +55,7 @@ func CheckWith(dir string, opts Options, args ...string) *result.Result {
 	case "missing_prerequisite", "internal_failure":
 		reason = outcome
 	}
-	r := result.New("check", nil, reason)
+	r := result.New("check", args, reason) // V1
 	r.Outcome = outcome
 	r.Configuration = configuration
 	c.populateResult(r)
@@ -73,7 +73,7 @@ func CheckWith(dir string, opts Options, args ...string) *result.Result {
 		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
-			Replay: "pert check",
+			Replay: replayInvocation("check", args),
 		}
 	}
 	r.Evidence = evidence

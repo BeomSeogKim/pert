@@ -1,8 +1,9 @@
 result 1.1 fmt not_canonical
 plan	id={"unavailable":"not_requested"}	inputs={"unavailable":"not_requested"}	config={"unavailable":"not_requested"}	toolchain={"unavailable":"not_requested"}	rules={"unavailable":"not_requested"}	format="not_canonical"	selectors=["--check","fixture/b.pert","./a.pert","marked.pert","a.pert"]
+diag	code="TOOL.0014"	sev="report"	targets=[""]	at="fixture/b.pert:1:1"	span=["fixture/b.pert",0,43]	msg="Source does not match its canonical rendering."	id=["occ:sha256:c8bace116afbf334d75a53e4ee407277aee9e8422760f75a5232f9d4b84c0791"]
 file	file="fixture/b.pert"	status="not_canonical"
 file	file="a.pert"	status="canonical"
 file	file="marked.pert"	status="verbatim"
 time	stage="format"	ms=0
 time	stage="load"	ms=0
-end	complete=true	errors=0	reports=0	omitted=0
+end	complete=true	errors=0	reports=1	omitted=0

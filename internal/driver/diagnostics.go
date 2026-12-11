@@ -22,6 +22,21 @@ type rankedOccurrence struct {
 	canonical []byte
 }
 
+// replayInvocation preserves the arguments of the D22 replay on a shell.
+func replayInvocation(command string, args []string) string {
+	words := []string{"pert", command}
+	for _, arg := range args {
+		if arg == "" || strings.ContainsFunc(arg, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+				r >= '0' && r <= '9' || strings.ContainsRune("-_./:", r))
+		}) {
+			arg = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"
+		}
+		words = append(words, arg)
+	}
+	return strings.Join(words, " ")
+}
+
 // D7, V14–V16: the driver fills target and ID on each JSON occurrence;
 // the result writer groups only the compact text.
 func recordDiagnostics(r *result.Result, targets []string, findings []diag.Occurrence) {

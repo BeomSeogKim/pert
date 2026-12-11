@@ -6,10 +6,10 @@ import (
 	"slices"
 
 	"pert/internal/check"
-	"pert/internal/diag"
 	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
+	"pert/internal/syntax"
 )
 
 // Build checks the package and builds its requested products (V4, G14).
@@ -31,12 +31,23 @@ func Build(dir string, args []string) *result.Result {
 	}
 	outcome, findings := c.run()
 
-	var missingEntries []diag.Occurrence
-	if outcome == "satisfied" {
+	// J6, S32, V4: an invalid entry takes precedence over check errors.
+	if c.program != nil {
 		for _, product := range c.plan.Products {
-			if moduleByPath(c.program, product.Entry) == nil {
-				missingEntries = append(missingEntries, inputError("PLAN.0014", "plan_error",
+			entry := moduleByPath(c.program, product.Entry)
+			switch {
+			case entry == nil:
+				outcome = "invalid_invocation"
+				findings = append(findings, inputError("PLAN.0014", "plan_error",
 					fmt.Sprintf("Product %q names absent entry module %q.", product.Name, product.Entry))...)
+			case product.Kind == "executable" && c.format != "unavailable" &&
+				!slices.ContainsFunc(entry.File.Decls, func(decl syntax.Decl) bool {
+					fn, ok := decl.(*syntax.FnDecl)
+					return ok && fn.Name.Name == "main"
+				}):
+				outcome = "invalid_invocation"
+				findings = append(findings, inputError("PLAN.0014", "plan_error",
+					fmt.Sprintf("Executable product %q has no main function in %q.", product.Name, product.Entry))...)
 			}
 		}
 	}
@@ -56,13 +67,10 @@ func Build(dir string, args []string) *result.Result {
 		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
-			Replay: "pert build --config " + config,
+			Replay: replayInvocation("build", args),
 		}
 	}
-	if len(missingEntries) != 0 {
-		r.Outcome = "invalid_invocation"
-		findings = append(findings, missingEntries...)
-	} else if outcome == "satisfied" {
+	if outcome == "satisfied" {
 		r.Outcome = "built"
 	}
 
@@ -73,12 +81,12 @@ func Build(dir string, args []string) *result.Result {
 		for _, target := range targets {
 			for _, product := range products {
 				t := c.buildTarget(target.ID, product.Name, reason)
-				if outcome == "satisfied" && len(missingEntries) == 0 && !buildable(target.ID) {
+				if outcome == "satisfied" && !buildable(target.ID) {
 					// G3, V13: a check target is checked and not built.
 					notRequested := result.Stage{Outcome: "not_requested", Artifact: unavailable("not_requested")}
 					t.Build = unavailable("not_requested")
 					t.Stages.Emit, t.Stages.Link, t.Stages.Exec = notRequested, notRequested, notRequested
-				} else if outcome == "satisfied" && len(missingEntries) == 0 {
+				} else if outcome == "satisfied" {
 					record, d := c.buildProduct(c.program, target, product, config, &t.Stages)
 					if record != nil {
 						evidence.Products = append(evidence.Products, *record)

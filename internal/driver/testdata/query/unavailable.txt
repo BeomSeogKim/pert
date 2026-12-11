@@ -1,5 +1,5 @@
 result 1.1 query unavailable
-plan	id="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555"	inputs="sha256:92d631e670915e1416b538a8343109e77d71440e30d559418c5197dd8d8dfa45"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"	selectors=["references","app::codec::hot::decode"]
+plan	id="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555"	inputs="sha256:92d631e670915e1416b538a8343109e77d71440e30d559418c5197dd8d8dfa45"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"	selectors=["type-at","--path","app/src/os/decoder_abi.pert","--digest","sha256:ec5e5ba835f2117bb76a08e33d00a69fd3e3a81ca00b575dcf3ac7117466be02","--offset","520"]
 policy	identity="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="violated"	report="no_baseline"	exemptions=0
 rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
 rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="violated"	subjects=1	uncertain=0	violations=1	exempted=0
@@ -7,7 +7,7 @@ rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subject
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["failed",{"unavailable":"not_observable"}]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
 diag	code="TYPE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/os/bad.pert:1:18"	span=["app/src/os/bad.pert",17,22]	msg="expected usize, found bool"	id=["occ:sha256:4f993798b6f80f18de433c98dfe08d3d0a9040edea4e889e687823db04322431"]
 diag	code="RULE.0001"	targets=["aarch64-apple-darwin"]	at="app/src/codec/hot.pert:1:1"	span=["app/src/codec/hot.pert",0,24]	msg="The project rule is violated."	rule="app::layers"	fact=["imports","app::codec::hot","app::os::example"]	subject="app::codec::hot"	witness="import app::codec::hot -> app::os::example"	rule_span=["app/rules/decoder.rules",221,350]	because="Keep the decoder independent of the C adapter"	exempt="no"	id=["occ:sha256:573b4dc0cee6cfb9737286b6bc2a7c5f8228e736ac11e4219c1343a4263eee64"]
-row	kind="references"	id={"unavailable":"not_observable"}	span={"unavailable":"not_observable"}	scope="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555 aarch64-apple-darwin debug"
+row	kind="type-at"	id={"unavailable":"not_observable"}	span={"unavailable":"not_observable"}	scope="sha256:a016c193bc5adbcb11e026ac009b85686ee430c8fb0ecb23dda864f23f6de555 aarch64-apple-darwin debug"
 time	stage="check"	ms=0
 time	stage="fixtures"	ms=0
 time	stage="format"	ms=0

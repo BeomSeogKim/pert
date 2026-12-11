@@ -4,13 +4,14 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"regexp"
+	"maps"
 	"slices"
 	"strings"
 
 	"pert/internal/check"
 	"pert/internal/diag"
 	"pert/internal/inputfs"
+	"pert/internal/lex"
 	"pert/internal/plan"
 	"pert/internal/result"
 	"pert/internal/syntax"
@@ -61,11 +62,17 @@ type testCase struct {
 	selector string
 }
 
-// X2: a test ID is a declaration path; J21: a fixture ID is a logical path.
-var (
-	testIDSyntax    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$`)
-	fixtureIDSyntax = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(/[^/\s]+)+$`)
-)
+// X2, S2: a test ID names the package, a module and a function.
+// J21, G25: a fixture ID is a package-qualified logical path.
+func validTestSelector(id string) bool {
+	if pkg, path, ok := strings.Cut(id, "/"); ok {
+		return lex.IsIdent(pkg) && plan.ValidPath(path)
+	}
+	parts := strings.Split(id, "::")
+	return len(parts) >= 3 && !slices.ContainsFunc(parts, func(part string) bool {
+		return !lex.IsIdent(part)
+	})
+}
 
 // Test checks the package, builds a test executable per target and
 // runs the selected tests (X9-X11, V4, V19-V21).
@@ -77,7 +84,7 @@ func Test(dir string, args []string) *result.Result {
 		case a == "--config" && i+1 < len(args) && (args[i+1] == "debug" || args[i+1] == "release"):
 			config = args[i+1]
 			i++
-		case testIDSyntax.MatchString(a) || fixtureIDSyntax.MatchString(a):
+		case validTestSelector(a):
 			selectors = append(selectors, a)
 		default:
 			r := result.New("test", args, "invalid_invocation")
@@ -95,6 +102,23 @@ func Test(dir string, args []string) *result.Result {
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()
+	var cases []testCase
+	if c.program != nil && outcome != "invalid_invocation" {
+		var selection []diag.Occurrence
+		cases, selection = selectTests(c.plan, c.program, selectors)
+		for _, d := range selection {
+			// J11, V4: a bad deadline invalidates the plan before checking
+			// or running the selected items, if discovery was possible.
+			if d.Code == "PLAN.0016" && c.format != "unavailable" {
+				outcome = "invalid_invocation"
+				cases = nil
+				findings = append(findings, d)
+			}
+		}
+		if outcome == "satisfied" {
+			findings = append(findings, selection...)
+		}
+	}
 	reason := "not_observable"
 	switch outcome {
 	case "invalid_invocation":
@@ -106,21 +130,15 @@ func Test(dir string, args []string) *result.Result {
 	r.Configuration = config
 	r.Outcome = outcome
 	c.populateResult(r)
+	if outcome == "invalid_invocation" {
+		r.End.Complete = false
+	}
 	evidence := testEvidence{Items: []testItem{}}
 	if outcome == "internal_failure" {
 		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
-			Replay: "pert test",
-		}
-	}
-
-	var cases []testCase
-	if c.plan != nil && c.program != nil && outcome != "invalid_invocation" {
-		var selection []diag.Occurrence
-		cases, selection = selectTests(c.plan, c.program, selectors)
-		if outcome == "satisfied" {
-			findings = append(findings, selection...)
+			Replay: replayInvocation("test", args),
 		}
 	}
 	itemDiagnostics := map[string][]diag.Occurrence{}
@@ -225,9 +243,8 @@ func sortedTargets(p *plan.Plan) []plan.Target {
 	return targets
 }
 
-// X9, X29: discover every @test function of the plan's own package and
-// every compile fixture, then select exactly the matching members.
-func selectTests(p *plan.Plan, prog *check.Program, selectors []string) ([]testCase, []diag.Occurrence) {
+// X9, X29: both commands discover the same set of selectable IDs.
+func discoverTests(p *plan.Plan, prog *check.Program) []testCase {
 	var discovered []testCase
 	for _, m := range prog.Packages[0].Modules {
 		for _, decl := range m.File.Decls {
@@ -255,18 +272,29 @@ func selectTests(p *plan.Plan, prog *check.Program, selectors []string) ([]testC
 		discovered = append(discovered, testCase{id: p.Package + "/" + f.Path, kind: "compile_fixture"})
 	}
 	slices.SortFunc(discovered, func(a, b testCase) int { return cmp.Compare(a.id, b.id) })
+	return discovered
+}
 
+func selectTests(p *plan.Plan, prog *check.Program, selectors []string) ([]testCase, []diag.Occurrence) {
+	discovered := discoverTests(p, prog)
+	var ds []diag.Occurrence
+	// J11: deadline overrides also apply to tests that were not selected.
+	for _, id := range slices.Sorted(maps.Keys(p.Tests.Deadlines)) {
+		if !slices.ContainsFunc(discovered, func(tc testCase) bool { return tc.id == id }) {
+			ds = append(ds, inputError("PLAN.0016", "plan_error",
+				fmt.Sprintf("Deadline override %q names no test or compile fixture ID.", id))...)
+		}
+	}
 	if len(selectors) == 0 {
 		if len(discovered) == 0 {
-			return nil, inputError("TEST.0003", "not_observable", "Test discovery found no test and no compile fixture.")
+			return nil, append(ds, inputError("TEST.0003", "not_observable", "Test discovery found no test and no compile fixture.")...)
 		}
 		for i := range discovered {
 			discovered[i].selector = "discovered"
 		}
-		return discovered, nil
+		return discovered, ds
 	}
 	var selected []testCase
-	var ds []diag.Occurrence
 	for _, s := range selectors {
 		at := slices.IndexFunc(discovered, func(tc testCase) bool { return tc.id == s })
 		switch {

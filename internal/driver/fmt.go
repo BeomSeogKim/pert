@@ -44,7 +44,7 @@ func Fmt(dir string, args []string) *result.Result {
 				evidence.Failure = &result.Failure{
 					Stage: "format", Fingerprint: "source-replace-failed",
 					Target: unavailable("not_requested"), Flags: unavailable("not_requested"),
-					Replay: unavailable("not_observable"),
+					Replay: replayInvocation("fmt", args),
 				}
 				break
 			}
@@ -55,6 +55,11 @@ func Fmt(dir string, args []string) *result.Result {
 			outcome, status = summarizeFmt(evidence.Files)
 			complete = true
 		}
+		// M28, V19: diagnostics identify files that did not parse. Only
+		// parseable and verbatim files have a file status in the envelope.
+		evidence.Files = slices.DeleteFunc(evidence.Files, func(f fmtFile) bool {
+			return f.Status == "syntax_error"
+		})
 	} else if outcome == "invalid_invocation" {
 		if _, planned := c.elapsed["plan"]; planned {
 			reason = "plan_error"
@@ -79,7 +84,10 @@ func (input fmtInput) format(dir string, check bool) (string, []diag.Occurrence,
 	case bytes.Equal(out, input.file.Bytes):
 		return "canonical", nil, nil
 	case check:
-		return "not_canonical", nil, nil
+		// S5, Q1: a formatting difference is a report, not an error.
+		return "not_canonical", []diag.Occurrence{diag.At("TOOL.0014", diag.Report,
+			source.Span{File: input.file, Start: 0, End: len(input.file.Bytes)},
+			"Source does not match its canonical rendering.")}, nil
 	}
 	err := rewriteFmtFile(filepath.Join(dir, filepath.FromSlash(input.name)), out)
 	return "rewritten", nil, err
