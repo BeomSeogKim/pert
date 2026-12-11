@@ -78,6 +78,7 @@ func joinOwnership(a, b ownershipState) ownershipState {
 
 type ownershipLoop struct {
 	shadowed            int // S16: depth of known-shadowed arms inside this loop
+	rangeBinding        *Local
 	taskDepth           int
 	breaks, continues   ownershipState
 	breakAt, continueAt source.Span
@@ -93,8 +94,8 @@ type ownershipChecker struct {
 	// their arms, read where they end: a read call argument or a discard
 	// (T142, O36, O37). A mixed one there is released by its flag.
 	mixedOK, mixedInner map[syntax.Expr]bool
-	// ranges are the enclosing integer-range loops (E32, T162).
-	ranges []rangeLoop
+	// ranges are the enclosing integer-range loops (E32).
+	ranges []*rangeLoop
 	// matched is the match subject being evaluated; projectedAway maps
 	// the base of a matched projection to it (tempResult, T161).
 	matched       syntax.Expr
@@ -308,6 +309,9 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 			return
 		}
 		c.replace(s)
+		if c.updateRangeStore(s) {
+			return
+		}
 		if s.Op == "=" && (c.storeResultPart(target, s.Value) || c.storeDynamicPart(target, s.Value)) {
 			return
 		}
@@ -647,10 +651,6 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	if entry == nil {
 		return
 	}
-	if local, ok := c.info.Defs[s.Binding].(*Local); ok && s.End != nil {
-		c.ranges = append(c.ranges, rangeLoop{binding: local, entry: entry, stores: make(map[Object]map[any]bool)})
-		defer func() { c.ranges = c.ranges[:len(c.ranges)-1] }()
-	}
 	// S14, O22, O34, E4: a traversed array temporary is an owner of the
 	// for statement: break and continue leave it to the statement's end,
 	// return and ? release it with the other owners.
@@ -676,10 +676,23 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	}
 
 	outer, wasSolving := c.loop, c.solvingLoop
-	head := entry
 	c.solvingLoop = true
+	var ranged *rangeLoop
+	if local, ok := c.info.Defs[s.Binding].(*Local); ok && s.End != nil {
+		ranged = &rangeLoop{binding: local, stores: make(map[Object]map[any]bool)}
+		c.ranges = append(c.ranges, ranged)
+		defer func() { c.ranges = c.ranges[:len(c.ranges)-1] }()
+	}
+	head := entry
 	for {
-		c.forIteration(s, head)
+		c.forIteration(s, head, ranged)
+		if ranged != nil && ranged.stores != nil {
+			entry = c.prepareRangeStores(ranged, entry)
+			if len(ranged.arrays) != 0 {
+				head = entry // restart with E32's per-iteration element state
+				continue
+			}
+		}
 		back := joinOwnership(c.state, c.loop.continues)
 		next := joinOwnership(entry, back)
 		if maps.Equal(head, next) {
@@ -688,9 +701,14 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 		head = next
 	}
 	c.solvingLoop = wasSolving
-	c.forIteration(s, head)
+	c.forIteration(s, head, ranged)
 	c.checkLoopHead(s.Sp, s.Body.Sp, entry, head)
 	c.state = c.join(s.Sp, bodySpan(s.Iter), c.loop.breakAt, head, c.loop.breaks)
+	if ranged != nil {
+		for _, array := range ranged.arrays {
+			delete(c.state, array.key(rangeAlias))
+		}
+	}
 	c.loop = outer
 }
 
@@ -743,9 +761,16 @@ func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipSta
 	return exit
 }
 
-func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState) {
+func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState, ranged *rangeLoop) {
 	c.loop = &ownershipLoop{taskDepth: len(c.tasks), ownerDepth: len(c.owners)}
 	c.state = maps.Clone(head)
+	if ranged != nil {
+		c.loop.rangeBinding = ranged.binding
+		for _, array := range ranged.arrays {
+			array.set(c.state, rangeOther, c.rangeArrayResult(array))
+			array.set(c.state, rangeCurrent, max(array.entry, array.result(head, rangeAlias)))
+		}
+	}
 	c.bind(s.Binding, true)
 	c.block(s.Body)
 }

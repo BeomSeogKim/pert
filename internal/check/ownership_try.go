@@ -258,14 +258,17 @@ func (c *ownershipChecker) clearResultParts(root Object) {
 }
 
 func setPartResult(state ownershipState, part resultPart, status argumentResult) {
-	var flags ownershipFlags
+	state[part] = resultStatus(status)
+}
+
+func resultStatus(status argumentResult) ownershipStatus {
 	switch status {
 	case pendingArgumentResult:
-		flags = ownershipPendingResult
+		return ownershipStatus{flags: ownershipPendingResult}
 	case unknownArgumentResult:
-		flags = ownershipUnknownResult
+		return ownershipStatus{flags: ownershipUnknownResult}
 	}
-	state[part] = ownershipStatus{flags: flags}
+	return ownershipStatus{}
 }
 
 // resultLevel is one part on the way from an owner to a destination,
@@ -453,11 +456,8 @@ func (c *ownershipChecker) storeResultPart(target, value syntax.Expr) bool {
 	return true
 }
 
-// storeDynamicPart records a store through an index that is not a
-// constant: the value goes into some element of the part before that
-// index, so the part holds what it held or the value (E30, E31, S14;
-// T161). It reports false where that part is not tracked.
-func (c *ownershipChecker) storeDynamicPart(target, value syntax.Expr) bool {
+// dynamicResultBase is the part before the first computed index.
+func dynamicResultBase(target syntax.Expr) syntax.Expr {
 	var prefix syntax.Expr
 	for cur := target; ; {
 		switch x := ungroupOwnership(cur).(type) {
@@ -473,10 +473,15 @@ func (c *ownershipChecker) storeDynamicPart(target, value syntax.Expr) bool {
 		}
 		break
 	}
-	if prefix == nil {
-		return false
-	}
-	root, levels, ok := c.fieldPart(prefix)
+	return prefix
+}
+
+// storeDynamicPart records a store through an index that is not a
+// constant: the value goes into some element of the part before that
+// index, so the part holds what it held or the value (E30, E31, S14;
+// T161). It reports false where that part is not tracked.
+func (c *ownershipChecker) storeDynamicPart(target, value syntax.Expr) bool {
+	root, levels, ok := c.fieldPart(dynamicResultBase(target))
 	if !ok {
 		return false
 	}

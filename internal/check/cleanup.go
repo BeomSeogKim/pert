@@ -210,8 +210,8 @@ func (c *ownershipChecker) replace(s *syntax.AssignStmt) {
 			if part, known := c.replacedResult(s.Target); known {
 				// The replaced part's own obligation, when it is known.
 				status = part
-			} else if entry, ok := c.rangeStore(s); ok {
-				status = entry
+			} else if array, indexed := c.rangeStore(s); indexed {
+				status = array.result(c.state, rangeCurrent)
 			}
 			if c.borrowed[c.rootObject(s.Target)] {
 				status = receivedResult(c.info.Types[s.Target])
@@ -505,59 +505,4 @@ func (c *ownershipChecker) endFull(node any, depth int) {
 		}
 	}
 	c.fullTemps = c.fullTemps[:depth]
-}
-
-// rangeLoop is an enclosing integer-range for statement: its binding, the
-// state at its entry and the stores into each root in its body (E32).
-type rangeLoop struct {
-	binding *Local
-	entry   ownershipState
-	stores  map[Object]map[any]bool
-}
-
-// rangeStore gives the obligation an assignment to a[i] overwrites, with i
-// the binding of an enclosing integer-range loop and the assignment the
-// loop body's only store into a's storage: iterations select distinct
-// elements, so the element holds what a held at the loop's entry (E32,
-// E31, I3; T162).
-func (c *ownershipChecker) rangeStore(s *syntax.AssignStmt) (argumentResult, bool) {
-	x, ok := ungroupOwnership(s.Target).(*syntax.IndexExpr)
-	if !ok || x.Index == nil {
-		return 0, false
-	}
-	p, ok := ungroupOwnership(x.Index).(*syntax.PathExpr)
-	if !ok {
-		return 0, false
-	}
-	index, ok := c.info.Uses[p.Path.Segs[len(p.Path.Segs)-1]].(*Local)
-	root := c.rootObject(x.X)
-	if !ok || root == nil || c.borrowed[root] {
-		return 0, false
-	}
-	for _, loop := range c.ranges {
-		if loop.binding != index {
-			continue
-		}
-		stores := loop.stores[root]
-		if _, tracked := loop.entry[root]; !tracked || len(stores) != 1 || !stores[s] {
-			return 0, false
-		}
-		return resultFromState(loop.entry[root]), true
-	}
-	return 0, false
-}
-
-// noteStore records a store into root's storage by node in every
-// enclosing integer-range loop; the loop's fixed-point passes record the
-// whole body before the reporting pass (E32).
-func (c *ownershipChecker) noteStore(root Object, node any) {
-	if root == nil {
-		return
-	}
-	for _, loop := range c.ranges {
-		if loop.stores[root] == nil {
-			loop.stores[root] = make(map[any]bool)
-		}
-		loop.stores[root][node] = true
-	}
 }

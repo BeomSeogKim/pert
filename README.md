@@ -289,9 +289,9 @@ are the evidence for each item.
   `?` operator propagates a `Result`.
 - **Large arrays.** An array of more than 8,192 elements (`[7u8; 70000]`,
   a 1 MiB buffer) lives in memory and is filled in place. Element access,
-  `[..]`, iteration, `len`, and a `read` or `write` argument use that
-  storage. A use of the array as a whole value stays `TOOL.0015` (see
-  below).
+  `[..]`, iteration, `len`, `read` and `write` arguments, and `==` and `!=`
+  on array places use that storage. In these uses, a non-place operand
+  that requires a whole array value gets `TOOL.0015` (see below).
 - **Places.** Assignment and compound assignment to a local, a field, an
   element or a projection of them. A destination of slice type, such as
   `a[..]`, is rejected with `TYPE.0028`; `fill` and element assignment are
