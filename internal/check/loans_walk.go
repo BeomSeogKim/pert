@@ -542,12 +542,17 @@ func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
 	c.loop = loop
 	c.expr(s.Cond, false)
 	exit := c.tails
-	if value, known := ownershipBool(s.Cond); known && value {
-		exit = nil
-	} else if known {
+	if value, known := ownershipBool(s.Cond); known && !value {
+		// G9, G10, S16: the body is checked as unselected code and
+		// reaches neither the head nor the exit.
+		c.unselectedArm(c.tails, func() { c.block(s.Body) })
 		c.tails = nil
+	} else {
+		if known {
+			exit = nil
+		}
+		c.block(s.Body)
 	}
-	c.block(s.Body)
 	for _, tail := range c.tails {
 		c.edge(tail, head)
 	}

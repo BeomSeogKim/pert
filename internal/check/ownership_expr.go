@@ -226,7 +226,13 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 	if value, known := ownershipBool(e.X); known {
 		if value == (e.Op == "&&") {
 			c.expr(e.Y, ownershipRead)
+			return
 		}
+		// G9, G10: an operand the literal does not select is checked as
+		// unselected code; the state after the left operand goes on.
+		live := maps.Clone(c.state)
+		c.shadowArm(true, func() { c.expr(e.Y, ownershipRead) })
+		c.state = live
 		return
 	}
 	skip := maps.Clone(c.state)

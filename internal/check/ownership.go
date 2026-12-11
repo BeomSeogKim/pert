@@ -595,7 +595,8 @@ func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipSta
 	exit := maps.Clone(c.state)
 	if value, known := ownershipBool(s.Cond); known {
 		if !value {
-			c.state = nil
+			// G9, G10, S16: the body is checked as unselected code.
+			c.shadowArm(true, func() { c.block(s.Body) })
 			return exit
 		}
 		exit = nil

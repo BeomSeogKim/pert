@@ -406,7 +406,11 @@ func (c *loanWalk) binary(e *syntax.BinaryExpr) {
 	if value, known := ownershipBool(e.X); known {
 		if value == (e.Op == "&&") {
 			c.expr(e.Y, false)
+			return
 		}
+		// G9, G10: an operand the literal does not select is checked as
+		// unselected code.
+		c.unselectedArm(c.tails, func() { c.expr(e.Y, false) })
 		return
 	}
 	skip := c.tails

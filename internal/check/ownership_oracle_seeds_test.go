@@ -227,5 +227,53 @@ func oracleSeeds() []oracleRow {
 		"const D: bool = true; fn stop() -> never { unreachable(); } fn f() -> never { _ = D && stop(); }")
 	add("R06-16-constant-array-source", "binding", "iteration", next, view, ordinary, "S14,B1,O18",
 		"const A: [u8; 2] = [1, 2]; @export(\"sum\") fn sum() -> u8 { var total = 0u8; for x in A { total += x; } return total; }")
+	// R07-1, G9, G10: the right operand that a literal left operand of
+	// && or || does not select, and the body of a while whose condition
+	// is a literal false, are checked as ordinary code from their entry;
+	// neither their end nor a loop exit they take reaches later code.
+	const uses = sink + "fn see(p: read Pair) { _ = p.x; } fn tr(p: read Pair) -> bool { _ = p.x; return true; } "
+	for _, op := range []struct{ name, left string }{{"false-and", "false &&"}, {"true-or", "true ||"}, {"not-true-and", "!true &&"}} {
+		add("R07-01-"+op.name+"-moved", "binding", "short-circuit", next, flow, "constant-pruned", "G9,G10,I2,O4",
+			uses+"fn f() -> bool { let p = Pair(x: 1u8); sink(move(p)); return "+op.left+" tr(p); }", "OWN.0002")
+		add("R07-01-"+op.name+"-overlap", "binding", "short-circuit", next, view, "constant-pruned", "G9,G10,I5,O12",
+			"fn pr(a: read u8, b: write u8) -> bool { _ = a; b = 1u8; return true; } fn f() -> bool { var u = 0u8; return "+op.left+" pr(u, write u); }", "LOAN.0010")
+	}
+	add("R07-01-false-and-projected-pending", "projected-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,E4,E5,O36",
+		"struct HR { a: Result<u8, u8>, b: u8 } fn f() -> bool { return false && HR(a: Ok(1u8), b: 1u8).b == 1u8; }", "RESULT.0001")
+	add("R07-01-false-and-mixed-arms", "fresh-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,E4,O37",
+		"fn see(x: read Option<Result<u8, u8>>) -> bool { _ = x; return true; } fn f(flag: bool, x: read Option<Result<u8, u8>>) -> bool { return false && see(if flag { x } else { Some(Ok(1u8)) }); }", "RESULT.0001")
+	for _, op := range []struct{ name, left string }{{"false-and", "false &&"}, {"true-or", "true ||"}} {
+		// Stage-0 fence (T104): a projection from a call result holding an
+		// Option<Result> answers TOOL.0015, in unselected code as well.
+		add("R07-01-"+op.name+"-projected-fence", "projected-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,O36",
+			"struct H { a: Option<Result<u8, u8>>, b: u8 } fn mkh() -> H { return H(a: None, b: 1u8); } fn f() -> bool { return "+op.left+" mkh().b == 1u8; }", "TOOL.0015")
+	}
+	add("R07-01-false-and-break-stays", "binding", "short-circuit", "break", flow, "constant-pruned", "G10,S16,O6",
+		uses+"fn f(flag: bool) { var p = Pair(x: 1u8); while flag { sink(move(p)); _ = false && (if flag { break } else { true }); p = Pair(x: 2u8); } see(p); }")
+	add("R07-01-false-and-continue-stays", "binding", "short-circuit", "continue", flow, "constant-pruned", "G10,S16,O6",
+		uses+"fn f(flag: bool) { var p = Pair(x: 1u8); while flag { sink(move(p)); _ = false && (if flag { continue } else { true }); p = Pair(x: 2u8); } see(p); }")
+	for _, cond := range []struct{ name, cond string }{{"false", "false"}, {"not-true", "!true"}} {
+		add("R07-01-while-"+cond.name+"-moved", "binding", "while-body", next, flow, "constant-pruned", "G9,G10,O4",
+			uses+"fn f() { let p = Pair(x: 1u8); while "+cond.cond+" { sink(move(p)); see(p); } }", "OWN.0002")
+	}
+	add("R07-01-while-false-overlap", "binding", "while-body", next, view, "constant-pruned", "G9,G10,I5,O12",
+		overlap+"fn f() { var u = 0u8; while false { pair(u, write u); } }", "LOAN.0010")
+	for _, edge := range []string{next, "break", "continue"} {
+		exit := map[string]string{next: "", "break": " break;", "continue": " continue;"}[edge]
+		add("R07-01-while-false-"+edge+"-stays", "binding", "while-body", edge, flow, "constant-pruned", "G10,S13,S16,O6",
+			uses+"fn f() { let p = Pair(x: 1u8); while false { sink(move(p));"+exit+" } see(p); }")
+	}
+	// R07-2: does a loan live after unselected code stay live inside it?
+	// The isolated reading (T104) accepts; the literal one rejects.
+	for _, tc := range []struct{ name, src string }{
+		{"if", "fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; if false { a[0usize] = 9u8; } return v[0usize]; }"},
+		{"short-circuit", "fn wr(a: write [u8; 2]) -> bool { a[0usize] = 1u8; return true; } fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; _ = false && wr(write a); return v[0usize]; }"},
+	} {
+		add("R07-02-live-into-unselected-"+tc.name, "element", tc.name, next, view, "constant-pruned", "G10,O21,I2", tc.src)
+		rows[len(rows)-1].vote = "G10: is a loan that is live after unselected code live inside it (literal reading: LOAN.0001; isolated reading: accept)?"
+	}
+	add("R07-02-unselected-continuation", "binding", "short-circuit", next, flow, "constant-pruned", "G10,O4,I2",
+		uses+"fn tk(p: Pair) -> bool { _ = p.x; return true; } fn f() -> bool { let p = Pair(x: 1u8); return false && tk(move(p)) && tk(move(p)); }")
+	rows[len(rows)-1].vote = "G10: does the end of an unselected operand reach the code a true value would reach (literal reading: OWN.0002; isolated reading: accept)?"
 	return rows
 }
