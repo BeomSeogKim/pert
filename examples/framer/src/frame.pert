@@ -1,0 +1,332 @@
+// A batch carries one data frame followed by one heartbeat. Each frame has
+// a four-byte big-endian payload length, a kind byte, then the payload.
+
+const CAPACITY: usize = 16384;
+
+const HEADER_SIZE: usize = 5;
+
+const DATA_TAG: u8 = 1;
+
+const HEARTBEAT_TAG: u8 = if target::os == target::Os::Macos { 2 } else { 3 };
+
+const HEARTBEAT_NAME: View<Text> = if target::os == target::Os::Macos { "darwin-heartbeat" } else {
+    "heartbeat"
+};
+
+const KIND_NAMES: [
+    View<Text>;
+    if checked_enum<Kind>(HEARTBEAT_TAG) == Some(Kind::Heartbeat) { 2 } else { 1 }
+] = ["data", HEARTBEAT_NAME];
+
+const PRIORITY_WEIGHTS: [u8; 3] = [1, 2, 4];
+
+@repr(u8)
+pub enum Kind {
+    Data = DATA_TAG,
+    Heartbeat = HEARTBEAT_TAG
+}
+
+pub fn kind_name(kind: Kind) -> View<Text> from static {
+    return match kind { Kind::Data => KIND_NAMES[0], Kind::Heartbeat => KIND_NAMES[1] };
+}
+
+pub struct ReceiveBuffer {
+    bytes: [u8; CAPACITY],
+    used: usize
+}
+
+pub enum FrameError {
+    Truncated,
+    Oversized,
+    WrongKind,
+    TrailingBytes
+}
+
+pub enum PayloadError {
+    MissingPriority,
+    BadPriority,
+    HeartbeatPayload
+}
+
+pub enum BatchError {
+    Frame(FrameError),
+    Payload(PayloadError),
+    ThreadUnavailable
+}
+
+pub enum Receipt {
+    Accepted(ReceiveBuffer, u8),
+    Rejected(ReceiveBuffer, BatchError)
+}
+
+enum Job {
+    Data(u32),
+    Heartbeat
+}
+
+struct FrameSpan {
+    bytes: View<Bytes>
+}
+
+// Handoff from a transport that has assembled one batch.
+pub fn receive(src: read Bytes) -> Result<ReceiveBuffer, FrameError> {
+    if len(src) > CAPACITY {
+        return Err(FrameError::Oversized);
+    }
+    var bytes = [0u8; CAPACITY];
+    for i in 0usize..len(src) {
+        bytes[i] = src[i];
+    }
+    return Ok(ReceiveBuffer(bytes: move(bytes), used: len(src)));
+}
+
+fn frame_end(src: read Bytes, limit: u32) -> Result<usize, FrameError> {
+    let length = match load_be<u32>(src, 0) {
+        Ok(n) => n,
+        Err(_) => return Err(FrameError::Truncated)
+    };
+    if length > limit {
+        return Err(FrameError::Oversized);
+    }
+    return match checked_add(HEADER_SIZE, convert<usize>(length)) {
+        Some(end) => Ok(end),
+        None => Err(FrameError::Oversized)
+    };
+}
+
+// Priority is a wire index. Check the range on a temporary copy, then read
+// the validated index from the constant table.
+fn priority_weight(payload: read Bytes) -> Result<u8, PayloadError> {
+    if len(payload) == 0 {
+        return Err(PayloadError::MissingPriority);
+    }
+    let priority = convert<usize>(payload[0]);
+    return match checked_slice(copy(PRIORITY_WEIGHTS), priority, priority + 1) {
+        Some(_) => Ok(PRIORITY_WEIGHTS[priority]),
+        None => Err(PayloadError::BadPriority)
+    };
+}
+
+// The outer result describes framing. The inner result describes the payload.
+fn validate_half(part: read Slice<FrameSpan>, job: Job)
+    -> Result<Result<u8, PayloadError>, FrameError> {
+    let src = part[0].bytes;
+    let limit = match job { Job::Data(limit) => limit, Job::Heartbeat => 0xffffffffu32 };
+    let end = frame_end(src, limit)?;
+    let payload = match checked_slice(src, HEADER_SIZE, end) {
+        Some(bytes) => bytes,
+        None => return Err(FrameError::Truncated)
+    };
+    if end != len(src) {
+        return Err(FrameError::TrailingBytes);
+    }
+    let kind = match checked_enum<Kind>(src[HEADER_SIZE - 1]) {
+        Some(value) => value,
+        None => return Err(FrameError::WrongKind)
+    };
+    match job {
+        Job::Data(_) => {
+            if kind != Kind::Data {
+                return Err(FrameError::WrongKind);
+            }
+            return Ok(priority_weight(payload));
+        },
+        Job::Heartbeat => {
+            if kind != Kind::Heartbeat {
+                return Err(FrameError::WrongKind);
+            }
+            if len(payload) != 0 {
+                return Ok(Err(PayloadError::HeartbeatPayload));
+            }
+            return Ok(Ok(0u8));
+        }
+    }
+}
+
+fn batch_result(result: Result<Result<u8, PayloadError>, FrameError>) -> Result<u8, BatchError> {
+    return match move(result) {
+        Ok(payload) =>
+            match move(payload) {
+                Ok(weight) => Ok(weight),
+                Err(error) => Err(BatchError::Payload(error))
+            },
+        Err(error) => Err(BatchError::Frame(error))
+    };
+}
+
+fn validate_frames(threads: read Threads, src: read Bytes, limit: u32) -> Result<u8, BatchError> {
+    let boundary = match frame_end(src, limit) {
+        Ok(end) => end,
+        Err(error) => return Err(BatchError::Frame(error))
+    };
+    let first_frame = match checked_slice(src, 0, boundary) {
+        Some(frame) => frame,
+        None => return Err(BatchError::Frame(FrameError::Truncated))
+    };
+    let second_frame = match checked_slice(src, boundary, len(src)) {
+        Some(frame) => frame,
+        None => unreachable()
+    };
+    var frames = [FrameSpan(bytes: first_frame), FrameSpan(bytes: first_frame)];
+    split_write(write frames[..], 1) as left, right {
+        thread::spawn(threads, validate_half(left, Job::Data(limit))) as data {
+            right[0] = FrameSpan(bytes: second_frame);
+            thread::spawn(threads, validate_half(right, Job::Heartbeat)) as heartbeat {
+                // Drain both workers even when the first frame fails.
+                let heartbeat_error = match batch_result(thread::join(move(heartbeat))) {
+                    Ok(_) => None,
+                    Err(error) => Some(move(error))
+                };
+                let weight = batch_result(thread::join(move(data)))?;
+                return match move(heartbeat_error) {
+                    Some(error) => Err(move(error)),
+                    None => Ok(weight)
+                };
+            } else (_) {
+                match batch_result(thread::join(move(data))) {
+                    Ok(_) => {},
+                    Err(_) => {}
+                }
+                return Err(BatchError::ThreadUnavailable);
+            }
+        } else (_) {
+            return Err(BatchError::ThreadUnavailable);
+        }
+    } else {
+        unreachable();
+    }
+}
+
+pub fn validate_received(threads: read Threads, buffer: ReceiveBuffer, limit: u32) -> Receipt {
+    let bytes = match checked_slice(buffer.bytes, 0, buffer.used) {
+        Some(view) => view,
+        None => unreachable()
+    };
+    return match validate_frames(threads, bytes, limit) {
+        Ok(weight) => Receipt::Accepted(move(buffer), weight),
+        Err(error) => Receipt::Rejected(move(buffer), move(error))
+    };
+}
+
+@test
+fn accepts_pair_and_returns_buffer(threads: read Threads) {
+    var batch = [0u8; CAPACITY];
+    // A 16,374-byte payload leaves exactly enough room for both headers.
+    batch[2] = 0x3fu8;
+    batch[3] = 0xf6u8;
+    batch[4] = DATA_TAG;
+    batch[5] = 2u8;
+    batch[CAPACITY - HEADER_SIZE - 1] = 42u8;
+    batch[CAPACITY - 1] = HEARTBEAT_TAG;
+    let buffer = match receive(batch[..]) { Ok(value) => move(value), Err(_) => unreachable() };
+    match validate_received(threads, move(buffer), 16374u32) {
+        Receipt::Accepted(returned, weight) => {
+            assert_eq(returned.used, CAPACITY);
+            assert_eq(returned.bytes[CAPACITY - HEADER_SIZE - 1], 42u8);
+            assert_eq(returned.bytes[CAPACITY - 1], HEARTBEAT_TAG);
+            assert_eq(weight, 4u8);
+        },
+        Receipt::Rejected(_, _) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn rejects_batch_larger_than_receive_buffer() {
+    let batch = [0u8; CAPACITY + 1];
+    match receive(batch[..]) {
+        Err(error) => {
+            assert_eq(error, FrameError::Oversized);
+        },
+        Ok(_) => {
+            assert(false);
+        }
+    }
+}
+
+fn expect_batch_error(result: Result<u8, BatchError>, expected: read BatchError) {
+    match result {
+        Err(error) => {
+            assert_eq(error, expected);
+        },
+        Ok(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn rejects_oversized_frame(threads: read Threads) {
+    let batch = [0u8, 0, 0, 2, DATA_TAG, 1, 42, 0, 0, 0, 0, HEARTBEAT_TAG];
+    expect_batch_error(
+        validate_frames(threads, batch[..], 1),
+        BatchError::Frame(FrameError::Oversized)
+    );
+}
+
+@test
+fn rejects_short_second_payload(threads: read Threads) {
+    let batch = [0u8, 0, 0, 1, DATA_TAG, 0, 0, 0, 0, 1, HEARTBEAT_TAG];
+    expect_batch_error(
+        validate_frames(threads, batch[..], 1),
+        BatchError::Frame(FrameError::Truncated)
+    );
+}
+
+@test
+fn rejects_bad_priority_and_returns_buffer(threads: read Threads) {
+    let batch = [0u8, 0, 0, 1, DATA_TAG, 3, 0, 0, 0, 0, HEARTBEAT_TAG];
+    let buffer = match receive(batch[..]) { Ok(value) => move(value), Err(_) => unreachable() };
+    match validate_received(threads, move(buffer), 1) {
+        Receipt::Rejected(returned, error) => {
+            assert_eq(returned.used, len(batch));
+            assert_eq(returned.bytes[5], 3u8);
+            assert_eq(error, BatchError::Payload(PayloadError::BadPriority));
+        },
+        Receipt::Accepted(_, _) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn rejects_nonempty_heartbeat(threads: read Threads) {
+    let batch = [0u8, 0, 0, 1, DATA_TAG, 0, 0, 0, 0, 1, HEARTBEAT_TAG, 42];
+    expect_batch_error(
+        validate_frames(threads, batch[..], 1),
+        BatchError::Payload(PayloadError::HeartbeatPayload)
+    );
+}
+
+@test
+fn rejects_a_third_frame(threads: read Threads) {
+    let batch = [0u8, 0, 0, 1, DATA_TAG, 0, 0, 0, 0, 0, HEARTBEAT_TAG, 0, 0, 0, 0, HEARTBEAT_TAG];
+    expect_batch_error(
+        validate_frames(threads, batch[..], 1),
+        BatchError::Frame(FrameError::TrailingBytes)
+    );
+}
+
+@test
+fn rejects_wrong_kind_in_data_lane(threads: read Threads) {
+    let batch = [0u8, 0, 0, 1, HEARTBEAT_TAG, 0, 0, 0, 0, 0, HEARTBEAT_TAG];
+    expect_batch_error(
+        validate_frames(threads, batch[..], 1),
+        BatchError::Frame(FrameError::WrongKind)
+    );
+}
+
+@test
+fn uses_the_target_kind_table() {
+    assert(equal_text(kind_name(Kind::Data), "data"));
+    if target::os == target::Os::Macos {
+        assert_eq(checked_enum<Kind>(2u8), Some(Kind::Heartbeat));
+        assert_eq(checked_enum<Kind>(3u8), None);
+        assert(equal_text(kind_name(Kind::Heartbeat), "darwin-heartbeat"));
+    } else {
+        assert_eq(checked_enum<Kind>(3u8), Some(Kind::Heartbeat));
+        assert_eq(checked_enum<Kind>(2u8), None);
+        assert(equal_text(kind_name(Kind::Heartbeat), "heartbeat"));
+    }
+}

@@ -11,6 +11,7 @@ example cannot drift from the compiler.
 | Example | Shows |
 | --- | --- |
 | [`decoder`](decoder/README.md) | A bounded, non-allocating decoder: `Result`, `?`, checked arithmetic, a returned view |
+| [`framer`](framer/README.md) | A batch decoder with a moved receive buffer, scoped workers over frame views, nested `Result` and target-specific frame kinds |
 | [`ring`](ring/README.md) | A ring buffer: a struct with an array field, `write` parameters, field and element assignment, iteration |
 | [`callback`](callback/README.md) | C-callable exports, one taking a C callback; function values; a C harness |
 | [`threads`](threads/README.md) | Scoped threads over the two halves of one array: `split_write`, `thread::spawn`, `thread::join` |
