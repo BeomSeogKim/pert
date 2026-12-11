@@ -15,7 +15,7 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	p := newBodyPatterns(subject)
 	allEnd := len(e.Arms) != 0
 	for i, arm := range e.Arms {
-		c.pattern(p, arm.Pats, arm.Sp, i == len(e.Arms)-1)
+		c.pattern(p, arm.Pats, i == len(e.Arms)-1)
 		if !c.block(arm.Body) {
 			allEnd = false
 		}
@@ -29,7 +29,7 @@ func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type) types.Type
 	p := newBodyPatterns(subject)
 	arms := make([]syntax.Expr, 0, len(e.Arms))
 	for i, arm := range e.Arms {
-		c.pattern(p, arm.Pats, arm.Sp, i == len(e.Arms)-1)
+		c.pattern(p, arm.Pats, i == len(e.Arms)-1)
 		arms = append(arms, arm.Value)
 	}
 	c.coverage(p, e.Sp)
@@ -69,37 +69,9 @@ func (p *bodyPatterns) isEnum() bool {
 	return false
 }
 
-func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, sp source.Span, last bool) {
+func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool) {
 	if len(pats) != 1 {
-		// Y15, S17: every alternative of a shared arm is a variant pattern.
-		// A shared arm of variants (Y14) is not supported in stage 0.
-		variants := true
-		for _, pat := range pats {
-			var at source.Span
-			switch pat := pat.(type) {
-			case *syntax.VariantPat:
-				continue
-			case *syntax.WildPat:
-				at = pat.Sp
-			case *syntax.LitPat:
-				at = pat.Sp
-			case *syntax.UnitPat:
-				at = pat.Sp
-			}
-			c.report("TYPE.0026", at, "shared-arm alternative is not a variant pattern")
-			variants = false
-		}
-		if variants {
-			c.unsupported(sp, "shared match arm")
-		}
-		p.bad = true
-		for _, pat := range pats {
-			if v, ok := pat.(*syntax.VariantPat); ok {
-				for _, id := range v.Bindings {
-					c.setLocal(id, invalid)
-				}
-			}
-		}
+		c.sharedPattern(p, pats)
 		return
 	}
 
@@ -118,36 +90,10 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, sp source.
 		return
 	case *syntax.VariantPat:
 		at = pat.Sp
-		// S16: a head that resolves to no variant (a constant, a type, a
-		// function) is TYPE.0023; one without a binding is NAME.0001.
-		obj := c.use(pat.Head)
-		v, _ := obj.(*VariantObj)
-		if obj != nil && v == nil {
-			c.report("TYPE.0023", pat.Sp, "pattern head names no variant")
-		} else if v != nil && multiPayload(v) {
-			c.unsupported(pat.Sp, "pattern with multiple payloads")
-		} else if p.subject != invalid && p.subject != bodyNever && v != nil {
-			payload, same := variantPayload(v, p.subject)
-			if !same || len(pat.Bindings) != variantArity(v) {
-				c.report("TYPE.0023", pat.Sp, "variant does not match the subject type or payload arity")
-			} else {
-				key = v.Name()
-				for _, id := range pat.Bindings {
-					c.setLocal(id, payload)
-					if o, ok := c.info.Defs[id].(*Local); ok && !o.Used {
-						message := fmt.Sprintf("named payload binding %q is unused", id.Name)
-						if newBodyPatterns(payload).isEnum() {
-							message += "; a payload position does not take a variant"
-						}
-						c.report("TYPE.0025", id.Sp, message)
-					}
-				}
-			}
-		}
-		if key == "" {
-			for _, id := range pat.Bindings {
-				c.setLocal(id, invalid)
-			}
+		var payload types.Type
+		key, payload = c.variantPattern(p.subject, pat)
+		for _, id := range pat.Bindings {
+			c.patternBinding(id, payload)
 		}
 	case *syntax.LitPat:
 		at = pat.Sp
@@ -171,6 +117,100 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, sp source.
 	case *syntax.UnitPat:
 		c.unsupported(pat.Sp, "unit pattern")
 	}
+	c.recordPattern(p, key, at)
+}
+
+// Y14, Y15, S17: each alternative contributes to coverage. The one payload
+// that stage 0 supports has the same F1 mode in every alternative once its
+// type agrees, because all alternatives inspect or own the same subject.
+func (c *bodyChecker) sharedPattern(p *bodyPatterns, pats []syntax.Pattern) {
+	var first *syntax.Ident
+	var firstType types.Type
+	valid, haveVariant := true, false
+	for _, pat := range pats {
+		v, ok := pat.(*syntax.VariantPat)
+		if !ok {
+			var at source.Span
+			switch pat := pat.(type) {
+			case *syntax.WildPat:
+				at = pat.Sp
+			case *syntax.LitPat:
+				at = pat.Sp
+			case *syntax.UnitPat:
+				at = pat.Sp
+			}
+			c.report("TYPE.0026", at, "shared-arm alternative is not a variant pattern")
+			valid = false
+			continue
+		}
+		key, payload := c.variantPattern(p.subject, v)
+		c.recordPattern(p, key, v.Sp)
+		if key == "" {
+			valid = false
+			continue
+		}
+		var binding *syntax.Ident
+		if len(v.Bindings) == 1 && v.Bindings[0].Name != "_" {
+			binding = v.Bindings[0]
+		}
+		if !haveVariant {
+			first, firstType = binding, payload
+			haveVariant = true
+		} else if (first == nil) != (binding == nil) || first != nil &&
+			(first.Name != binding.Name || !types.Identical(firstType, payload)) {
+			c.report("TYPE.0026", v.Sp, "shared-arm alternatives must bind the same names with the same types and ownership modes")
+			valid = false
+		}
+	}
+	if valid {
+		if first != nil {
+			c.patternBinding(first, firstType)
+		}
+		return
+	}
+	p.bad = true
+	for _, pat := range pats {
+		if v, ok := pat.(*syntax.VariantPat); ok {
+			for _, id := range v.Bindings {
+				c.setLocal(id, invalid)
+			}
+		}
+	}
+}
+
+// S16: a head that resolves to no variant is TYPE.0023; one without a
+// binding is NAME.0001 from Resolve.
+func (c *bodyChecker) variantPattern(subject types.Type, pat *syntax.VariantPat) (string, types.Type) {
+	obj := c.use(pat.Head)
+	v, _ := obj.(*VariantObj)
+	switch {
+	case obj != nil && v == nil:
+		c.report("TYPE.0023", pat.Sp, "pattern head names no variant")
+	case v != nil && multiPayload(v):
+		c.unsupported(pat.Sp, "pattern with multiple payloads")
+	case subject != invalid && subject != bodyNever && v != nil:
+		payload, same := variantPayload(v, subject)
+		if same && len(pat.Bindings) == variantArity(v) {
+			return v.Name(), payload
+		}
+		c.report("TYPE.0023", pat.Sp, "variant does not match the subject type or payload arity")
+	}
+	return "", invalid
+}
+
+// F12: the arm shares one local per name, so report an unused name once.
+func (c *bodyChecker) patternBinding(id *syntax.Ident, payload types.Type) {
+	c.setLocal(id, payload)
+	if o, ok := c.info.Defs[id].(*Local); ok && !o.Used && payload != invalid {
+		message := fmt.Sprintf("named payload binding %q is unused", id.Name)
+		if newBodyPatterns(payload).isEnum() {
+			message += "; a payload position does not take a variant"
+		}
+		c.report("TYPE.0025", id.Sp, message)
+	}
+}
+
+func (c *bodyChecker) recordPattern(p *bodyPatterns, key string, at source.Span) {
 	if key == "" {
 		p.bad = true
 		return

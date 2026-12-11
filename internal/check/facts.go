@@ -356,6 +356,7 @@ func (b *factBuilder) stmt(stmt syntax.Stmt) {
 		b.block(s.Body)
 	case *syntax.MatchStmt:
 		b.expr(s.Subject)
+		// S17, P11: a shared arm contributes the rows of its body once.
 		for _, arm := range s.Arms {
 			if !b.excluded[arm] {
 				b.block(arm.Body)
@@ -409,6 +410,7 @@ func (b *factBuilder) expr(expr syntax.Expr) {
 	case *syntax.SelectExpr:
 		b.expr(e.X)
 	case *syntax.TryExpr:
+		// E2, E3, P11: propagation contributes only the operand's calls.
 		b.expr(e.X)
 	case *syntax.ParenExpr:
 		b.expr(e.X)
@@ -432,6 +434,7 @@ func (b *factBuilder) expr(expr syntax.Expr) {
 		}
 	case *syntax.MatchExpr:
 		b.expr(e.Subject)
+		// S17, P11: alternatives share one body and its sites.
 		for _, arm := range e.Arms {
 			if !b.excluded[arm] {
 				b.expr(arm.Value)

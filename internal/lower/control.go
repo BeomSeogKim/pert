@@ -44,13 +44,20 @@ func (b *builder) stmt(s syntax.Stmt) {
 		if !b.live() {
 			return
 		}
-		b.ifArms(cond, nil, func() *ir.Value {
-			b.stmts(s.Then)
-			return nil
-		}, func() *ir.Value {
+		switch {
+		case b.excluded(s.Then):
 			b.stmt(s.Else)
-			return nil
-		})
+		case b.program.TargetElseExcluded(b.target.ID, s):
+			b.stmts(s.Then)
+		default:
+			b.ifArms(cond, nil, func() *ir.Value {
+				b.stmts(s.Then)
+				return nil
+			}, func() *ir.Value {
+				b.stmt(s.Else)
+				return nil
+			})
+		}
 	case *syntax.MatchStmt:
 		b.matchStmt(s)
 	case *syntax.ForStmt:
@@ -79,6 +86,30 @@ func (b *builder) returnValue(e syntax.Expr) {
 		}
 		b.end(&ir.Return{Value: v})
 	}
+}
+
+// E2, E7, I1, I2, O22: evaluate the Result once and transfer only the
+// selected payload. The supported types have no implicit cleanup (O34).
+func (b *builder) tryExpr(e *syntax.TryExpr) *ir.Value {
+	x := b.expr(e.X)
+	if !b.live() {
+		return nil
+	}
+	operand, okType := x.Type.(*types.Result)
+	if !okType {
+		b.err = fmt.Errorf("%s: lowering: propagation operand has type %s, want Result", e.Sp.At(), x.Type)
+		return nil
+	}
+	const ok, failed = 0, 1 // T22: Ok, Err
+	tag := b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{x}}, size, e.Sp)
+	success, failure := b.block(), b.block()
+	b.end(&ir.Switch{Value: tag, Values: []uint64{ok, failed}, Cases: []*ir.Block{success, failure}})
+	b.current = failure
+	err := b.emit(ir.Op{Kind: ir.VariantPayload, Variant: failed, Args: []*ir.Value{x}}, operand.Err, e.Sp)
+	result := b.emit(ir.Op{Kind: ir.MakeVariant, Variant: failed, Args: []*ir.Value{err}}, b.fn.Result, e.Sp)
+	b.end(&ir.Return{Value: result})
+	b.current = success
+	return b.emit(ir.Op{Kind: ir.VariantPayload, Variant: ok, Args: []*ir.Value{x}}, operand.Ok, e.Sp)
 }
 
 // I3, I6: resolve the destination slot and its field path before
@@ -147,6 +178,12 @@ func (b *builder) ifExpr(e *syntax.IfExpr, t types.Type) *ir.Value {
 	if !b.live() {
 		return nil
 	}
+	if b.excluded(e.Then) {
+		return b.expr(e.Else)
+	}
+	if b.excluded(e.Else) {
+		return b.expr(e.Then)
+	}
 	return b.ifArms(cond, t, func() *ir.Value { return b.expr(e.Then) },
 		func() *ir.Value { return b.expr(e.Else) })
 }
@@ -192,6 +229,9 @@ func (b *builder) enterJoin(join *ir.Block) *ir.Value {
 
 func (b *builder) matchExpr(e *syntax.MatchExpr, t types.Type) *ir.Value {
 	return b.match(e.Subject, t, e.Sp, len(e.Arms), func(i int) []syntax.Pattern {
+		if b.excluded(e.Arms[i]) {
+			return nil
+		}
 		return e.Arms[i].Pats
 	}, func(i int) *ir.Value {
 		return b.expr(e.Arms[i].Value)
@@ -200,6 +240,9 @@ func (b *builder) matchExpr(e *syntax.MatchExpr, t types.Type) *ir.Value {
 
 func (b *builder) matchStmt(s *syntax.MatchStmt) {
 	b.match(s.Subject, nil, s.Sp, len(s.Arms), func(i int) []syntax.Pattern {
+		if b.excluded(s.Arms[i]) {
+			return nil
+		}
 		return s.Arms[i].Pats
 	}, func(i int) *ir.Value {
 		b.stmts(s.Arms[i].Body)
@@ -207,8 +250,8 @@ func (b *builder) matchStmt(s *syntax.MatchStmt) {
 	})
 }
 
-// I1, I2, S16: evaluate the subject once. Switch edges are parameterless;
-// any payload is extracted inside the selected arm before its body.
+// I1, I2, S16, G10: evaluate the subject once and lower the reachable arms.
+// Switch edges are parameterless; each selected alternative extracts its payload.
 func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	pats func(int) []syntax.Pattern, arm func(int) *ir.Value) *ir.Value {
 	subject := b.expr(expr)
@@ -228,55 +271,108 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	var join *ir.Block
 	for i := 0; i < n; i++ {
 		p := pats(i)
-		if len(p) != 1 {
-			b.unsupported(site, "shared match arm")
-			return nil
+		if len(p) == 0 {
+			continue
 		}
 		b.current = b.block()
-		switch p := p[0].(type) {
-		case *syntax.WildPat:
-			dispatch.Default = b.current
-		case *syntax.LitPat:
-			var key uint64
-			if p.Lit.Kind == "int" {
-				n, _ := lit.Int(p.Lit.Text)
-				key = n.Uint64()
-				if p.Neg {
-					key = -key
-				}
-			} else if p.Lit.Text == "true" {
-				key = 1
-			}
-			dispatch.Values = append(dispatch.Values, key)
-			dispatch.Cases = append(dispatch.Cases, b.current)
-		case *syntax.VariantPat:
-			v, ok := b.use(p.Head).(*check.VariantObj)
-			if !ok {
-				// S16, D22: Bodies rejects a head that names no variant, so
-				// one reaching lowering is an internal failure, not a panic.
-				b.err = fmt.Errorf("%s: lowering: pattern head names no variant", p.Sp.At())
-				return nil
-			}
-			dispatch.Values = append(dispatch.Values, uint64(v.Variant.Index))
-			dispatch.Cases = append(dispatch.Cases, b.current)
-			for _, id := range p.Bindings {
-				if id.Name == "_" {
-					continue
-				}
-				payload := b.emit(ir.Op{Kind: ir.VariantPayload, Variant: v.Variant.Index,
-					Args: []*ir.Value{subject}}, b.info.Defs[id].(*check.Local).Type, p.Sp)
-				b.bind(id, payload, id.Sp)
-			}
-		default:
-			b.unsupported(site, "match pattern %T", p)
-			return nil
+		if len(p) > 1 {
+			b.sharedArm(subject, dispatch, p)
+		} else {
+			b.singleArm(subject, dispatch, p[0], site)
 		}
-		join = b.join(join, t, arm(i))
 		if b.err != nil {
 			return nil
 		}
+		value := arm(i)
+		if b.err != nil {
+			return nil
+		}
+		// G10: an excluded arm's type error may have invalidated the
+		// target-neutral match type. Only the selected value reaches here.
+		if t == types.Typ[types.Invalid] && value != nil {
+			t = value.Type
+		}
+		join = b.join(join, t, value)
 	}
 	return b.enterJoin(join)
+}
+
+func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.Pattern, site source.Span) {
+	switch p := pat.(type) {
+	case *syntax.WildPat:
+		dispatch.Default = b.current
+	case *syntax.LitPat:
+		var key uint64
+		if p.Lit.Kind == "int" {
+			n, _ := lit.Int(p.Lit.Text)
+			key = n.Uint64()
+			if p.Neg {
+				key = -key
+			}
+		} else if p.Lit.Text == "true" {
+			key = 1
+		}
+		dispatch.Values = append(dispatch.Values, key)
+		dispatch.Cases = append(dispatch.Cases, b.current)
+	case *syntax.VariantPat:
+		values := b.variantArm(subject, dispatch, p)
+		for _, id := range p.Bindings {
+			if value := values[b.info.Defs[id]]; value != nil {
+				b.bind(id, value, id.Sp)
+			}
+		}
+	default:
+		b.unsupported(site, "match pattern %T", p)
+	}
+}
+
+func (b *builder) variantArm(subject *ir.Value, dispatch *ir.Switch, p *syntax.VariantPat) map[check.Object]*ir.Value {
+	v, ok := b.use(p.Head).(*check.VariantObj)
+	if !ok {
+		// S16, D22: this head should have been rejected during checking.
+		b.err = fmt.Errorf("%s: lowering: pattern head names no variant", p.Sp.At())
+		return nil
+	}
+	dispatch.Values = append(dispatch.Values, uint64(v.Variant.Index))
+	dispatch.Cases = append(dispatch.Cases, b.current)
+	values := make(map[check.Object]*ir.Value)
+	for _, id := range p.Bindings {
+		if id.Name != "_" {
+			obj := b.info.Defs[id].(*check.Local)
+			values[obj] = b.emit(ir.Op{Kind: ir.VariantPayload, Variant: v.Variant.Index,
+				Args: []*ir.Value{subject}}, obj.Type, p.Sp)
+		}
+	}
+	return values
+}
+
+// S17, Y14, I2, I7: each alternative extracts its active payload before
+// transferring the agreed bindings to the one shared body.
+func (b *builder) sharedArm(subject *ir.Value, dispatch *ir.Switch, pats []syntax.Pattern) {
+	var ids []*syntax.Ident
+	body := b.current
+	for _, id := range pats[0].(*syntax.VariantPat).Bindings {
+		if id.Name != "_" {
+			ids = append(ids, id)
+			body.Params = append(body.Params, b.value(b.info.Defs[id].(*check.Local).Type))
+		}
+	}
+	for _, pat := range pats {
+		b.current = b.block()
+		values := b.variantArm(subject, dispatch, pat.(*syntax.VariantPat))
+		if b.err != nil {
+			return
+		}
+		jump := &ir.Jump{To: body}
+		for _, id := range ids {
+			jump.Args = append(jump.Args, values[b.info.Defs[id]])
+		}
+		b.end(jump)
+	}
+	b.current = body
+	for i, id := range ids {
+		b.bind(id, body.Params[i], id.Sp)
+	}
 }
 
 type loop struct {

@@ -57,6 +57,8 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 		return result
 	case *syntax.MatchExpr:
 		return c.matchExpr(e, want)
+	case *syntax.TryExpr:
+		return c.tryExpr(e, want)
 	case *syntax.MoveExpr:
 		return c.moveExpr(e, want)
 	case *syntax.LayoutExpr:
@@ -72,6 +74,67 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 	default:
 		return c.unsupported(bodySpan(e), "expression form")
 	}
+}
+
+type inferredTryOK struct{}
+
+func (inferredTryOK) String() string { return "_" }
+
+// E2, E3, E6: propagation unwraps Result only and forwards an unchanged E.
+// O19: view provenance is checked separately on the returning edge.
+func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
+	result, returnsResult := c.result.(*types.Result)
+	var operandContext types.Type
+	if returnsResult {
+		if want == nil {
+			want = inferredTryOK{} // contextual E is known before Ok is inferred
+		}
+		operandContext = c.tryOperandContext(e.X, want, result.Err)
+	}
+	operand := c.expr(e.X, operandContext)
+	if operand == invalid || c.result == invalid {
+		return invalid
+	}
+	if !returnsResult {
+		c.report("RESULT.0002", e.Sp, "propagation requires an enclosing function returning Result")
+		return invalid
+	}
+	if operand == bodyNever {
+		return bodyNever
+	}
+	value, ok := operand.(*types.Result)
+	if !ok {
+		c.report("RESULT.0002", e.Sp, "propagation requires a Result operand")
+		return invalid
+	}
+	if !bodyCompatible(result.Err, value.Err) {
+		c.report("RESULT.0003", e.Sp, fmt.Sprintf("propagation requires error type %s, found %s", result.Err, value.Err))
+		return invalid
+	}
+	// O34: stage 0 has no executable form for values bearing cleanup.
+	if ownershipContains(value, ownershipCleanupType, make(map[*types.TypeName]bool)) {
+		return c.unsupported(e.Sp, "propagation of a Result with a cleanup-bearing payload")
+	}
+	return value.Ok
+}
+
+// T2, T22, E2: use an operand's type when it is already fixed. Otherwise
+// supply the missing constructor arguments without coercing either payload.
+func (c *bodyChecker) tryOperandContext(e syntax.Expr, success, failure types.Type) *types.Result {
+	if result, ok := c.hint(e).(*types.Result); ok {
+		return result
+	}
+	if call, ok := ungroupOwnership(e).(*syntax.CallExpr); ok && len(call.Args) == 1 {
+		if payload := c.hint(call.Args[0].X); payload != nil && payload != invalid && payload != bodyNever {
+			switch resultConstructor(c.info, call) {
+			case "Ok":
+				success = payload
+			case "Err":
+				failure = payload
+			}
+		}
+	}
+	return &types.Result{Ok: success, Err: failure}
 }
 
 // T2, T3, T8, B1
@@ -352,6 +415,12 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 		return bodyUnit
 	case *syntax.ParenExpr:
 		return c.hint(e.X)
+	case *syntax.TryExpr:
+		if t, ok := c.hint(e.X).(*types.Result); ok {
+			return t.Ok
+		}
+	case *syntax.MoveExpr:
+		return c.hint(e.Place)
 	case *syntax.PathExpr:
 		switch o := c.use(e.Path).(type) {
 		case *Local:
@@ -465,7 +534,7 @@ func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
 	if context == nil && len(es) > 1 && c.needsLiteralContext(es[0]) {
 		for _, e := range es[1:] {
 			switch e.(type) {
-			case *syntax.MatchExpr, *syntax.IfExpr, *syntax.IndexExpr:
+			case *syntax.MatchExpr, *syntax.IfExpr, *syntax.IndexExpr, *syntax.TryExpr:
 				if t := c.expr(e, nil); t != invalid && t != bodyNever {
 					context = t
 				}
@@ -488,6 +557,10 @@ func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
 			common = t
 			if context == nil {
 				context = t
+			} else if r, partial := context.(*types.Result); partial && r.Ok == (inferredTryOK{}) {
+				if actual, ok := t.(*types.Result); ok {
+					context = &types.Result{Ok: actual.Ok, Err: r.Err}
+				}
 			}
 		case !bodyCompatible(common, t):
 			c.report("TYPE.0001", bodySpan(e), fmt.Sprintf("expected %s, found %s", common, t))

@@ -1,0 +1,118 @@
+@unsafe_call("The host supplies a writable stdout.")
+@authority(Stdout)
+@assume_abi("The fixture defines t78_observe as void(uint8_t).")
+extern(C, "t78_observe") fn observe(event: u8);
+
+@trusted("The fixture observer records the event and returns normally.")
+fn note(event: u8) -> u8 {
+    observe(event);
+    return event;
+}
+
+fn input(mode: u8) -> Result<u8, u16> {
+    _ = note(2);
+    if mode == 1 {
+        return Err(4095);
+    }
+    return Ok(21);
+}
+
+fn tail(mode: u8) -> u8 {
+    _ = note(3);
+    assert(mode != 2);
+    return 3;
+}
+
+fn combine(a: u8, b: u8, c: u8) -> u32 {
+    _ = note(4);
+    return convert<u32>(a) + convert<u32>(b) + convert<u32>(c);
+}
+
+// E2, I1, I2, I5: failure skips the later argument and the call. The
+// enclosing Result has a different Ok type and keeps the same Err payload.
+fn propagate(mode: u8) -> Result<u32, u16> {
+    return Ok(combine(note(1), input(mode)?, tail(mode)));
+}
+
+// G10: the Darwin build has no typed body for the excluded alternatives.
+fn target_propagate(mode: u8) -> Result<u32, u16> {
+    if target::arch == target::Arch::Aarch64 {
+        return match target::os {
+            target::Os::Macos | target::Os::Linux => propagate(mode),
+            target::Os::Windows => Ok(Some(1u32)?)
+        };
+    } else {
+        return Ok(Some(2u32)?);
+    }
+}
+
+@export("t78_try")
+fn evaluate(mode: u8) -> u32 {
+    return match target_propagate(mode) { Ok(n) => n, Err(e) => 100000 + convert<u32>(e) };
+}
+
+fn choice(which: u8) -> Result<u8, u8> {
+    if which == 0 {
+        return Ok(7);
+    }
+    return Err(9);
+}
+
+// Y14, Y15, E4: each tag binds n from its own payload field and both
+// alternatives handle the outer Result obligation.
+@export("t78_shared")
+fn shared(which: u8) -> u8 {
+    return match choice(which) { Ok(n) | Err(n) => n + 1 };
+}
+
+enum Packet {
+    Left(u8),
+    Right(u8),
+    Empty,
+    Count(u16)
+}
+
+fn packet(which: u8) -> Packet {
+    return match which {
+        0 => Packet::Left(5),
+        1 => Packet::Right(14),
+        2 => Packet::Empty,
+        _ => Packet::Count(300)
+    };
+}
+
+fn packet_input(which: u8) -> Result<u8, Packet> {
+    if which == 4 {
+        return Ok(7);
+    }
+    return Err(packet(which));
+}
+
+// E2, T20: the original error payload can be a nominal payload enum.
+fn propagate_packet(which: u8) -> Result<u16, Packet> {
+    return Ok(500 + convert<u16>(packet_input(which)?));
+}
+
+// S16, S17, Y14: a statement arm joins the two named variants and leaves
+// the other variants to their own bodies.
+@export("t78_packet")
+fn read_packet(which: u8) -> u16 {
+    match propagate_packet(which) {
+        Ok(n) => {
+            return n;
+        },
+        Err(p) => {
+            match p {
+                Packet::Left(n) | Packet::Right(n) => {
+                    return 100 + convert<u16>(n);
+                },
+                Packet::Empty => {
+                    return 200;
+                },
+                Packet::Count(n) => {
+                    return n;
+                }
+            }
+        }
+    }
+}

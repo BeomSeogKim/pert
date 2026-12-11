@@ -32,6 +32,19 @@ type targetArms struct {
 // without the then arm (G10, I2). It is no parsed arm, so F13 omits it.
 type implicitElse struct{ s *syntax.IfStmt }
 
+// TargetArmExcluded reports whether G10 excluded a parsed arm on target.
+func (prog *Program) TargetArmExcluded(target string, arm any) bool {
+	return prog.excludedArms[target].nodes[arm]
+}
+
+// TargetElseExcluded also accounts for the implicit else edge of a statement.
+func (prog *Program) TargetElseExcluded(target string, stmt *syntax.IfStmt) bool {
+	if stmt.Else == nil {
+		return prog.TargetArmExcluded(target, implicitElse{stmt})
+	}
+	return prog.TargetArmExcluded(target, stmt.Else)
+}
+
 // SelectTargetArms evaluates, after Bodies, the target-dependent
 // conditions and subjects of every body and const initializer for each
 // target (G9, G10), records the arms each target excludes, and returns a

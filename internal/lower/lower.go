@@ -85,7 +85,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())
 		}
 		b := builder{
-			info: prog.Info, fn: fn, target: descriptor,
+			program: prog, info: prog.Info, fn: fn, target: descriptor,
 			addressed: make(map[check.Object]bool),
 			bindings:  make(map[check.Object]binding),
 		}
@@ -162,6 +162,7 @@ type binding struct {
 }
 
 type builder struct {
+	program   *check.Program
 	info      *check.Info
 	fn        *ir.Func
 	target    targetfile.Descriptor // pinned target constants (G8, G12)
@@ -171,6 +172,10 @@ type builder struct {
 	addressed map[check.Object]bool
 	loop      *loop
 	err       error
+}
+
+func (b *builder) excluded(arm any) bool {
+	return b.program.TargetArmExcluded(b.target.ID, arm)
 }
 
 func (b *builder) live() bool { return b.current != nil && b.err == nil }

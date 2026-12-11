@@ -43,11 +43,10 @@ func TestBodiesWrongPatternHead(t *testing.T) {
 	}
 }
 
-// Y15, S17, G9: a non-variant alternative of a shared arm is TYPE.0026 on
-// every target; a shared arm of variants passes Y15 and is still TOOL.0015
-// in stage 0, never TYPE.0026.
+// Y14, Y15, S16, S17, F12, G9: alternatives bind one arm-local name and
+// take part individually in checking constructor arities and coverage.
 func TestBodiesSharedArmAlternatives(t *testing.T) {
-	const decls = "enum Tag { A, B, C } "
+	const decls = "enum Tag { A, B, C } enum Payload { A(u8), B(u8), C(bool) } "
 	cases := []struct {
 		fn   string
 		want []string
@@ -56,7 +55,20 @@ func TestBodiesSharedArmAlternatives(t *testing.T) {
 		{"fn f(x: u8) -> u8 { return match x { 1 | 2 => 0, _ => 1 }; }", []string{"TYPE.0026", "TYPE.0026"}},
 		{"fn f(x: bool) { match x { true | _ => {} } }", []string{"TYPE.0026", "TYPE.0026"}},
 		{"fn f(t: Tag) { match t { Tag::A | _ => {}, Tag::B => {}, Tag::C => {} } }", []string{"TYPE.0026"}},
-		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {}, Tag::C => {} } }", []string{"TOOL.0015"}},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {}, Tag::C => {} } }", nil},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {} } }", []string{"FLOW.0003"}},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::A => {}, Tag::B | Tag::C => {} } }", []string{"FLOW.0004"}},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {}, Tag::B | Tag::C => {} } }", []string{"FLOW.0004"}},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {}, _ => {} } }", []string{"TYPE.0024"}},
+		{"fn f(t: Payload) { match t { Payload::A(x) | Payload::B(x) => { _ = x; }, Payload::C(_) => {} } }", nil},
+		{"fn f(t: Payload) { match t { Payload::A(x) | Payload::B(y) => { _ = x; }, Payload::C(_) => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Payload) { match t { Payload::A(x) | Payload::B(_) => { _ = x; }, Payload::C(_) => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Payload) { match t { Payload::A(x) | Payload::C(x) => { _ = x; }, Payload::B(_) => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Payload) { match t { Payload::A(x) | Payload::B(x) => {}, Payload::C(_) => {} } }", []string{"TYPE.0025"}},
+		{"fn f(t: Payload) { match t { Payload::A(_) | Payload::B => {}, Payload::C(_) => {} } }", []string{"TYPE.0023"}},
+		{"fn f(t: Payload) { match t { Payload::A(_) | Tag::A => {}, Payload::B(_) | Payload::C(_) => {} } }", []string{"TYPE.0023"}},
+		{"fn f(t: Option<u8>) { match t { Some(_) | None => {} } }", nil},
+		{"fn f(t: Result<u8, u8>) -> u8 { return match move(t) { Ok(x) | Err(x) => x }; }", nil},
 	}
 	targets := []string{macTarget, linuxTarget, "x86_64-pc-windows-msvc"}
 	for _, tc := range cases {

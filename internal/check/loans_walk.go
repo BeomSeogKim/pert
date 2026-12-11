@@ -2,6 +2,7 @@ package check
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"pert/internal/diag"
@@ -171,12 +172,12 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 			}
 		})
 	case *syntax.MatchStmt:
-		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, subject loanSlot) {
+		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
 			arm := s.Arms[i]
 			if c.armExcluded(arm) {
 				return
 			}
-			c.arm(arm.Pats, subject, arm.Sp, func() { c.block(arm.Body) })
+			c.arm(pats, subject, arm.Sp, func() { c.block(arm.Body) })
 		})
 	case *syntax.ForStmt:
 		c.forStmt(s)
@@ -329,20 +330,25 @@ func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
 	c.tails = append(first, c.tails...)
 }
 
-func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.Pattern, arm func(int, loanSlot)) {
+func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.Pattern, arm func(int, []syntax.Pattern, loanSlot)) {
 	if !c.typed(e) {
 		return
 	}
 	v := c.expr(e, false)
 	entry := c.tails
-	key := c.matchKey(e)
+	key := matchKey(c.info, e)
 	var joined []int
 	for i := 0; i < count; i++ {
-		if key != "" && !loanPatternMatches(patterns(i), key) {
-			continue
+		pats := patterns(i)
+		if key != "" {
+			selected := slices.IndexFunc(pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) })
+			if selected < 0 {
+				continue
+			}
+			pats = pats[selected : selected+1]
 		}
 		c.tails = entry
-		arm(i, v)
+		arm(i, pats, v)
 		joined = append(joined, c.tails...)
 		if key != "" {
 			break
@@ -351,33 +357,52 @@ func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.P
 	c.tails = joined
 }
 
-// F1, O12: a non-copy payload of a place borrows the scrutinee; a
-// payload of a fresh temporary owns its value in the arm.
+// F1, O12, Y14: project each alternative's payload on its own edge, then
+// check the shared body with the joined loan origins of the same bindings.
 func (c *loanWalk) arm(pats []syntax.Pattern, subject loanSlot, at source.Span, body func()) {
-	if len(pats) != 1 {
-		return
-	}
 	depth := len(c.locals)
 	if pat, ok := pats[0].(*syntax.VariantPat); ok {
 		for _, id := range pat.Bindings {
-			obj, ok := c.info.Defs[id].(*Local)
-			if !ok || obj.Type == nil || obj.Type == invalid {
-				continue
+			if obj, ok := c.info.Defs[id].(*Local); ok && obj.Type != nil && obj.Type != invalid {
+				c.locals = append(c.locals, obj)
 			}
-			key := pat.Head.Segs[len(pat.Head.Segs)-1].Name
-			c.locals = append(c.locals, obj)
-			c.define(c.objectSlot(obj), id.Sp, []loanSlot{subject}, func(in loanState) loanRefs {
-				refs := loanProject(in[subject], key)
-				if !bodyCopies(obj.Type) {
-					maps.Copy(refs, loanRetag(loanPlace(in[subject]), loanBinder))
-				}
-				return refs
-			})
 		}
+	}
+	if len(c.locals) != depth {
+		entry := c.tails
+		var joined []int
+		for _, pattern := range pats {
+			c.tails = entry
+			if pat, ok := pattern.(*syntax.VariantPat); ok {
+				c.armBindings(pat, subject)
+			}
+			joined = append(joined, c.tails...)
+		}
+		c.tails = joined
 	}
 	body()
 	c.dropLocals(depth, loanEnd(at))
 	c.locals = c.locals[:depth]
+}
+
+func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
+	key := pat.Head.Segs[len(pat.Head.Segs)-1].Name
+	for _, id := range pat.Bindings {
+		obj, ok := c.info.Defs[id].(*Local)
+		if !ok || obj.Type == nil || obj.Type == invalid {
+			continue
+		}
+		c.define(c.objectSlot(obj), id.Sp, []loanSlot{subject}, func(in loanState) loanRefs {
+			refs := loanProject(in[subject], key)
+			if !bodyCopies(obj.Type) {
+				for ref := range loanPlace(in[subject]) {
+					ref.kind, ref.inlinePayload = loanBinder, obj
+					refs[ref] = struct{}{}
+				}
+			}
+			return refs
+		})
+	}
 }
 
 // S14: keep the iteration view through each next-element access. Break
@@ -510,7 +535,7 @@ func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanR
 func loanRetag(refs loanRefs, kind loanKind) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		out[loanRef{root: ref.root, kind: kind, field: ref.field}] = struct{}{}
+		out[loanRef{root: ref.root, kind: kind, field: ref.field, inlinePayload: ref.inlinePayload}] = struct{}{}
 	}
 	return out
 }

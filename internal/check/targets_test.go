@@ -120,6 +120,7 @@ func TestTargetDependence(t *testing.T) {
 		{"ordinary constant", "fn f() { if false { _ = 1u8; } }", 0},
 		{"short circuit", "fn f() { if false && target::os == target::Os::Linux { _ = 1u8; } }", 1},
 		{"through a constant", "const LINUX: bool = target::os == target::Os::Windows; fn f() { if LINUX { _ = 1u8; } else { _ = 2u8; } }", 1},
+		{"shared match alternative", "fn f() { if match target::os { target::Os::Windows | target::Os::Linux => true, target::Os::Macos => true } { _ = 1u8; } else { _ = 2u8; } }", 1},
 		{"else if", "fn f() { if target::os == target::Os::Windows { _ = 1u8; } else if target::arch == target::Arch::Aarch64 { _ = 2u8; } else { _ = 3u8; } }", 1},
 		{"value", "fn f() -> u8 { return if target::abi != target::Abi::Msvc { 1 } else { 2 }; }", 1},
 		{"not constant", "fn f(b: bool) { if b && target::os == target::Os::Linux { _ = 1u8; } }", 0},

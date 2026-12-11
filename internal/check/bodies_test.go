@@ -220,12 +220,12 @@ func TestBodiesTargetWidthAndDiagnosticOrder(t *testing.T) {
 }
 
 func TestBodiesRecordsRejectedExpressions(t *testing.T) {
-	prog, codes := declTypeCodes(t, map[string]string{"app::a": "fn f() -> u8 { return ((1 / 2)?); }"})
+	prog, codes := declTypeCodes(t, map[string]string{"app::a": "fn f() -> u8 { return ((1u8 / 2)?); }"})
 	if codes != "" {
 		t.Fatal(codes)
 	}
 	ds := Bodies(prog, 64)
-	if len(ds) != 1 || ds[0].Code != "TOOL.0015" {
+	if len(ds) != 1 || ds[0].Code != "RESULT.0002" {
 		t.Fatal(ds)
 	}
 	fn := prog.Packages[0].Modules[0].File.Decls[0].(*syntax.FnDecl)
@@ -233,9 +233,14 @@ func TestBodiesRecordsRejectedExpressions(t *testing.T) {
 	try := p.X.(*syntax.TryExpr)
 	inner := try.X.(*syntax.ParenExpr)
 	d := inner.X.(*syntax.BinaryExpr)
-	for _, expr := range []syntax.Expr{p, try, inner, d, d.X, d.Y} {
+	for _, expr := range []syntax.Expr{p, try} {
 		if got := prog.Info.Types[expr]; got != invalid {
 			t.Errorf("%T has type %v, want invalid", expr, got)
+		}
+	}
+	for _, expr := range []syntax.Expr{inner, d, d.X, d.Y} {
+		if got := prog.Info.Types[expr]; got != types.Typ[types.U8] {
+			t.Errorf("%T has type %v, want u8", expr, got)
 		}
 	}
 }

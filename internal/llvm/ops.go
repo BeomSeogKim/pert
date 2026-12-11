@@ -66,7 +66,7 @@ func (e *emitter) operation(op *ir.Op) {
 	case ir.VariantTag:
 		arg := op.Args[0]
 		tag := valueName(arg)
-		if _, ok := arg.Type.(*types.Named); !ok {
+		if !fieldlessVariant(arg.Type) {
 			tag = e.temp("extractvalue %s %s, 0", e.storageType(arg.Type), tag)
 		}
 		e.emitValue(result, "zext i8 %s to i64", tag)
@@ -306,15 +306,29 @@ func (e *emitter) call(op *ir.Op, result string) {
 }
 
 func payloadField(t types.Type, variant int) int {
-	if _, ok := t.(*types.Result); ok {
+	switch t.(type) {
+	case *types.Result, *types.Named:
 		return 1 + variant
 	}
 	return 1
 }
 
+func fieldlessVariant(t types.Type) bool {
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj.Kind != types.EnumType {
+		return false
+	}
+	for _, v := range named.Obj.Variants {
+		if v.Payload != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *emitter) makeVariant(op *ir.Op, result, typ string) {
 	tag := strconv.Itoa(op.Variant)
-	if _, ok := op.Result.Type.(*types.Named); ok {
+	if fieldlessVariant(op.Result.Type) {
 		e.emitValue(result, "freeze i8 %s", tag)
 		return
 	}

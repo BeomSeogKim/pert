@@ -39,12 +39,18 @@ func (b *builder) scan(node any) {
 		b.scan(n.Value)
 	case *syntax.IfStmt:
 		b.scan(n.Cond)
-		b.scan(n.Then)
-		b.scan(n.Else)
+		if !b.excluded(n.Then) {
+			b.scan(n.Then)
+		}
+		if n.Else != nil && !b.excluded(n.Else) {
+			b.scan(n.Else)
+		}
 	case *syntax.MatchStmt:
 		b.scan(n.Subject)
 		for _, arm := range n.Arms {
-			b.scan(arm.Body)
+			if !b.excluded(arm) {
+				b.scan(arm.Body)
+			}
 		}
 	case *syntax.ForStmt:
 		b.scan(n.Iter)
@@ -61,14 +67,22 @@ func (b *builder) scan(node any) {
 		b.scan(n.Value)
 	case *syntax.IfExpr:
 		b.scan(n.Cond)
-		b.scan(n.Then)
-		b.scan(n.Else)
+		if !b.excluded(n.Then) {
+			b.scan(n.Then)
+		}
+		if !b.excluded(n.Else) {
+			b.scan(n.Else)
+		}
 	case *syntax.MatchExpr:
 		b.scan(n.Subject)
 		for _, arm := range n.Arms {
-			b.scan(arm.Value)
+			if !b.excluded(arm) {
+				b.scan(arm.Value)
+			}
 		}
 	case *syntax.ParenExpr:
+		b.scan(n.X)
+	case *syntax.TryExpr:
 		b.scan(n.X)
 	case *syntax.Lit:
 		if n.Kind != "int" && n.Kind != "float" && n.Kind != "bool" && n.Kind != "text" {

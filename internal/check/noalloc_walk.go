@@ -281,6 +281,7 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 	case *syntax.SelectExpr:
 		w.expr(e.X)
 	case *syntax.TryExpr:
+		// E7: propagation adds no allocation beyond the operand's work.
 		w.expr(e.X)
 	case *syntax.ParenExpr:
 		w.expr(e.X)

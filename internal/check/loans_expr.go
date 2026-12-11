@@ -48,6 +48,8 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 		c.field(e, out, placeOnly)
 	case *syntax.MoveExpr:
 		c.move(e, out)
+	case *syntax.TryExpr:
+		c.tryExpr(e, out)
 	case *syntax.UnaryExpr:
 		c.expr(e.X, false)
 		c.temporary(out, at)
@@ -83,12 +85,12 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 			}
 		})
 	case *syntax.MatchExpr:
-		c.match(e.Subject, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, subject loanSlot) {
+		c.match(e.Subject, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
 			arm := e.Arms[i]
 			if c.armExcluded(arm) {
 				return
 			}
-			c.arm(arm.Pats, subject, arm.Sp, func() { c.copyExpr(out, arm.Value, placeOnly) })
+			c.arm(pats, subject, arm.Sp, func() { c.copyExpr(out, arm.Value, placeOnly) })
 		})
 	case *syntax.ArmReturn:
 		c.returnValue(e.Value)
@@ -100,39 +102,58 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 	return out
 }
 
+// E2, O19, O22: the Err edge returns the original error and leaves the
+// function. Only views in the active payload flow down either edge.
+func (c *loanWalk) tryExpr(e *syntax.TryExpr, out loanSlot) {
+	value := c.take(e.X)
+	entry := c.tails
+	constructor := resultConstructor(c.info, e.X)
+	if constructor != "Ok" {
+		err := c.slot()
+		c.define(err, e.Sp, []loanSlot{value}, func(in loanState) loanRefs { return loanProject(in[value], "Err") })
+		c.emit(loanEvent{at: e.Sp, uses: []loanSlot{err}, result: err})
+		c.dropLocals(0, e.Sp)
+	}
+	if constructor == "Err" || c.info.Types[e] == bodyNever {
+		c.tails = nil
+		return
+	}
+	c.tails = entry
+	c.define(out, e.Sp, []loanSlot{value}, func(in loanState) loanRefs {
+		refs := loanProject(in[value], "Ok")
+		if _, view := c.info.Types[e].(*types.View); !view {
+			refs[loanRef{kind: loanTemporary}] = struct{}{}
+		}
+		return refs
+	})
+}
+
 func (c *loanWalk) temporary(out loanSlot, at source.Span) {
 	c.define(out, at, nil, func(loanState) loanRefs { return loanRefs{{kind: loanTemporary}: {}} })
 }
 
-func (c *loanWalk) matchKey(e syntax.Expr) string {
+func matchKey(info *Info, e syntax.Expr) string {
 	if value, known := ownershipBool(e); known {
 		return strconv.FormatBool(value)
 	}
-	switch e := ungroupOwnership(e).(type) {
-	case *syntax.CallExpr:
-		if v, ok := c.object(e.Fun).(*VariantObj); ok {
-			return v.Name()
-		}
-	case *syntax.PathExpr:
-		if v, ok := c.object(e).(*VariantObj); ok {
-			return v.Name()
-		}
+	if v := matchKnownVariant(info, e); v != nil {
+		return v.Name()
 	}
-	return loanIntegerKey(e)
+	return matchIntegerKey(e)
 }
 
-func loanIntegerKey(e syntax.Expr) string {
+func matchIntegerKey(e syntax.Expr) string {
 	neg := false
 	if u, ok := ungroupOwnership(e).(*syntax.UnaryExpr); ok && u.Op == "-" {
 		e, neg = u.X, true
 	}
 	if l, ok := ungroupOwnership(e).(*syntax.Lit); ok && l.Kind == "int" {
-		return loanLiteralKey(l, neg)
+		return matchLiteralKey(l, neg)
 	}
 	return ""
 }
 
-func loanLiteralKey(l *syntax.Lit, neg bool) string {
+func matchLiteralKey(l *syntax.Lit, neg bool) string {
 	if l.Kind == "int" {
 		n, _ := lit.Int(l.Text)
 		if n == nil {
@@ -146,15 +167,12 @@ func loanLiteralKey(l *syntax.Lit, neg bool) string {
 	return l.Text
 }
 
-func loanPatternMatches(pats []syntax.Pattern, key string) bool {
-	if len(pats) != 1 {
-		return false
-	}
-	switch p := pats[0].(type) {
+func matchPatternKey(p syntax.Pattern, key string) bool {
+	switch p := p.(type) {
 	case *syntax.WildPat:
 		return true
 	case *syntax.LitPat:
-		return loanLiteralKey(p.Lit, p.Neg) == key
+		return matchLiteralKey(p.Lit, p.Neg) == key
 	case *syntax.VariantPat:
 		return p.Head.Segs[len(p.Head.Segs)-1].Name == key
 	}
@@ -416,6 +434,7 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 				for place := range loanResultOrigins(in[values[i]], args[i].X, f.Params[i]) {
 					for ref := range loanTypedRefs(result, place.root) {
 						ref.field = place.field
+						ref.inlinePayload = place.inlinePayload
 						refs[ref] = struct{}{}
 					}
 				}
@@ -541,7 +560,9 @@ func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, value
 		e.value = func(in loanState) loanRefs { return maps.Clone(in[values[0]]) }
 	case "raw_data":
 		// A30: keep origin metadata in the pointer without keeping the
-		// source view live through the pointer's uses.
+		// source view live through the pointer's uses. The native copy of
+		// an inline variant payload cannot supply the original address.
+		e.rawData = values[0]
 		e.value = func(in loanState) loanRefs {
 			return loanRetag(loanBacking(in[values[0]]), loanPointer)
 		}

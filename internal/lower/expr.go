@@ -94,7 +94,7 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 				Fields: []int{fieldIndex(x.Type, e.Name.Name)}}, t, e.Sp)
 		}
 	case *syntax.TryExpr:
-		b.unsupported(e.Sp, "try expression")
+		return b.tryExpr(e)
 	case *syntax.LayoutExpr:
 		return b.layout(e, e.Sp)
 	case *syntax.MoveExpr:

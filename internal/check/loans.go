@@ -82,12 +82,14 @@ const (
 // distinguished static/invocation origin. A path selects a component within
 // a value, separately from the storage region covered by its loan. A field
 // is that region: the struct field path of the place within its root, ""
-// for the whole root (O14).
+// for the whole root (O14). Inline variant payload storage is materialized
+// in a local slot by stage 0 and cannot supply a caller's returned view.
 type loanRef struct {
-	root  any
-	kind  loanKind
-	path  string
-	field string
+	root          any
+	kind          loanKind
+	path          string
+	field         string
+	inlinePayload *Local
 }
 
 // O13, O14: two regions of one root overlap unless they select distinct
@@ -125,6 +127,7 @@ type loanEvent struct {
 	kill       any
 	escape     loanSlot
 	result     loanSlot
+	rawData    loanSlot
 }
 
 // O3, O12, I2, I5: solve reachable uses backwards first, then propagate
@@ -240,6 +243,13 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	if e.result != 0 {
 		c.checkResult(e.at, in[e.result])
 	}
+	if e.rawData != 0 {
+		for ref := range loanBacking(in[e.rawData]) {
+			if ref.inlinePayload != nil {
+				c.report(UnsupportedCode, e.at, "raw_data of inline variant payload storage is not supported in stage 0", source.Span{})
+			}
+		}
+	}
 	places := loanRefs(nil)
 	if e.places != nil {
 		places = e.places(in)
@@ -262,6 +272,9 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	}
 	for slot, refs := range in {
 		for ref := range refs {
+			if ref.inlinePayload != nil && ref.inlinePayload == e.kill && (ref.kind == loanView || ref.kind == loanPointer) {
+				c.unsupportedPayloadView(ref.inlinePayload)
+			}
 			switch ref.kind {
 			case loanView, loanBinder, loanShared, loanExclusive, loanReserved:
 			default:
@@ -299,6 +312,7 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 		return
 	}
 	wrong := false
+	var inlinePayloads []*Local
 	for ref := range refs {
 		if ref.kind != loanView || loanViewContents(ref.path) || ref.root == loanStatic {
 			continue
@@ -312,10 +326,23 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 			root = caller.param
 		}
 		wrong = wrong || c.contract.static || root != c.origin
+		if ref.inlinePayload != nil {
+			inlinePayloads = append(inlinePayloads, ref.inlinePayload)
+		}
 	}
 	if wrong {
 		c.report("LOAN.0006", at, "returned view does not derive from the declared origin", source.Span{})
+		return
 	}
+	for _, binding := range inlinePayloads {
+		c.unsupportedPayloadView(binding)
+	}
+}
+
+// I7, O19, O20: the native slot for a bound payload can be reused by the
+// next execution of its arm. An address into that slot must end here.
+func (c *loanWalk) unsupportedPayloadView(binding *Local) {
+	c.report(UnsupportedCode, binding.Ident.Sp, "keeping a view or pointer into inline variant payload storage past its arm is not supported in stage 0", source.Span{})
 }
 
 func (c *loanWalk) report(code string, at source.Span, msg string, related source.Span) {

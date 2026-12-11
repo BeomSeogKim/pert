@@ -76,7 +76,7 @@ type emitter struct {
 	label      string
 	temps      int
 	labels     int
-	structs    map[*types.TypeName]bool // structs whose layout is being printed
+	aggregates map[*types.TypeName]bool // nominal aggregates whose layout is being printed
 	allocas    strings.Builder          // C ABI temporaries, at the top of the entry block
 	sret       string                   // the sret parameter of a C ABI function, or ""
 	err        error
@@ -187,20 +187,31 @@ func (e *emitter) storageType(t types.Type) string {
 		return fmt.Sprintf("{ i8, %s, %s }", e.storageType(t.Ok), e.storageType(t.Err))
 	case *types.Named:
 		if t.Obj.Kind == types.StructType {
-			return e.structType(t)
+			fields := make([]types.Type, len(t.Obj.Fields))
+			for i, f := range t.Obj.Fields {
+				fields[i] = f.Type
+			}
+			return e.aggregateType(t, fields)
 		}
 		if t.Obj.Kind == types.EnumType {
 			if len(t.Obj.Variants) > 256 {
 				e.fail("enum %s has more than 256 variants", t)
 				return ""
 			}
-			for _, v := range t.Obj.Variants {
-				if v.Payload != nil {
-					e.fail("unsupported payload enum %s", t)
-					return ""
+			if fieldlessVariant(t) {
+				return "i8"
+			}
+			// T20: use an internal tag and one field per variant. Only the
+			// active payload has a value. This encoding has no C ABI.
+			fields := make([]types.Type, 1+len(t.Obj.Variants))
+			fields[0] = types.Typ[types.U8]
+			for i, v := range t.Obj.Variants {
+				fields[i+1] = v.Payload
+				if v.Payload == nil {
+					fields[i+1] = types.Typ[types.Unit]
 				}
 			}
-			return "i8"
+			return e.aggregateType(t, fields)
 		}
 	}
 	e.fail("unsupported LLVM type %v", t)
@@ -211,19 +222,19 @@ func (e *emitter) storageType(t types.Type) string {
 // order; the target data layout places each field at its natural
 // alignment and rounds the size to the largest one, and an empty struct
 // has size zero and alignment one.
-func (e *emitter) structType(t *types.Named) string {
-	if e.structs[t.Obj] {
-		e.fail("struct %s contains itself by value", t)
+func (e *emitter) aggregateType(t *types.Named, members []types.Type) string {
+	if e.aggregates[t.Obj] {
+		e.fail("type %s contains itself by value", t)
 		return ""
 	}
-	if e.structs == nil {
-		e.structs = map[*types.TypeName]bool{}
+	if e.aggregates == nil {
+		e.aggregates = map[*types.TypeName]bool{}
 	}
-	e.structs[t.Obj] = true
-	defer delete(e.structs, t.Obj)
-	fields := make([]string, len(t.Obj.Fields))
-	for i, f := range t.Obj.Fields {
-		fields[i] = e.storageType(f.Type)
+	e.aggregates[t.Obj] = true
+	defer delete(e.aggregates, t.Obj)
+	fields := make([]string, len(members))
+	for i, t := range members {
+		fields[i] = e.storageType(t)
 	}
 	if len(fields) == 0 {
 		return "{}"

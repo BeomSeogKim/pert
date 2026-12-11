@@ -142,10 +142,18 @@ func (r *resolver) armScope(patterns []syntax.Pattern, outer *Scope) *Scope {
 	for _, pattern := range patterns {
 		if p, ok := pattern.(*syntax.VariantPat); ok {
 			r.path(outer, p.Head)
+			seen := make(map[string]bool)
 			for _, binding := range p.Bindings {
-				// F12: an unused payload binding is TYPE.0025 from
-				// Bodies, so Resolve does not also report NAME.0009.
-				r.bind(scope, binding, &Local{Ident: binding}, false)
+				// Y14: each alternative declares the same arm-local name.
+				// Keep duplicate declarations within one alternative invalid.
+				if obj := scope.Names[binding.Name]; obj != nil && !seen[binding.Name] {
+					r.info.Defs[binding] = obj
+				} else {
+					// F12: an unused payload binding is TYPE.0025 from
+					// Bodies, so Resolve does not also report NAME.0009.
+					r.bind(scope, binding, &Local{Ident: binding}, false)
+				}
+				seen[binding.Name] = true
 			}
 		}
 	}

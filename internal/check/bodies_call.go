@@ -168,6 +168,11 @@ func (c *bodyChecker) variantCall(v *VariantObj, e *syntax.CallExpr, want types.
 	var actual types.Type
 	if n != 0 {
 		payload, _ := variantPayload(v, want)
+		// E2: a propagation operand can have contextual E before Ok's
+		// payload type is known. Infer that payload from its expression.
+		if payload == (inferredTryOK{}) {
+			payload = nil
+		}
 		actual = c.expect(e.Args[0].X, payload, "TYPE.0001")
 		if actual == invalid {
 			return invalid, invalid
@@ -211,7 +216,7 @@ func (c *bodyChecker) variantTypes(v *VariantObj, want, actual types.Type, sp so
 			return actual, &types.Result{Ok: actual, Err: r.Err}
 		}
 	case "Err":
-		if r, ok := want.(*types.Result); ok && actual != nil {
+		if r, ok := want.(*types.Result); ok && r.Ok != (inferredTryOK{}) && actual != nil {
 			return actual, &types.Result{Ok: r.Ok, Err: actual}
 		}
 	}

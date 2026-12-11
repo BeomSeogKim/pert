@@ -3,6 +3,7 @@ package check
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"pert/internal/facts"
@@ -25,6 +26,56 @@ func factsOf(t *testing.T, mods map[string]string) (*Program, *facts.Set) {
 
 func spanText(prog *Program, mod int, start, end int) string {
 	return string(prog.Packages[0].Modules[mod].Src.Bytes[start:end])
+}
+
+// E2, E7, S17, P11, P24: propagation adds no call site, and a target
+// that selects either alternative sees the shared body's operations once.
+func TestFactsTryInTargetSharedArm(t *testing.T) {
+	const windows = "x86_64-pc-windows-msvc"
+	prog, ds, unchecked := targetProgram(t, `
+@unsafe_call("opaque leaf")
+@authority(none)
+extern(C, "libc") fn opaque() -> u8;
+
+fn input(flag: bool) -> Result<u8, bool> {
+    if flag { return Ok(1); }
+    return Err(false);
+}
+
+@noalloc
+fn run(flag: bool) -> Result<u16, bool> {
+    return match target::os {
+        target::Os::Macos | target::Os::Linux => Ok(convert<u16>(input(flag)?)),
+        target::Os::Windows => Ok(convert<u16>(opaque())),
+    };
+}
+`, macTarget, linuxTarget, windows)
+	if len(ds) != 0 || len(unchecked) != 0 {
+		t.Fatalf("checker diagnostics %v, unchecked arms %v", ds, unchecked)
+	}
+	for _, tc := range []struct {
+		target, callee, site, status string
+	}{
+		{macTarget, "input", "input(flag)", "verified"},
+		{linuxTarget, "input", "input(flag)", "verified"},
+		{windows, "opaque", "opaque()", "unknown"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			set := Facts(prog, tc.target)
+			const owner = "app::a::run"
+			if len(set.Calls) != 1 || set.Calls[0].Owner != owner || set.Calls[0].To != "app::a::"+tc.callee {
+				t.Fatalf("calls %+v", set.Calls)
+			}
+			site := set.Calls[0].Site
+			if got := spanText(prog, 0, site.Start, site.End); got != tc.site {
+				t.Errorf("call site %q, want %q", got, tc.site)
+			}
+			want := facts.Contract{Owner: owner, Declared: true, Status: tc.status}
+			if !slices.Contains(set.Contracts, want) {
+				t.Errorf("contracts %+v, missing %+v", set.Contracts, want)
+			}
+		})
+	}
 }
 
 func TestFactsAbiCounts(t *testing.T) {

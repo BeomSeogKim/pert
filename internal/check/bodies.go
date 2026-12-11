@@ -404,7 +404,7 @@ func pointerConvention(t types.Type) (c, other bool) {
 func bodyCompatible(want, got types.Type) bool {
 	// D6: a component left invalid by a failed premise is unknown, and a
 	// mismatch whose only evidence is that premise is not reported.
-	if want == invalid || got == invalid {
+	if want == invalid || got == invalid || want == (inferredTryOK{}) {
 		return true
 	}
 	switch w := want.(type) {

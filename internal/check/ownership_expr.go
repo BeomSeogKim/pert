@@ -32,20 +32,28 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	case *syntax.PathExpr, *syntax.IndexExpr, *syntax.SelectExpr:
 		c.place(e, use)
 	case *syntax.MoveExpr:
+		c.movedResults[e] = resultFromState(c.state[c.placeObject(e.Place)])
 		c.expr(e.Place, ownershipMove)
+	case *syntax.TryExpr:
+		c.tryExpr(e)
 	case *syntax.UnaryExpr:
 		c.expr(e.X, ownershipRead)
 	case *syntax.BinaryExpr:
 		c.binary(e)
 	case *syntax.ArrayExpr:
 		// The repeat length is a required constant (T9).
+		depth := len(c.arguments)
 		for _, elem := range e.Elems {
 			c.expr(elem, ownershipTake)
+			c.holdTemporary(elem)
 		}
+		c.arguments = c.arguments[:depth]
 	case *syntax.CallExpr:
 		// T18, I1: field initializers take their values in written order.
+		depth := len(c.arguments)
 		for _, init := range e.Fields {
 			c.expr(init.Value, ownershipTake)
+			c.holdTemporary(init.Value)
 		}
 		c.expr(e.Fun, ownershipRead)
 		if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
@@ -53,11 +61,14 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 				c.argument(e.Args[i], p.Mode)
 			}
 		}
+		c.arguments = c.arguments[:depth]
 	case *syntax.TypedCallExpr:
 		// K3: Bodies records the result but no callee type for these calls.
+		depth := len(c.arguments)
 		for i, arg := range e.Args {
 			c.argument(arg, typedIntrinsicMode(e.Head.Name, i))
 		}
+		c.arguments = c.arguments[:depth]
 	case *syntax.IfExpr:
 		c.branch(e.Cond, func() {
 			if !c.armExcluded(e.Then) {
@@ -74,7 +85,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			if c.armExcluded(arm) {
 				return
 			}
-			c.matchArm(arm.Pats, borrowed, func() { c.expr(arm.Value, use) })
+			c.matchArm(e.Subject, arm.Pats, borrowed, func() { c.expr(arm.Value, use) })
 		})
 	case *syntax.ArmReturn:
 		c.expr(e.Value, ownershipTake)
@@ -93,6 +104,32 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	if c.info.Types[e] == bodyNever {
 		c.state = nil
 	}
+}
+
+func resultConstructor(info *Info, e syntax.Expr) string {
+	if branch, ok := ungroupOwnership(e).(*syntax.IfExpr); ok {
+		if value, known := ownershipBool(branch.Cond); known {
+			if value {
+				return resultConstructor(info, branch.Then)
+			}
+			return resultConstructor(info, branch.Else)
+		}
+	}
+	if v := matchKnownVariant(info, e); v != nil && genericVariant(v) && v.Enum.Name == "Result" {
+		return v.Name()
+	}
+	return ""
+}
+
+func matchKnownVariant(info *Info, e syntax.Expr) *VariantObj {
+	if call, ok := ungroupOwnership(e).(*syntax.CallExpr); ok {
+		e = call.Fun
+	}
+	if path := bodyPath(e); path != nil {
+		v, _ := info.Uses[path.Segs[len(path.Segs)-1]].(*VariantObj)
+		return v
+	}
+	return nil
 }
 
 func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
@@ -141,6 +178,9 @@ func (c *ownershipChecker) argument(a *syntax.Arg, mode syntax.Mode) {
 	case syntax.NoMode:
 		c.expr(a.X, ownershipTake)
 	}
+	if c.state != nil && (mode == syntax.NoMode || mode == syntax.Read && !c.matchBorrows(a.X)) {
+		c.holdTemporary(a.X)
+	}
 }
 
 func ungroupOwnership(e syntax.Expr) syntax.Expr {
@@ -158,6 +198,17 @@ func (c *ownershipChecker) placeObject(e syntax.Expr) Object {
 		return c.info.Uses[path.Segs[len(path.Segs)-1]]
 	}
 	return nil
+}
+
+func (c *ownershipChecker) rootObject(e syntax.Expr) Object {
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.IndexExpr:
+		return c.rootObject(e.X)
+	case *syntax.SelectExpr:
+		return c.rootObject(e.X)
+	default:
+		return c.placeObject(e)
+	}
 }
 
 func (c *ownershipChecker) named(e syntax.Expr) bool {
@@ -261,7 +312,7 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.PathExpr:
 		obj := c.placeObject(e)
-		switch c.state[obj] {
+		switch c.state[obj] & (ownershipInitialized | ownershipMoved) {
 		case ownershipMoved:
 			c.report("OWN.0002", e.Sp, obj.Name()+" was moved and has not been reinitialized")
 			return false

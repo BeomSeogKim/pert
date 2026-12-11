@@ -148,11 +148,10 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			return subject, fail
 		}
 		for _, arm := range e.Arms {
-			if len(arm.Pats) != 1 {
-				break
-			}
-			if c.lengthMatch(arm.Pats[0], subject) {
-				return c.evalLength(arm.Value, want, active)
+			for _, pat := range arm.Pats {
+				if c.lengthMatch(pat, subject) {
+					return c.evalLength(arm.Value, want, active)
+				}
 			}
 		}
 	}

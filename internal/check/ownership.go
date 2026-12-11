@@ -2,6 +2,7 @@ package check
 
 import (
 	"maps"
+	"slices"
 	"sort"
 
 	"pert/internal/diag"
@@ -25,16 +26,20 @@ func ownershipFor(prog *Program, target string) []diag.Occurrence {
 					continue
 				}
 				c := ownershipChecker{
-					info:     prog.Info,
-					state:    make(ownershipState),
-					borrowed: make(map[Object]bool),
-					excluded: prog.excludedArms[target].nodes,
+					info:         prog.Info,
+					state:        make(ownershipState),
+					borrowed:     make(map[Object]bool),
+					movedResults: make(map[*syntax.MoveExpr]argumentResult),
+					excluded:     prog.excludedArms[target].nodes,
 				}
 				for _, p := range fn.Params {
 					obj, ok := c.info.Defs[p.Name].(*Param)
 					if ok && obj.Type != nil && obj.Type != invalid {
 						c.state[obj] = ownershipInitialized
 						c.borrowed[obj] = p.Mode != syntax.NoMode
+						if !c.borrowed[obj] {
+							c.setResult(obj, receivedResult(obj.Type))
+						}
 					}
 				}
 				c.block(fn.Body)
@@ -54,6 +59,8 @@ type ownershipStatus uint8
 const (
 	ownershipInitialized ownershipStatus = 1 << iota
 	ownershipMoved
+	ownershipPendingResult
+	ownershipUnknownResult
 )
 
 // O6, T30: a nil state is an unreachable edge. The union of the states
@@ -82,13 +89,15 @@ type ownershipLoop struct {
 }
 
 type ownershipChecker struct {
-	info        *Info
-	state       ownershipState
-	borrowed    map[Object]bool
-	loop        *ownershipLoop
-	solvingLoop bool
-	diagnostics []diag.Occurrence
-	excluded    map[any]bool // G10: arms excluded from the target's checking
+	info         *Info
+	state        ownershipState
+	borrowed     map[Object]bool
+	arguments    []ownershipTemporary                // I1, I5: evaluated temporaries awaiting their enclosing operation
+	movedResults map[*syntax.MoveExpr]argumentResult // E4: an evaluated move transfers the source's obligation
+	loop         *ownershipLoop
+	solvingLoop  bool
+	diagnostics  []diag.Occurrence
+	excluded     map[any]bool // G10: arms excluded from the target's checking
 }
 
 // armExcluded marks the edge into an arm that G10 excludes as unreachable.
@@ -128,6 +137,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.expr(s.Value, ownershipTake)
 		if c.state != nil {
 			c.bind(s.Name, false)
+			c.setResult(c.info.Defs[s.Name], c.argumentResult(s.Value))
 		}
 	case *syntax.AssignStmt:
 		c.assign(s)
@@ -154,7 +164,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			if c.armExcluded(arm) {
 				return
 			}
-			c.matchArm(arm.Pats, borrowed, func() { c.block(arm.Body) })
+			c.matchArm(s.Subject, arm.Pats, borrowed, func() { c.block(arm.Body) })
 		})
 	case *syntax.ForStmt:
 		iter := c.info.Types[s.Iter]
@@ -208,6 +218,7 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 		c.expr(s.Value, ownershipTake)
 		if c.state != nil {
 			c.state[obj] = ownershipInitialized
+			c.setResult(obj, c.argumentResult(s.Value))
 		}
 		return
 	}
@@ -218,7 +229,11 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 	c.expr(s.Value, ownershipTake)
 	if c.state != nil {
 		// I6: the right-hand side cannot invalidate the destination.
-		c.readPlace(target)
+		if c.readPlace(target) && ownershipContains(c.info.Types[target], ownershipResultType, make(map[*types.TypeName]bool)) {
+			if root := c.rootObject(target); !c.borrowed[root] {
+				c.setResult(root, unknownArgumentResult)
+			}
+		}
 	}
 }
 
@@ -293,15 +308,26 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 	c.state = joined
 }
 
-func (c *ownershipChecker) matchArm(pats []syntax.Pattern, borrowed bool, body func()) {
-	// Bodies accepts one pattern per arm.
-	if len(pats) != 1 {
+func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, body func()) {
+	if key := matchKey(c.info, subject); key != "" && !slices.ContainsFunc(pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) }) {
+		c.state = nil
 		return
 	}
+	c.dischargeResult(subject, pats)
+	if len(pats) > 1 && !borrowed {
+		c.checkIgnoredMatchPayloads(subject, pats)
+	}
+	// Y14: all alternatives initialize the same local bindings with the
+	// same ownership modes, so the body has one ownership entry state.
 	pat, bound := pats[0].(*syntax.VariantPat)
 	if bound {
 		for _, id := range pat.Bindings {
 			c.bind(id, borrowed)
+			if !borrowed && ownershipContains(c.info.Types[subject], ownershipResultType, make(map[*types.TypeName]bool)) {
+				if local, ok := c.info.Defs[id].(*Local); ok && ownershipContains(local.Type, ownershipResultType, make(map[*types.TypeName]bool)) {
+					c.setResult(local, c.ignoredPayloadObligation(subject, matchKnownVariant(c.info, subject), local.Type))
+				}
+			}
 		}
 	}
 	body()
@@ -310,6 +336,80 @@ func (c *ownershipChecker) matchArm(pats []syntax.Pattern, borrowed bool, body f
 			delete(c.state, c.info.Defs[id])
 		}
 	}
+}
+
+// E5, F1, F12: ignoring a transferred payload cannot discharge even one
+// pending Result inside it. A borrowed payload stays with its owner.
+func (c *ownershipChecker) checkIgnoredMatchPayloads(subject syntax.Expr, pats []syntax.Pattern) {
+	selected := matchKnownVariant(c.info, subject)
+	for _, pattern := range pats {
+		pat, ok := pattern.(*syntax.VariantPat)
+		if !ok || len(pat.Bindings) != 1 || pat.Bindings[0].Name != "_" {
+			continue
+		}
+		v, ok := c.info.Uses[pat.Head.Segs[len(pat.Head.Segs)-1]].(*VariantObj)
+		if !ok || multiPayload(v) || (selected != nil && selected.Variant != v.Variant) {
+			continue
+		}
+		payload, same := variantPayload(v, c.info.Types[subject])
+		if !same || !ownershipContains(payload, ownershipResultType, make(map[*types.TypeName]bool)) {
+			continue
+		}
+		switch c.ignoredPayloadObligation(subject, selected, payload) {
+		case pendingArgumentResult:
+			c.report("RESULT.0001", pat.Bindings[0].Sp, "an ignored owned payload contains a pending Result")
+		case unknownArgumentResult:
+			c.report(UnsupportedCode, pat.Bindings[0].Sp, "discarding an owned payload with unresolved Result obligations not supported in stage 0")
+		}
+	}
+}
+
+// E4, E30: a freshly constructed payload exposes its obligations directly.
+// Moving a local can transfer a Result already matched by a previous owner.
+func (c *ownershipChecker) ignoredPayloadObligation(subject syntax.Expr, selected *VariantObj, payload types.Type) argumentResult {
+	switch e := ungroupOwnership(subject).(type) {
+	case *syntax.CallExpr:
+		if selected != nil && len(e.Args) == 1 {
+			return c.argumentResult(e.Args[0].X)
+		}
+		if alwaysContainsResult(payload, make(map[*types.TypeName]bool)) {
+			return pendingArgumentResult
+		}
+	case *syntax.MoveExpr:
+		if _, ok := c.placeObject(e.Place).(*Param); ok && alwaysContainsResult(payload, make(map[*types.TypeName]bool)) {
+			return pendingArgumentResult
+		}
+	}
+	return unknownArgumentResult
+}
+
+// E4: the type alone proves the presence of a Result in a required field,
+// a nonempty array element, or an enum whose every variant contains one.
+func alwaysContainsResult(t types.Type, active map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Result:
+		return true
+	case *types.Array:
+		return t.Len != 0 && alwaysContainsResult(t.Elem, active)
+	case *types.Named:
+		if active[t.Obj] {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
+		for _, field := range t.Obj.Fields {
+			if alwaysContainsResult(field.Type, active) {
+				return true
+			}
+		}
+		for _, variant := range t.Obj.Variants {
+			if !alwaysContainsResult(variant.Payload, active) {
+				return false
+			}
+		}
+		return len(t.Obj.Variants) != 0
+	}
+	return false
 }
 
 // S14, O6: the source, or the two range bounds left to right, is

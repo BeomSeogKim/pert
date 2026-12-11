@@ -72,6 +72,8 @@ func TestExpr(t *testing.T) {
 		{"match x { y => 1 }", "ERR SYN.0004"},
 		{"match x { Some(1) => 1 }", "ERR SYN.0004"},
 		{"match x { Some(Some(y)) => 1 }", "ERR SYN.0004"},
+		{"match x { E::A(_) | E::B(1) => 1 }", "ERR SYN.0004"},
+		{"match x { E::A(_) | E::B(E::C) => 1 }", "ERR SYN.0004"},
 		{`match x { "s" => 1 }`, "ERR SYN.0005"},
 		{"match x { 1.5 => 1 }", "ERR SYN.0005"},
 		{"a +", "ERR SYN.0001"},
