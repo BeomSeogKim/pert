@@ -101,3 +101,20 @@ func TestLayoutQueryDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+// T9, T17, T21, I19: a required layout query can size a declaration
+// or provide an enum discriminant on the selected target.
+func TestBuiltinEnumLayoutInDeclarations(t *testing.T) {
+	const src = `
+struct S { options: [Option<ThreadError>; 3], value: u32 }
+@repr(usize) enum Layout { ValueOffset = offsetof(S, value) }
+struct T { data: [u8; if checked_enum<Layout>(8usize) == Some(Layout::ValueOffset) && alignof(target::Os) == 1usize { 1usize } else { 1usize / 0usize }] }
+`
+	for _, target := range []string{"aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"} {
+		t.Run(target, func(t *testing.T) {
+			if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": src}, target); got != "" {
+				t.Errorf("diagnostics %q", got)
+			}
+		})
+	}
+}

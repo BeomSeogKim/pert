@@ -156,9 +156,6 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 		return 4, 4, Sized // H14: the u32 representation
 	}
 	obj := t.Obj
-	if obj.Decl == nil {
-		return 0, 0, Unsupported // a built-in nominal type
-	}
 	if obj.Kind == types.EnumType {
 		// T20: the native encoding of an enum with payloads is a u8 tag
 		// followed by every payload of every variant in declared order,
@@ -183,7 +180,12 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 				return l.of(types.ByName[name])
 			}
 		}
+		// T20, G27: the backend uses a byte tag for fieldless enums
+		// without an explicit representation, including built-in enums.
 		return 1, 1, Sized
+	}
+	if obj.Decl == nil {
+		return 0, 0, Unsupported // A1, A3, A27: opaque grants without a defined layout
 	}
 	if l.active[obj] {
 		return 0, 0, Unsized // T32: a by-value recursion cycle

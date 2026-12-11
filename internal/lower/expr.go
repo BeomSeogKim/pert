@@ -460,11 +460,10 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, fromPlace bool, view
 // S26, I1, I5: evaluate an indirect callee before arguments in source order.
 func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	defer b.cleanups(e)
-	if _, ok := b.object(e.Fun).(*check.TypeObj); ok {
-		return b.construct(e, t)
-	}
 	var op ir.Op
 	switch fn := b.object(e.Fun).(type) {
+	case *check.TypeObj:
+		return b.construct(e, fn.Named)
 	case *check.Func:
 		if fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil && !b.test {
 			// Guard: X30 rejects a call of a test outside test bodies
@@ -525,13 +524,9 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 }
 
 // T18, I1: field initializers are evaluated in written order and placed
-// in declaration order (T15).
-func (b *builder) construct(e *syntax.CallExpr, t types.Type) *ir.Value {
-	named, ok := t.(*types.Named)
-	if !ok {
-		b.unsupported(e.Sp, "construction of %s", t)
-		return nil
-	}
+// in declaration order (T15); the constructor's expression type can be
+// never even though its resolved callee names a struct (T24).
+func (b *builder) construct(e *syntax.CallExpr, named *types.Named) *ir.Value {
 	fields := make([]*ir.Value, len(named.Obj.Fields))
 	for _, init := range e.Fields {
 		v := b.expr(init.Value)
@@ -540,7 +535,7 @@ func (b *builder) construct(e *syntax.CallExpr, t types.Type) *ir.Value {
 		}
 		fields[fieldIndex(named, init.Name.Name)] = v
 	}
-	return b.emit(ir.Op{Kind: ir.MakeStruct, Args: fields}, t, e.Sp)
+	return b.emit(ir.Op{Kind: ir.MakeStruct, Args: fields}, named, e.Sp)
 }
 
 func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t types.Type, site source.Span) *ir.Value {
@@ -659,13 +654,13 @@ func (b *builder) placeAddr(e syntax.Expr, site source.Span) *ir.Value {
 		}
 		return b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, t, x.Sp)
 	case *syntax.SelectExpr:
+		base := b.placeAddr(x.X, site)
+		if !b.live() {
+			return nil // T24, I3: a diverging base never selects a field
+		}
 		field := fieldIndex(b.info.Types[x.X], x.Name.Name)
 		if field < 0 {
 			b.unsupported(x.Sp, "write place .%s", x.Name.Name)
-			return nil
-		}
-		base := b.placeAddr(x.X, site)
-		if !b.live() {
 			return nil
 		}
 		return b.emit(ir.Op{Kind: ir.FieldAddr, Args: []*ir.Value{base}, Fields: []int{field}}, t, x.Sp)

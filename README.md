@@ -363,20 +363,13 @@ are the evidence for each item.
     operand of `||` in
     `k || (if k { s } else { make_s(a) }).n > 5u8` or an arm of another
     conditional.
-  - A layout query that requires an unsupported built-in nominal layout,
-    such as `sizeof(Threads)`, `alignof(target::Os)`,
-    `sizeof(Option<ThreadError>)` or `offsetof(S, n)` when `S`
-    also has a `Threads` field.
+  - A layout query that requires an opaque grant layout missing from
+    stage 0, such as `sizeof(Threads)` or `offsetof(S, n)` when `S` also
+    has a `Threads` field.
   - `split_write` on a projected array whose elements hold views, such as
     `split_write(write h.v[..], 1usize)`. Even for a plain local array of
     views, passing a split half to `checked_slice` hits the limit.
   - A worker returning `never`.
-
-  In the following cases `pert check` succeeds, and lowering stops
-  `pert build` with `build_failed` and `TARGET.0007`.
-
-  - Evaluating a constructor with a field initializer that always diverges,
-    or a writable field projection whose base always diverges.
 
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails
