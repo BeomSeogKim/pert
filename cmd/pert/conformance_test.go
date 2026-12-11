@@ -70,7 +70,16 @@ func TestCLIConformance(t *testing.T) {
 	violated := func(t *testing.T) {
 		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n", "")
 	}
-	const unsupportedSource = "fn b() -> usize { return sizeof(Threads); }\n"
+	const unsupportedSource = `
+fn worker(xs: read Slice<View<Bytes>>) { _ = len(xs); }
+fn b(t: read Threads) {
+    let bytes = [0u8];
+    var views = [bytes[..]];
+    split_write(write views[..], 0usize) as left, _ {
+        thread::spawn(t, worker(left)) as h { thread::join(move(h)); } else (_) {}
+    } else {}
+}
+`
 	unsupported := func(t *testing.T) {
 		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n"+unsupportedSource, "")
 	}

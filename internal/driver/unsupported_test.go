@@ -13,7 +13,17 @@ import (
 // V4, X14, TOOL.0015: an unsupported construct selects `unsupported`
 // (exit 2) ahead of `violated`, and after `missing_prerequisite`.
 func TestUnsupportedOutcome(t *testing.T) {
-	const src = "fn a() -> u8 {\n    return missing();\n}\n\nfn b() -> usize { return sizeof(Threads); }\n"
+	const src = `
+fn a() -> u8 { return missing(); }
+fn worker(xs: read Slice<View<Bytes>>) { _ = len(xs); }
+fn b(t: read Threads) {
+    let bytes = [0u8];
+    var views = [bytes[..]];
+    split_write(write views[..], 0usize) as left, _ {
+        thread::spawn(t, worker(left)) as h { thread::join(move(h)); } else (_) {}
+    } else {}
+}
+`
 	withSource := func(name, content string) string {
 		if name == "src/a.pert" {
 			return src

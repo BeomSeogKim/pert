@@ -25,6 +25,10 @@ const (
 // storage type for cDirect, the array or integer type for cHFA and
 // cCoerced, and ptr (an argument) or void (a result) for cIndirect.
 func (e *emitter) cClass(t types.Type, result bool) (cPass, string) {
+	if check.IsAllocator(t) {
+		// A9, A19: the synthetic C test bridge passes the allocator handle as a pointer.
+		return cDirect, e.storageType(t)
+	}
 	named, ok := t.(*types.Named)
 	if !ok || named.Obj.Kind != types.StructType {
 		return cDirect, e.storageType(t)

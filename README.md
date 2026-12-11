@@ -263,9 +263,12 @@ are the evidence for each item.
 - **Types and expressions.** Integers, floats, `bool`, `char`, arrays,
   slices, views, structs (named-field construction), enums whose variants
   carry several payloads, `Option` and `Result`, `@repr(C)` structs, and the
-  layout queries `sizeof`, `alignof` and `offsetof`. A path that names
-  only a type, a module or a built-in operation without a value form, used
-  as a value (`let g = len;`), is `NAME.0001`.
+  layout queries `sizeof`, `alignof` and `offsetof`. Opaque grants such as
+  `Threads` and aggregates that contain one by value are unsized (T32).
+  Layout queries on them report `TYPE.0012`, including `offsetof(S, n)`
+  when `S` also has a `Threads` field. A path that names only a type, a
+  module or a built-in operation without a value form, used as a value
+  (`let g = len;`), is `NAME.0001`.
 - **Constants.** A constant of array or struct type lives in static storage,
   so a view of it, written `View<Bytes> from static`, stays valid after the
   function that formed it returns. `len` and element selection work in
@@ -356,14 +359,9 @@ are the evidence for each item.
 
 ### What stage 0 does not do yet
 
-- **Language.** Known cases where the checker reports `TOOL.0015` include
-  the following.
-
-  - A layout query that requires an opaque grant layout missing from
-    stage 0, such as `sizeof(Threads)` or `offsetof(S, n)` when `S` also
-    has a `Threads` field.
-  - Other whole-half uses of `split_write` over elements containing views,
-    such as passing a half to a worker's `read` parameter in `thread::spawn`.
+- **Language.** Stage 0 reports `TOOL.0015` for some whole-half uses of
+  `split_write` over elements containing views, such as passing a half to a
+  worker's `read` parameter in `thread::spawn`.
 
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails

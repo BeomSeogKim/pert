@@ -89,14 +89,42 @@ func TestLayoutQueryDiagnostics(t *testing.T) {
 		// T17: an existing accessible direct field is required.
 		{"missing field of built-in", "fn f() -> usize { return offsetof(Threads, missing); }", "TYPE.0012@missing"},
 		{"missing field of opaque layout", "struct S { t: Threads } fn f() -> usize { return offsetof(S, missing); }", "TYPE.0012@missing"},
-		{"existing field of opaque layout", "struct S { t: Threads } fn f() -> usize { return offsetof(S, t); }", "TOOL.0015@offsetof(S, t)"},
-		{"sizeof opaque layout", "fn f() -> usize { return sizeof(Threads); }", "TOOL.0015@sizeof(Threads)"},
 		{"ordinary layout queries", "struct S { n: u8 } fn f() -> usize { return sizeof(S) + alignof(S) + offsetof(S, n); }", ""},
+		// T32, A27: a grant makes every aggregate containing it by value unsized.
+		{"size of grant", "fn f() -> usize { return sizeof(Threads); }", "TYPE.0012@sizeof(Threads)"},
+		{"alignment of grant", "fn f() -> usize { return alignof(Threads); }", "TYPE.0012@alignof(Threads)"},
+		{"size of allocator grant", "fn f() -> usize { return sizeof(Allocator); }", "TYPE.0012@sizeof(Allocator)"},
+		{"size of grant struct", "struct S { t: Threads } fn f() -> usize { return sizeof(S); }", "TYPE.0012@sizeof(S)"},
+		{"alignment of grant enum", "enum E { Plain, Granted(Threads) } fn f() -> usize { return alignof(E); }", "TYPE.0012@alignof(E)"},
+		{"size of empty grant array", "fn f() -> usize { return sizeof([Threads; 0]); }", "TYPE.0012@sizeof([Threads; 0])"},
+		{"alignment of nested grant", "fn f() -> usize { return alignof(Result<u8, Option<Allocator>>); }", "TYPE.0012@alignof(Result<u8, Option<Allocator>>)"},
+		{"offset of grant field", "struct S { t: Threads } fn f() -> usize { return offsetof(S, t); }", "TYPE.0012@offsetof(S, t)"},
+		{"offset preceding grant field", "struct S { n: u8, t: Threads } fn f() -> usize { return offsetof(S, n); }", "TYPE.0012@offsetof(S, n)"},
+		{"function taking a grant", "fn f() -> usize { return sizeof(fn(read Threads) -> u8); }", ""},
+		{"view of grants", "fn f() -> usize { return sizeof(View<Slice<Threads>>); }", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			if got := requiredConstCodes(t, map[string]string{"app::a": test.src}); got != test.want {
 				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// T17, T32, K12, I19: the same diagnostic applies in required constants.
+func TestGrantLayoutInRequiredConstants(t *testing.T) {
+	tests := []struct{ name, src, query string }{
+		{"constant initializer", "const N: usize = sizeof(Threads);", "sizeof(Threads)"},
+		{"declaration array length", "struct S { bytes: [u8; alignof(Allocator)] }", "alignof(Allocator)"},
+		{"enum discriminant", "struct S { n: u8, t: Threads } @repr(usize) enum E { A = offsetof(S, n) }", "offsetof(S, n)"},
+		{"repeat count", "fn f() { _ = [0u8; sizeof([Threads; 0])]; }", "sizeof([Threads; 0])"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			want := "TYPE.0012@" + test.query
+			if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": test.src}, "aarch64-apple-darwin"); got != want {
+				t.Errorf("got %q, want %q", got, want)
 			}
 		})
 	}

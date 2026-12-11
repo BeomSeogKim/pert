@@ -55,7 +55,7 @@ type LayoutState int
 
 const (
 	Sized       LayoutState = iota
-	Unsized                 // T32: bare Slice or Text, a by-value cycle, or no usize fit
+	Unsized                 // T32: bare Slice or Text, opaque grant, by-value cycle, or no usize fit
 	Unknown                 // a type left invalid by an earlier diagnostic
 	Unsupported             // a layout stage 0 does not define
 )
@@ -149,8 +149,8 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 	if IsBuffer(t) {
 		return 4 * l.ptr, l.ptr, Sized
 	}
-	if IsAllocator(t) {
-		return l.ptr, l.ptr, Sized
+	if grantKind(t) != "" {
+		return 0, 0, Unsized // T32, A27: opaque capability types
 	}
 	if IsAtomic(t) {
 		return 4, 4, Sized // H14: the u32 representation
@@ -185,7 +185,7 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 		return 1, 1, Sized
 	}
 	if obj.Decl == nil {
-		return 0, 0, Unsupported // A1, A3, A27: opaque grants without a defined layout
+		return 0, 0, Unsupported
 	}
 	if l.active[obj] {
 		return 0, 0, Unsized // T32: a by-value recursion cycle
@@ -240,11 +240,7 @@ func (c *bodyChecker) layoutExpr(e *syntax.LayoutExpr) types.Type {
 		return invalid
 	}
 	_, _, state := Layout(t, c.ptrBits)
-	switch state {
-	case Unknown:
-		return invalid
-	case Unsized:
-		c.report("TYPE.0012", e.Sp, fmt.Sprintf("%s requires a sized type, found %s", e.Op, t))
+	if state == Unknown {
 		return invalid
 	}
 	if e.Op == "offsetof" {
@@ -263,7 +259,11 @@ func (c *bodyChecker) layoutExpr(e *syntax.LayoutExpr) types.Type {
 			return invalid
 		}
 	}
-	if state == Unsupported {
+	switch state {
+	case Unsized:
+		c.report("TYPE.0012", e.Sp, fmt.Sprintf("%s requires a sized type, found %s", e.Op, t))
+		return invalid
+	case Unsupported:
 		return c.unsupported(e.Sp, fmt.Sprintf("%s of %s", e.Op, t))
 	}
 	return bodySize
