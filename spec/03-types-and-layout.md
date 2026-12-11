@@ -104,6 +104,11 @@ layout.
   `@repr`; it then requires explicit, unique, representable discriminants, has
   the size and alignment of its backing type, and a checked conversion from an
   integer, `checked_enum<T>` (K5), yields `None` for an unassigned value.
+- **T36.** The backing type is the expected type of an explicit
+  discriminant under T21, and a well-typed discriminant expression
+  of a different type is diagnosed as `TYPE.0001` at that
+  expression, including when a literal's suffix fixes the
+  different type inside grouping parentheses (T2, T4, I19, Q3).
 - **T22.** `Option<T>` has `None` and `Some(T)`; `Result<T, E>` has `Ok(T)` and
   `Err(E)`; there is no null; raw nullable pointers exist only inside a
   declared trusted boundary.
@@ -141,6 +146,14 @@ layout.
   `CONST.0002` at a disallowed form and with evaluation cycles and
   invalid evaluation diagnosed only for dependencies and operations
   actually reached by constant evaluation (T29, I19, Q5).
+- **T35.** A constant expression may use listed or repeated array
+  literals under T9, field selections of constant struct values
+  under S22, array element selections of constant arrays with
+  constant `usize` indices under T13, and B2 `len` on constant array
+  operands evaluated under I1, all under ordinary typing and
+  ownership rules, while the forms permitted by T29 exclude O18
+  whole-array borrows, O2 `copy` and obtaining a function value
+  from a free function name under T25 (T34, I19).
 - **T30.** Safe code reads a local only after it is definitely initialized on
   every reaching path; no declaration implicitly zero-initializes storage.
 

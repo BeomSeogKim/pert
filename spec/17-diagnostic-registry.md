@@ -281,6 +281,11 @@ contracts of the other chapters.
   access uses its specific LOAN row when available, and a second join of an
   already consumed handle uses THREAD.0009 with the first consumption as
   related evidence.
+- **Q33.** When one operation satisfies both `LOAN.0007` and
+  `LOAN.0009` by invalidating the same storage, emit `LOAN.0007`
+  for that invalidation with its O33 evidence and optionally the
+  reserved destination as D2 related evidence, retaining
+  independent errors under Q2 and D6 (I3, I6, O21).
 - **Q5.** Report a literal's range error at the literal, a failed required
   evaluation at the evaluated operation, and an ordinary executed trap with its
   B10 kind and site as runtime evidence under E9–E14.
@@ -291,6 +296,14 @@ contracts of the other chapters.
   under T29 and Q5 and with references that depend on the failure
   treated under D6 and optionally attached as related spans under
   D2 (I19, V16, V20).
+- **Q34.** Within each check of a program or fixture for one plan,
+  target and configuration, the checker emits one `CONST.0001`
+  for each constant that depends on itself through references
+  followed by required constant evaluation, using its initializer
+  as the primary span for a cycle through initializers and treating
+  references that reach the cycle from outside it as dependent
+  failures under D6 with optional D2 related spans (T29, T34, I19,
+  V16, V20).
 - **Q6.** An occurrence points at the offending expression, token, attribute,
   declaration or plan field as applicable, a conflicting loan points at the new
   access with O33's surviving use attached, and a rule violation points at the

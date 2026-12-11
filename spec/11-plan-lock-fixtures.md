@@ -76,6 +76,13 @@ benchmark := { "id": name, "function": dpath, "fixture": path,
 - **J3.** A `path` is relative to the directory of its plan and names an
   existing file or directory with exactly that spelling; only a `dep-path` may
   leave that directory; a path listed twice in one array is an error.
+- **J40.** In resolving a required non-pinned input of a validated
+  plan under J3, the absence of an exact-spelling directory entry is
+  `PLAN.0022` even if another spelling would match on the host, and
+  an exact entry that violates an applicable path constraint is
+  `PLAN.0008`, with either resolution failure yielding
+  `missing_prerequisite` unless a more specific input rule applies
+  (G25, J21, J38, Q2, V4).
 - **J4.** `package` is the package's local name (S20), and each key of
   `dependencies` is the local name of the package whose plan lies at `path` and
   equals that plan's `package`; over the resolved plan one name denotes one

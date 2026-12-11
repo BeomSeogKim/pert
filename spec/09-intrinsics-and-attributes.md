@@ -25,6 +25,7 @@ Table version 1.0. The rules cited in a row are the contract of its operation.
 | Cost `proof` | Apply C1–C10 and C27 to the indicated cleanup, reporting or platform implementation |
 | Cost `alloc` | May request fresh dynamic storage, subject to the explicitly specified empty-input case |
 | Const `yes` | Permitted with constant operands under T29 and I19 on the declared target |
+| Const `array` | Permitted with a constant array operand under T35 and I19 on the declared target |
 | Privilege | `—` needs no grant or trusted body, a grant type names an explicit parameter, and `trusted` requires an A11 body |
 
 - **K1.** When an operation has the corresponding roles, its arguments appear
@@ -73,7 +74,7 @@ Table version 1.0. The rules cited in a row are the contract of its operation.
 
 | Name | Parameters and type constraints | Result | Trap | Cost | Const | Privilege | Contract |
 |---|---|---|---|---|---|---|---|
-| `len` | `s: read S` for a B2 sequence or view | `usize` | — | free | no | — | B2 |
+| `len` | `s: read S` for a B2 sequence or view | `usize` | — | free | array | — | B2, T35 |
 | `checked_slice` | `s: read S, start: usize, end: usize` for a B7 source | `Option<View<R> from s>` | — | free | no | — | B7, K6 |
 | `validate_utf8` | `src: read Bytes` | `Option<View<Text> from src>` | — | free | no | — | T8, T14, K7 |
 | `equal_elements` | `a: read Slice<T>, b: read Slice<T>` for an E25/E26 equality type `T` | `bool` | — | free | no | — | E26–E28, K8 |
