@@ -271,7 +271,8 @@ are the evidence for each item.
   function that formed it returns. `len` and element selection work in
   constant expressions, and a constant that depends on the target is
   evaluated for the target being built. The built-in scalar operations,
-  such as `wrapping_add`, are evaluated in constant expressions.
+  such as `wrapping_add` and `checked_add`, and float arithmetic are
+  evaluated in constant expressions.
 - **Control flow.** `if`, `match` (with shared arms such as
   `E::A(x) | E::B(x)`, and integer, `char`, `bool` and unit patterns; a
   float or text literal is not a pattern and is `SYN.0005`),
@@ -302,10 +303,20 @@ are the evidence for each item.
   rejected with `TYPE.0029` (spec O39). A value that may hold a pending
   `Result`, such as a call result of type `Option<Result<..>>`, is
   `RESULT.0001` when it is discarded, overwritten or abandoned (spec E31).
+  A conditional whose arms are a place on one path and an owned value on
+  another may be a `read` argument or be discarded; the owned value is
+  released only on the path that made it (spec O36).
 - **Function values.** `fn` values, indirect calls and C callback pointers.
+  A function value carries the caller obligation of its function
+  (`@unsafe_call`), and a call through a `@noalloc` function type keeps
+  that contract.
 - **Threads.** Scoped `thread::spawn` and `thread::join`, with a joined
   `Result` bound, passed, returned, propagated or matched later, and
-  `split_write`, also over a local array of views (spec chapter 07).
+  `split_write`, also over a local array of views, whose halves may be
+  indexed, iterated, passed on, filled or split again (spec chapter 07).
+  `AtomicU32` cells (`atomic_u32`, `atomic_load`, `atomic_store`,
+  `atomic_fetch_add`) are shared between threads by `read` loans, as a
+  binding, a field or an array element (spec chapter 07).
 - **C ABI.** `extern(C)` declarations checked against the pinned binding
   catalogs of the toolchain, `@export` functions, and `@repr(C)` structs passed
   by value and by pointer. See [`docs/target-files.md`](docs/target-files.md).
@@ -336,27 +347,44 @@ are the evidence for each item.
 
 - **Language.** The checker reports `TOOL.0015` for constructs that the
   specification defines and stage 0 does not support yet. The message names
-  the construct. Known cases, each with a test in `internal/check`:
-  - a whole value of an array with more than 8,192 elements (TOOL.0015),
-    such as `let b = a;` for `a: [u8; 70000]`, or one returned by value
+  the construct. Known cases, each checked against this commit:
+  - a whole value of an array with more than 8,192 elements, such as
+    `let b = a;` for `a: [u8; 70000]`, or one returned by value
     (`internal/check/large_values.go`); the uses through its storage,
     listed above, are supported;
-  - a function value that stands for a function with a caller obligation
-    (`@unsafe_call`) or a bare built-in, and a `@noalloc` contract
-    inferred for or proved through an indirect call
-    (`internal/check/indirect_calls_test.go`);
-  - array lengths and enum discriminants that use a layout query or a
-    target constant (`sizeof(u32)`, `target::os`);
-  - a constant expression that applies a checked intrinsic such as
-    `checked_add`, or float arithmetic
-    (`internal/check/bodies_const_forms_test.go`);
-  - intrinsics outside the supported set, such as `atomic_u32`.
+  - an array length or an enum discriminant in a declaration that uses a
+    layout query or a target constant (`sizeof(u32)`, `target::os`), where
+    the same expression in a function body is supported
+    (`internal/check/decltypes_const_test.go`);
+  - a `checked_enum` in a declaration constant whose enum is declared later
+    in the package, or is the enum being declared
+    (`TestConstCheckedEnumOrder`);
+  - a constant that depends on the target and has a float type or another
+    form that lowering cannot keep as a value;
+  - a conditional with a place arm and an owned arm, where it is not a
+    `read` argument or discarded: as a `match` subject, as the operand of a
+    projection, as an iterated array or as a spawn argument
+    (`internal/check/ownership_oracle_seeds_test.go`);
+  - a projection of a field or an element out of a temporary that needs
+    cleanup, inside a conditional operand or a spawn argument, such as
+    `thread::spawn(t, work(make(a).n))`;
+  - a half of `split_write` over views that is bound to another name
+    (`let m = r;`) instead of being used where it is;
+  - an `AtomicU32` bound by a pattern from a `match` on a place, such as
+    `match o { Some(c) => ... }` for `o: Option<AtomicU32>`; a `match` on
+    the temporary itself is supported;
+  - a worker argument or result that holds an enum payload or a `Result`
+    nested in another type: `thread::spawn(t, work(E::A(1u8)))` for an
+    enum `E` with a payload;
+  - a view into the inline payload of an enum variant that is returned or
+    kept past its arm, and `raw_data` of such a view
+    (`internal/check/loans_test.go`).
 
-  The list is not complete. The step that lowers a checked package to IR has
-  limits of its own: it rejects, for example, a call to an `@test` function
-  from code that is not a test, which the checker accepts
-  (`internal/lower`, `TestLowerTestCall`). Such a case stops `pert build`
-  with `build_failed` and `TARGET.0007`.
+  The list is not complete. The step that lowers a checked package to IR
+  keeps a refusal for every form it cannot translate; a program that the
+  checker accepts and lowering refuses stops `pert build` with
+  `build_failed` and `TARGET.0007`. No such program is known at this
+  commit.
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails
   with `TARGET.0006`. The Linux and Windows signature catalogs of the example
