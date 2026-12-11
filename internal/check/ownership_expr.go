@@ -22,10 +22,18 @@ func (c *ownershipChecker) typed(e syntax.Expr) bool {
 	return t != nil && t != invalid
 }
 
+// D6: a match expression whose arms fail to type has no type of its own,
+// but its subject is still evaluated, so a move in it still happens and
+// the moved owner is not abandoned at the exit.
+func (c *ownershipChecker) typedSubject(e syntax.Expr) bool {
+	m, ok := e.(*syntax.MatchExpr)
+	return ok && c.typed(m.Subject)
+}
+
 // I1, I2, O36: visit operands in evaluation order and apply the use of a
 // conditional value to each value-producing arm.
 func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
-	if c.state == nil || !c.typed(e) {
+	if c.state == nil || !c.typed(e) && !c.typedSubject(e) {
 		return
 	}
 	switch e := e.(type) {

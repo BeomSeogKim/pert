@@ -68,6 +68,16 @@ func TestCascades(t *testing.T) {
 		{"borrowed value bound", map[string]string{"a.pert": "fn f(x: read Bytes) { let y = move(x); _ = y; }"}, "OWN.0008"},
 		{"borrowed value wrapped", map[string]string{"a.pert": "fn f(x: read Bytes) -> Option<Bytes> { return Some(x); }"}, "OWN.0008"},
 		{"borrowed payload returned", map[string]string{"a.pert": "fn f(o: read Option<Bytes>) -> Bytes { return match o { Some(p) => p, None => return f(o) }; }"}, "OWN.0008"},
+		// TYPE.0001 and RESULT.0001: a match expression whose arm fails to
+		// type still moves its subject, so no pending Result is abandoned.
+		{"failed arm of a Result match", map[string]string{"a.pert": "fn f(r: Result<u8, Buffer>) -> bool { return match move(r) { Ok(b) => b, Err(_) => false }; }"}, "TYPE.0001"},
+		{"failed Err arm of a Result match", map[string]string{"a.pert": "fn f(r: Result<Buffer, u8>) -> bool { return match move(r) { Ok(_) => true, Err(e) => e }; }"}, "TYPE.0001"},
+		{"failed shared arm of a Result match", map[string]string{"a.pert": "fn n(b: Buffer) -> u8 { drop(move(b)); return 0u8; } fn f(r: Result<Buffer, Buffer>) -> bool { return match move(r) { Ok(b) | Err(b) => n(move(b)) }; }"}, "TYPE.0001"},
+		{"failed arm of a bound Result match", map[string]string{"a.pert": "fn f(r: Result<u8, Buffer>) -> bool { let x: bool = match move(r) { Ok(b) => b, Err(_) => false }; return x; }"}, "TYPE.0001"},
+		{"failed arm of a statement match", map[string]string{"a.pert": "fn f(r: Result<u8, Buffer>) { match move(r) { Ok(b) => { let x: bool = b; _ = x; }, Err(_) => {}, } }"}, "TYPE.0001"},
+		{"failed arm of an Option match", map[string]string{"a.pert": "fn f(r: Option<Buffer>) -> bool { return match move(r) { Some(_) => 1u8, None => false }; }"}, "TYPE.0001"},
+		// An independent pending Result is kept beside the type error.
+		{"type error beside an abandoned Result", map[string]string{"a.pert": "fn f(r: Result<u8, Buffer>) { let x: bool = 1u8; _ = x; }"}, "NAME.0009 TYPE.0001 RESULT.0001"},
 		// SYN.0001 stops the semantic stages (S19, D6).
 		{"syntax error before a name error", map[string]string{"a.pert": "fn f() { zz(); }", "b.pert": "fn g() {"}, "SYN.0001"},
 		// A failed declaration is a failed premise of its callers' contracts
