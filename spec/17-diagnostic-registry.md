@@ -83,7 +83,7 @@ contracts of the other chapters.
 | SYN.0007 | error | M | A comma is used in an empty list or to turn a parenthesized expression into a tuple. | S34 |
 | SYN.0008 | error | M | A scoped split or spawn lacks its prescribed bindings or blocks, or is used as a value. | S35, K18 |
 | SYN.0009 | error | M | The operand of explicit move lacks place syntax or fails the move storage requirement. | O4, O38, K11 |
-| NAME.0001 | error | M | A name or qualified member has no binding in this scope. | S21, S24, S26, B3 |
+| NAME.0001 | error | M | A name or qualified member has no binding in this scope, or a path has no value binding in an ordinary value expression under Q35. | S21, S24, S26, B3, Q35 |
 | NAME.0002 | error | M | A cross-module use lacks a direct import required by S21 in the plan being checked, or uses a test-only import outside the functions that X26 permits. | S21, X26 |
 | NAME.0003 | error | M | A declaration, variant or struct field is inaccessible at this use. | S22 |
 | NAME.0004 | error | M | A name is declared twice in one scope. | S25 |
@@ -130,6 +130,7 @@ contracts of the other chapters.
 | TYPE.0026 | error | M | Shared-arm alternatives are not variants or disagree on binding names, types or ownership modes. | Y14, Y15 |
 | TYPE.0027 | error | M | A resolved intrinsic has operands outside its declared domain, absent a more specific trigger. | K3, K12, K14 |
 | TYPE.0028 | error | M | The destination of a simple or compound assignment has slice type, including Bytes. | S38, T10, T32, Y23 |
+| TYPE.0029 | error | M | A write parameter in a source function declaration or function type has a view-bearing type under O39. | O8, O39 |
 | FLOW.0001 | error | M | A non-unit function has a normally completing path without a returned value. | S11, S12, S33 |
 | FLOW.0002 | error | M | A break or continue has no enclosing loop in this function. | S15, S33 |
 | FLOW.0003 | error | M | A match fails to cover a possible value or required variant. | S16, S17 |
@@ -274,6 +275,12 @@ contracts of the other chapters.
   TYPE.0001, a disallowed operator is TYPE.0004, an inadmissible explicit
   conversion is TYPE.0005 and a noncopying named argument needing transfer is
   OWN.0001.
+- **Q35.** In an ordinary value expression the checker reports
+  `NAME.0001` at a path that names only a type, a module or a
+  built-in operation without a value form, or whose member is
+  absent from a built-in module, with a more specific call or
+  syntax diagnostic selected under Q2 where it applies (B3, S21,
+  S26, T25, Y18, G8, G27, K26).
 - **Q28.** For a broken declared noalloc contract, C27's decisive status
   selects COST.0001 for may_allocate or COST.0002 for unknown, with the
   shortest C10 witness for that status and no failure for verified or

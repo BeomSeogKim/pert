@@ -48,6 +48,12 @@ This chapter specifies how values are owned, moved, lent and cleaned up.
 
 - **O8.** A plain parameter receives a value, `read` borrows shared access and
   `write` borrows exclusive access; `write` requires mutable storage.
+- **O39.** The type of a `write` parameter in a Pert source function
+  declaration or function type cannot be a `View` or contain one
+  recursively through an array or slice element type, a struct
+  field type or a possible variant payload type including those of
+  `Option` and `Result`, with `TYPE.0029` at the parameter type
+  for a violation (O8, O19, O20, O31, T25, Y10).
 - **O9.** A call site does not mark a `read` argument; the callee's signature
   and the borrow diagnostic show the shared loan, and a query exposes a loan
   that a returned view extends.

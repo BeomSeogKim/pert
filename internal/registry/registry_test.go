@@ -13,8 +13,8 @@ func TestTable(t *testing.T) {
 	if len(Domains) != 22 || Domains[0] != "PLAN" || Domains[21] != "TOOL" {
 		t.Fatalf("domains: %v", Domains)
 	}
-	if len(Codes) != 221 {
-		t.Fatalf("got %d codes, want 221", len(Codes))
+	if len(Codes) != 222 {
+		t.Fatalf("got %d codes, want 222", len(Codes))
 	}
 	form := regexp.MustCompile(`^[A-Z]+\.[0-9]{4}$`)
 	seen := map[string]bool{}
@@ -29,7 +29,7 @@ func TestTable(t *testing.T) {
 			t.Errorf("incomplete entry %+v", c)
 		}
 	}
-	want := map[string]int{"error/J": 25, "error/M": 130, "error/N": 50, "report/N": 16}
+	want := map[string]int{"error/J": 25, "error/M": 131, "error/N": 50, "report/N": 16}
 	for k, n := range want {
 		if sev[k] != n {
 			t.Errorf("%s: got %d, want %d", k, sev[k], n)

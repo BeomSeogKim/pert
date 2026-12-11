@@ -243,7 +243,8 @@ armValue    = expr | "return" [expr] | "break" | "continue" ;
   that type under T2, and a suffix fixes the type of the pattern, which must
   equal the type of the subject; a `char` literal requires a `char` subject,
   and `true` or `false` a `bool` subject; the pattern `()` matches the one unit
-  value; a float literal and a text literal are not patterns.
+  value; a float or text literal used as a literal pattern is a syntax error
+  with `SYN.0005` at the literal token.
 
 ## Policy-file tokens
 - **Y25.** A policy file uses the text and comment productions and the

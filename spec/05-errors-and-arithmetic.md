@@ -31,6 +31,14 @@ arithmetic, comparison and byte order.
   obligation on the selected arm; matching through a `read` or `write`
   parameter or through a borrowed payload discharges no obligation of the
   owner; nested obligations stay under E4, E5 and F1.
+- **E31.** A value is treated as containing a pending `Result` for
+  E4 and E5 wherever an owned outstanding obligation is present
+  in any variant or component still possible in the checking state,
+  including a call result whose active variant is unknown, and
+  discarding or overwriting that value, or abandoning it on a
+  normal exit including the error exit of another `?`, is
+  `RESULT.0001` unless the obligation is discharged or transferred
+  (E2, E6, E30, F1, I5, O22).
 
 ## Traps and process termination
 
