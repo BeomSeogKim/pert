@@ -135,7 +135,7 @@ type Op struct {
 	Kind     OpKind
 	Result   *Value
 	Args     []*Value
-	Lit      string       // Const: the decoded literal in Go syntax ("42", "true", "()")
+	Lit      string       // Const: the decoded literal in Go syntax ("42", "true", "()"); atomic Intrinsic: the H16 ordering
 	Callee   string       // Call, FuncAddr: the declaration ID; Intrinsic: its name
 	TypeArgs []types.Type // Intrinsic: the B4 type arguments
 	Variant  int          // MakeVariant, VariantPayload

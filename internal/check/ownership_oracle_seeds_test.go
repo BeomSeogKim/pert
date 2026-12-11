@@ -672,5 +672,30 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T137-projected-temporary-"+tc.name, "projected-temporary", "projection", next, "cleanup", ordinary, "F1,O36,O22,O37,E4", tempT+tc.src, tc.codes...)
 	}
+	// T139, H9, H14, K17: an AtomicU32 is shared by read loans, also with
+	// scoped workers; its storage is never lent writably or replaced while
+	// it lives (THREAD.0008), and it moves only when no loan is live.
+	const bump = "fn bump(c: read AtomicU32) { _ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); } "
+	for _, tc := range []struct {
+		name, carrier, operand, edge, live, src string
+		codes                                   []string
+	}{
+		{"shared-loans", "binding", "argument", next, view, bump + "fn f() -> u32 { let c = atomic_u32(0u32); bump(c); bump(c); return atomic_load(c, AtomicOrdering::SeqCst); }", nil},
+		{"worker-read-loan", "binding", "spawn", next, view, bump + "fn f(t: read Threads) -> u32 { let c = atomic_u32(0u32); thread::spawn(t, bump(c)) as task { bump(c); thread::join(move(task)); } else (_) {} return atomic_load(c, AtomicOrdering::SeqCst); }", nil},
+		{"two-workers", "binding", "spawn", next, view, bump + "fn f(t: read Threads) -> u32 { let c = atomic_u32(0u32); thread::spawn(t, bump(c)) as a { thread::spawn(t, bump(c)) as b { thread::join(move(b)); } else (_) {} thread::join(move(a)); } else (_) {} return atomic_load(c, AtomicOrdering::SeqCst); }", nil},
+		{"worker-transfer", "binding", "spawn", next, flow, "fn own(c: AtomicU32) -> u32 { return atomic_load(c, AtomicOrdering::Relaxed); } fn f(t: read Threads) -> u32 { let c = atomic_u32(5u32); thread::spawn(t, own(move(c))) as task { return thread::join(move(task)); } else (_) { return 0u32; } }", nil},
+		{"worker-result", "binding", "spawn", "return", flow, "fn mk() -> AtomicU32 { return atomic_u32(5u32); } fn f(t: read Threads) -> u32 { thread::spawn(t, mk()) as task { let c = thread::join(move(task)); return atomic_load(c, AtomicOrdering::Relaxed); } else (_) { return 0u32; } }", nil},
+		{"move-while-lent", "binding", "spawn", next, view, bump + "fn sink(c: AtomicU32) { _ = c; } fn f(t: read Threads) { let c = atomic_u32(0u32); thread::spawn(t, bump(c)) as task { sink(move(c)); thread::join(move(task)); } else (_) {} }", []string{"LOAN.0007"}},
+		{"use-after-move", "binding", "argument", next, flow, bump + "fn sink(c: AtomicU32) { _ = c; } fn f() { let c = atomic_u32(0u32); sink(move(c)); bump(c); }", []string{"OWN.0002"}},
+		{"implicit-copy", "binding", "argument", next, flow, "fn sink(c: AtomicU32) { _ = c; } fn f() { let c = atomic_u32(0u32); sink(c); }", []string{"OWN.0001"}},
+		{"assign-while-lent", "binding", "assignment-target", next, view, bump + "fn f(t: read Threads) { var c = atomic_u32(0u32); thread::spawn(t, bump(c)) as task { c = atomic_u32(1u32); thread::join(move(task)); } else (_) {} }", []string{"THREAD.0008", "LOAN.0007"}},
+		{"write-loan-to-worker", "binding", "spawn", next, view, "fn w(c: write AtomicU32) { _ = c; } fn f(t: read Threads) { var c = atomic_u32(0u32); thread::spawn(t, w(write c)) as task { thread::join(move(task)); } else (_) {} }", []string{"THREAD.0008"}},
+		{"field-cell-shared", "field", "argument", next, view, bump + "struct S { c: AtomicU32, n: u8 } fn f(t: read Threads) -> u32 { let s = S(c: atomic_u32(0u32), n: 1u8); thread::spawn(t, bump(s.c)) as task { bump(s.c); thread::join(move(task)); } else (_) {} return atomic_load(s.c, AtomicOrdering::SeqCst); }", nil},
+		{"borrowed-match-payload", "binding", "match", next, view, "fn f() -> u32 { let o = Some(atomic_u32(5u32)); match o { Some(c) => { return atomic_load(c, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }", []string{"TOOL.0015"}},
+		{"owned-match-payload", "binding", "match", next, flow, "fn f() -> u32 { match Some(atomic_u32(5u32)) { Some(c) => { return atomic_load(c, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }", nil},
+		{"element-cell-shared", "element", "argument", next, view, bump + "fn f(t: read Threads) -> u32 { let cs = [atomic_u32(0u32), atomic_u32(0u32)]; thread::spawn(t, bump(cs[1usize])) as task { bump(cs[0usize]); thread::join(move(task)); } else (_) {} return atomic_load(cs[1usize], AtomicOrdering::SeqCst); }", nil},
+	} {
+		add("T139-atomic-"+tc.name, tc.carrier, tc.operand, tc.edge, tc.live, ordinary, "H9,H13,H14,H16,K17", tc.src, tc.codes...)
+	}
 	return rows
 }

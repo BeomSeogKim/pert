@@ -82,7 +82,9 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 	b.ifArms(ready, nil, func() *ir.Value {
 		depth := len(b.tasks)
 		b.tasks = append(b.tasks, threadContext{spawn: s, value: context, worker: callee})
-		args := b.arguments(s.Args, false, nil)
+		// H9, K17: a read parameter the worker lends by address receives
+		// the caller's storage, as a direct call passes it.
+		args := b.lentArguments(s.Args, worker.Type)
 		if b.live() {
 			b.emit(ir.Op{Kind: ir.ThreadStart, Callee: callee, Args: append([]*ir.Value{context}, args...)}, nil, s.Sp)
 			b.tasks[depth].binding = b.info.Defs[s.Handle]

@@ -110,6 +110,9 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 	if IsAllocator(t) {
 		return l.ptr, l.ptr, Sized
 	}
+	if IsAtomic(t) {
+		return 4, 4, Sized // H14: the u32 representation
+	}
 	obj := t.Obj
 	if obj.Decl == nil {
 		return 0, 0, Unsupported // a built-in nominal type

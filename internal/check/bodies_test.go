@@ -146,7 +146,8 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"return in a constant", "const a: u8 = match true { _ => return 1 };", "CONST.0002"},
 		{"out-of-subset statement", "fn f() { let big = [7u8; 70000]; let copied = big; _ = copied[0usize]; }", "TOOL.0015"},
 		{"uncertain unsupported completion", "fn f() -> u8 { let big = [7u8; 70000]; let copied = big; _ = copied[0usize]; }", "TOOL.0015"},
-		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
+		// H14 (T139): the atomic rows are checked; TestAtomicBodies.
+		{"atomic intrinsic", "fn f() { _ = atomic_u32(0u32); }", ""},
 		// T9, V4 (T133): a repeat beyond lowering's operand bound is
 		// unsupported at check, not a failure at build.
 		// T9 (T135): an array of more than 8192 elements lives in memory; a

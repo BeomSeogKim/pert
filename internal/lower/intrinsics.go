@@ -24,6 +24,55 @@ var loweredIntrinsics = map[string]bool{
 	"load_le": true, "load_be": true, "store_le": true, "store_be": true,
 	"raw_read_bytes": true, "raw_data": true, "raw_store": true,
 	"alloc_bytes": true, "copy_bytes": true, "drop": true,
+	"atomic_u32": true, "atomic_load": true, "atomic_store": true, "atomic_fetch_add": true,
+}
+
+// atomicOperation reports the H14 operations that take a cell by address.
+func atomicOperation(name string) bool {
+	return name == "atomic_load" || name == "atomic_store" || name == "atomic_fetch_add"
+}
+
+// H14, H16, K17: an atomic operation's cell is the address of its place,
+// or of a frame slot holding a temporary cell; the ordering is the H15
+// constant check established for this target.
+func (b *builder) atomic(name string, args []*syntax.Arg, t types.Type, site source.Span) *ir.Value {
+	var cell *ir.Value
+	if b.cellPlace(args[0].X) {
+		cell = b.placeAddr(args[0].X, args[0].Sp)
+	} else if v := b.expr(args[0].X); b.live() {
+		slot := b.slot("", v, args[0].Sp)
+		cell = b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, &types.RawPtr{Elem: v.Type}, args[0].Sp)
+	}
+	if !b.live() {
+		return nil
+	}
+	vals := append([]*ir.Value{cell}, b.arguments(args[1:len(args)-1], false, nil)...)
+	if !b.live() {
+		return nil
+	}
+	order := b.program.AtomicOrder(args[len(args)-1].X, b.target)
+	if order == "" {
+		b.unsupported(site, "atomic ordering without a checked value") // guard: check reports THREAD.0007
+		return nil
+	}
+	return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: name, Lit: order, Args: vals}, t, site)
+}
+
+// cellPlace reports a cell argument that names storage: a binding with a
+// slot, or a field or element of one, also an element of a view.
+func (b *builder) cellPlace(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.ParenExpr:
+		return b.cellPlace(x.X)
+	case *syntax.SelectExpr:
+		return b.cellPlace(x.X)
+	case *syntax.IndexExpr:
+		switch b.info.Types[x.X].(type) {
+		case *types.Slice, *types.View:
+			return x.Index != nil
+		}
+	}
+	return b.storagePlace(e)
 }
 
 // O10, O18: the whole-array place a[..] lends the array's storage as a

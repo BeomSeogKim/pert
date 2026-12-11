@@ -536,6 +536,24 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		result = bodyUnit
 	case "unreachable": // E10–E11
 		result = bodyNever
+	case "atomic_u32": // H14
+		get(0, types.Typ[types.U32], syntax.NoMode)
+		result = atomicType()
+	case "atomic_load", "atomic_store", "atomic_fetch_add": // H14–H16, K16, K17
+		get(0, atomicType(), syntax.Read)
+		order := 1
+		result = types.Typ[types.U32]
+		if name != "atomic_load" {
+			get(1, types.Typ[types.U32], syntax.NoMode)
+			order = 2
+		}
+		if name == "atomic_store" {
+			result = bodyUnit
+		}
+		ordering := c.mod.Scope.Parent.Lookup("AtomicOrdering").(*TypeObj).Named
+		if got := get(order, ordering, syntax.NoMode); got != invalid && got != bodyNever {
+			c.atomicOrder(name, args[order].X)
+		}
 	case "len": // B2
 		t := sequence(get(0, nil, syntax.Read))
 		domain(t, indexElem(t) != nil || t == types.Typ[types.Text] || t == nominalType("Buffer"), "len requires a sequence or view")

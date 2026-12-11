@@ -1,0 +1,120 @@
+// H14-H17, K16, K17 (T139): atomic cells in the contexts they appear in.
+
+fn bump(c: read AtomicU32, n: u32) {
+	var i = 0u32;
+	while i < n {
+		_ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed);
+		i += 1u32;
+	}
+}
+
+// H9, H17: two scoped workers share one cell by read loans; the joins
+// order their increments before the final load.
+fn count(t: read Threads, n: u32) -> u32 {
+	let c = atomic_u32(0u32);
+	thread::spawn(t, bump(c, n)) as a {
+		thread::spawn(t, bump(c, n)) as b {
+			bump(c, n);
+			thread::join(move(b));
+		} else (_) {
+			return 0u32;
+		}
+		thread::join(move(a));
+	} else (_) {
+		return 0u32;
+	}
+	return atomic_load(c, AtomicOrdering::SeqCst);
+}
+
+struct Counters { hits: AtomicU32, tag: u8, misses: AtomicU32 }
+
+fn bump_field(s: read Counters, n: u32) { bump(s.hits, n); _ = atomic_fetch_add(s.misses, 2u32, AtomicOrdering::AcqRel); }
+
+// A field and an element as the cell, shared with a worker.
+fn fields(t: read Threads, n: u32) -> u32 {
+	let s = Counters(hits: atomic_u32(0u32), tag: 7u8, misses: atomic_u32(0u32));
+	let cs = [atomic_u32(10u32), atomic_u32(20u32)];
+	thread::spawn(t, bump_field(s, n)) as task {
+		bump(cs[1usize], n);
+		bump(s.hits, n);
+		thread::join(move(task));
+	} else (_) {
+		return 0u32;
+	}
+	return atomic_load(s.hits, AtomicOrdering::Acquire) + atomic_load(s.misses, AtomicOrdering::Relaxed)
+		+ atomic_load(cs[0usize], AtomicOrdering::SeqCst) + atomic_load(cs[1usize], AtomicOrdering::SeqCst) + convert<u32>(s.tag);
+}
+
+fn sum_slice(cs: read Slice<AtomicU32>) -> u32 {
+	var total = 0u32;
+	for c in cs {
+		total += atomic_load(c, AtomicOrdering::Relaxed);
+	}
+	_ = atomic_fetch_add(cs[0usize], 100u32, AtomicOrdering::Release);
+	return total;
+}
+
+// H14: fetch_add returns the previous value and wraps modulo 2^32; a
+// store replaces the value; a temporary cell; a slice of cells; a cell
+// passed through a function value.
+fn single() -> u32 {
+	let c = atomic_u32(4294967295u32);
+	let before = atomic_fetch_add(c, 2u32, AtomicOrdering::SeqCst);
+	let after = atomic_load(c, AtomicOrdering::SeqCst);
+	assert(before == 4294967295u32);
+	assert(after == 1u32);
+	atomic_store(c, 40u32, AtomicOrdering::Release);
+	let temp = atomic_fetch_add(atomic_u32(5u32), 1u32, AtomicOrdering::Relaxed);
+	let cs = [atomic_u32(1u32), atomic_u32(2u32)];
+	let total = sum_slice(cs[..]);
+	let f: fn(read AtomicU32, u32) = bump;
+	f(c, 2u32);
+	return atomic_load(c, AtomicOrdering::Acquire) + temp + total + atomic_load(cs[0usize], AtomicOrdering::Acquire);
+}
+
+fn own(c: AtomicU32) -> u32 {
+	_ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed);
+	return atomic_load(c, AtomicOrdering::Relaxed);
+}
+
+fn make(n: u32) -> AtomicU32 { return atomic_u32(n); }
+
+// A cell moved into a worker, and a cell returned by one.
+fn transfer(t: read Threads) -> u32 {
+	let c = atomic_u32(8u32);
+	var got = 0u32;
+	thread::spawn(t, own(move(c))) as a {
+		got = thread::join(move(a));
+	} else (_) {
+		return 0u32;
+	}
+	thread::spawn(t, make(30u32)) as b {
+		let d = thread::join(move(b));
+		got += atomic_fetch_add(d, 1u32, AtomicOrdering::Relaxed) + atomic_load(d, AtomicOrdering::Relaxed);
+	} else (_) {
+		return 0u32;
+	}
+	return got;
+}
+
+// A cell bound by iteration is the element place itself (S14), and one
+// bound from an owned match subject is that payload (F1), never a copy
+// (O2).
+fn bound() -> u32 {
+	let cs = [atomic_u32(1u32), atomic_u32(2u32)];
+	for c in cs[..] {
+		_ = atomic_fetch_add(c, 10u32, AtomicOrdering::Relaxed);
+	}
+	for c in cs {
+		_ = atomic_fetch_add(c, 100u32, AtomicOrdering::Relaxed);
+	}
+	var total = 0u32;
+	match Some(atomic_u32(5u32)) {
+		Some(c) => {
+			_ = atomic_fetch_add(c, 1000u32, AtomicOrdering::Relaxed);
+			total = atomic_load(c, AtomicOrdering::Relaxed);
+		},
+		None => {},
+	}
+	return total + atomic_load(cs[0usize], AtomicOrdering::Relaxed) + atomic_load(cs[1usize], AtomicOrdering::Relaxed);
+}

@@ -78,6 +78,9 @@ func intrinsic(op *ir.Op, args []Value, t types.Type) (Value, error) {
 		}
 		return Value{Type: t, Bits: bits}, nil
 	}
+	if strings.HasPrefix(op.Callee, "atomic_") {
+		return Value{}, fmt.Errorf("atomic operations are outside the I24 reference subset")
+	}
 	return Value{}, fmt.Errorf("unsupported intrinsic %q", op.Callee)
 }
 

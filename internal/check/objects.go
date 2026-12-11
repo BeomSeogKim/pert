@@ -241,6 +241,10 @@ type Info struct {
 	// subject that I19 constant evaluation establishes beyond a literal:
 	// a named or computed integer, char, unit or fieldless variant (G30).
 	ConstantKeys map[syntax.Expr]string
+	// atomicSites gives each atomic ordering argument (H15, K16, T139);
+	// atomicTargetSites lists, in check order, those target data decides.
+	atomicSites       map[syntax.Expr]atomicSite
+	atomicTargetSites []syntax.Expr
 	// deferredCompletion holds each function whose normal completion
 	// depends on target data; each declared target decides it (G31).
 	deferredCompletion []deferredCompletion

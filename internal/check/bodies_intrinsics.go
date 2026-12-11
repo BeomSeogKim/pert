@@ -32,6 +32,12 @@ func intrinsicArity(name string) (typeArgs, count int, ok bool) {
 		return 0, 1, true
 	case "unreachable":
 		return 0, 0, true
+	case "atomic_u32": // H14
+		return 0, 1, true
+	case "atomic_load":
+		return 0, 2, true
+	case "atomic_store", "atomic_fetch_add":
+		return 0, 3, true
 	}
 	return 0, 0, false
 }
@@ -103,6 +109,7 @@ func (c *bodyChecker) writeArg(a *syntax.Arg, want types.Type) types.Type {
 	if v, ok := got.(*types.View); ok && wholeArrayPlace(a.X) {
 		got = v.Seq
 	}
+	c.atomicBypass(got, a.Sp, "a writable loan") // K17
 	if want == nil || bodyCompatible(want, got) {
 		return got
 	}

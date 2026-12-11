@@ -484,6 +484,9 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 		b.unsupported(site, "intrinsic %s", name)
 		return nil
 	}
+	if atomicOperation(name) {
+		return b.atomic(name, args, t, site)
+	}
 	var sliceView types.Type
 	if name == "checked_slice" {
 		if option, ok := t.(*types.Option); ok {

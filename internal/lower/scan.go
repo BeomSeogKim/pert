@@ -7,7 +7,7 @@ import (
 )
 
 func (b *builder) address(e syntax.Expr) {
-	if _, ok := b.info.Types[e].(*types.Array); !ok {
+	if !addressable(b.info.Types[e]) {
 		return
 	}
 	switch obj := b.object(e).(type) {
@@ -19,7 +19,7 @@ func (b *builder) address(e syntax.Expr) {
 // O18, Y23: a borrowed field or element place needs the storage of the
 // binding it projects.
 func (b *builder) addressRoot(e syntax.Expr) {
-	if _, array := b.info.Types[e].(*types.Array); !array {
+	if !addressable(b.info.Types[e]) {
 		return
 	}
 	for {
@@ -101,6 +101,14 @@ func (b *builder) scan(node any) {
 		b.scan(n.Else)
 	case *syntax.SpawnStmt:
 		b.scan(n.Scope)
+		if worker, ok := b.use(n.Fn).(*check.Func); ok && worker.Type != nil {
+			for i, arg := range n.Args {
+				if i < len(worker.Type.Params) && lentRead(worker.Type, i) {
+					b.address(arg.X) // H9, K17: the worker reads the caller's storage
+					b.addressRoot(arg.X)
+				}
+			}
+		}
 		for _, arg := range n.Args {
 			b.scan(arg.X)
 		}
@@ -157,7 +165,9 @@ func (b *builder) scan(node any) {
 	case *syntax.CallExpr:
 		switch fn := b.object(n.Fun).(type) {
 		case *check.Builtin:
-			if fn.Name() == "checked_slice" && len(n.Args) > 0 {
+			if (fn.Name() == "checked_slice" || atomicOperation(fn.Name())) && len(n.Args) > 0 {
+				// H16, K17: an atomic operation reaches the cell's one
+				// representation through the storage of its binding.
 				b.address(n.Args[0].X)
 				b.addressRoot(n.Args[0].X)
 			}
@@ -186,4 +196,11 @@ func (b *builder) scan(node any) {
 			b.scan(arg.X)
 		}
 	}
+}
+
+// addressable reports storage a borrow or an atomic operation reaches by
+// address: an array (O18, Y23) or storage holding an AtomicU32 (K17).
+func addressable(t types.Type) bool {
+	_, array := t.(*types.Array)
+	return array || check.HoldsAtomic(t)
 }

@@ -330,6 +330,9 @@ func lentRead(f *types.Func, i int) bool {
 	if p.Mode == syntax.Read && check.LargeArray(p.Type) {
 		return true // T135: a large array is lent by address, never copied
 	}
+	if p.Mode == syntax.Read && check.HoldsAtomic(p.Type) {
+		return true // K17: a shared cell is lent by address, never copied
+	}
 	return p.Mode != syntax.Write && holdsArray(p.Type) && f.Origin.Kind == types.ParamOrigin && f.Origin.Param == i
 }
 

@@ -251,6 +251,7 @@ func (prog *Program) targetConstFindings(target string) []diag.Occurrence {
 		occ.Target = target
 		findings = append(findings, occ)
 	}
+	prog.atomicTargetFindings(c, report)
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
 			c.mod = mod

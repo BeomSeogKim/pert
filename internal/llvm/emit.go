@@ -212,6 +212,9 @@ func (e *emitter) storageType(t types.Type) string {
 		if check.IsAllocator(t) {
 			return "ptr"
 		}
+		if check.IsAtomic(t) {
+			return "i32" // H14: the u32 representation
+		}
 		if t.Obj.Kind == types.StructType {
 			fields := make([]types.Type, len(t.Obj.Fields))
 			for i, f := range t.Obj.Fields {

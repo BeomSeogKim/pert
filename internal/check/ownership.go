@@ -461,6 +461,17 @@ func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 }
 
 func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
+	if borrowed {
+		// F1, K17: a payload bound from a named place is that place; an
+		// atomic cell there would be lowered as a copy of its value.
+		if pat, ok := pats[0].(*syntax.VariantPat); ok {
+			for _, id := range pat.Bindings {
+				if local, ok := c.info.Defs[id].(*Local); ok && HoldsAtomic(local.Type) {
+					c.report(UnsupportedCode, id.Sp, "binding an atomic cell from a borrowed match subject not supported in stage 0")
+				}
+			}
+		}
+	}
 	if borrowed && c.projectsFreshCleanup(subject) {
 		// F1, O36 (R12-1): matching a projection of a fresh temporary owns
 		// the subject; a non-copy payload binding moves a component out of

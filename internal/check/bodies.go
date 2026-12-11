@@ -23,6 +23,7 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c.info.Types = make(map[syntax.Expr]types.Type)
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
 	c.info.ConstantKeys = make(map[syntax.Expr]string)
+	c.info.atomicSites, c.info.atomicTargetSites = nil, nil
 	c.info.deferredCompletion = nil
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
@@ -358,6 +359,7 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		return false
 	}
 	t := c.expr(s.Target, nil)
+	c.atomicBypass(t, bodySpan(s.Target), "an assignment") // H14, K17
 	if v, ok := t.(*types.View); ok && wholeArrayPlace(s.Target) {
 		t = v.Seq // O18, Y23: the place a[..] has the slice type
 	}

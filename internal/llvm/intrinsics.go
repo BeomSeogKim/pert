@@ -68,8 +68,39 @@ func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 		// B9, A28, K14: the caller supplies valid aligned storage.
 		ptr, value := op.Args[0], op.Args[1]
 		e.line("store %s %s, ptr %s", e.storageType(value.Type), valueName(value), valueName(ptr))
+	case "atomic_u32", "atomic_load", "atomic_store", "atomic_fetch_add":
+		e.atomic(op, result)
 	default:
 		e.fail("unsupported intrinsic %q", op.Callee)
+	}
+}
+
+// H16: the C++20 orderings in the LLVM memory model.
+var llvmOrderings = map[string]string{
+	"Relaxed": "monotonic", "Acquire": "acquire", "Release": "release",
+	"AcqRel": "acq_rel", "SeqCst": "seq_cst",
+}
+
+// H14, H16, K17: the cell's u32 representation is accessed only by
+// atomic instructions; fetch_add returns the previous value and wraps.
+func (e *emitter) atomic(op *ir.Op, result string) {
+	if op.Callee == "atomic_u32" {
+		e.emitValue(result, "freeze i32 %s", valueName(op.Args[0]))
+		return
+	}
+	order, ok := llvmOrderings[op.Lit]
+	if !ok {
+		e.fail("atomic ordering %q", op.Lit)
+		return
+	}
+	cell := valueName(op.Args[0])
+	switch op.Callee {
+	case "atomic_load":
+		e.emitValue(result, "load atomic i32, ptr %s %s, align 4", cell, order)
+	case "atomic_store":
+		e.line("store atomic i32 %s, ptr %s %s, align 4", valueName(op.Args[1]), cell, order)
+	case "atomic_fetch_add":
+		e.emitValue(result, "atomicrmw add ptr %s, i32 %s %s, align 4", cell, valueName(op.Args[1]), order)
 	}
 }
 
