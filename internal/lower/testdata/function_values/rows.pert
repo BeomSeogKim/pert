@@ -1,0 +1,41 @@
+// T25, Y10, A12, C4-C6, S26 (T143): function values that carry a required
+// contract, called indirectly.
+
+@noalloc fn add1(x: u32) -> u32 { return x + 1u32; }
+fn double(x: u32) -> u32 { return x * 2u32; }
+
+@noalloc fn apply(f: @noalloc fn(u32) -> u32, x: u32) -> u32 { return f(x); }
+
+// C4: a declared contract, and C6: one inferred for a verified function.
+@export("noalloc_values")
+fn noalloc_values(x: u32) -> u32 {
+	let inferred: @noalloc fn(u32) -> u32 = double;
+	return apply(add1, x) * 1000u32 + apply(inferred, x);
+}
+
+// A12: the value of an @unsafe_call function keeps its obligation; a
+// trusted body calls it after establishing the precondition.
+@unsafe_call("x is below 100")
+fn below(x: u32) -> u32 { return x + 100u32; }
+
+@trusted("checks x before the call")
+@export("obligation_value")
+fn obligation_value(x: u32) -> u32 {
+	let cb = below;
+	if x < 100u32 {
+		return cb(x);
+	}
+	return 0u32;
+}
+
+// T24, S26: an indirect call with a never result ends its path.
+fn stop() -> never { unreachable(); }
+fn pick(flag: bool, cb: fn() -> never) -> u32 {
+	if flag {
+		cb();
+	}
+	return 7u32;
+}
+
+@export("never_value")
+fn never_value(flag: bool) -> u32 { return pick(flag, stop); }

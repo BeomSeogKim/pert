@@ -156,8 +156,11 @@ type Func struct {
 	Params  []Param
 	Result  Type
 	Noalloc bool // a required contract (C1)
-	C       bool // extern(C) fn(...)
-	Origin  ResultOrigin
+	// Unsafe marks the value of an @unsafe_call function: its caller keeps
+	// the declared obligation (A12, T25). No type spelling carries it.
+	Unsafe bool
+	C      bool // extern(C) fn(...)
+	Origin ResultOrigin
 }
 
 // ResultOrigin identifies the Y10 origin by position, independently of
@@ -179,6 +182,9 @@ func (f *Func) String() string {
 	s := "fn(" + strings.Join(ps, ", ") + ") -> " + f.Result.String()
 	if f.Noalloc {
 		s = "noalloc " + s
+	}
+	if f.Unsafe {
+		s = "@unsafe_call " + s
 	}
 	if f.C {
 		s = "extern(C) " + s
@@ -268,7 +274,7 @@ func identical(a, b Type, result bool) bool {
 		return ok && Identical(x.Elem, y.Elem)
 	case *Func:
 		y, ok := b.(*Func)
-		if !ok || x.Noalloc != y.Noalloc || x.C != y.C || x.Origin != y.Origin ||
+		if !ok || x.Noalloc != y.Noalloc || x.Unsafe != y.Unsafe || x.C != y.C || x.Origin != y.Origin ||
 			len(x.Params) != len(y.Params) || !identical(x.Result, y.Result, true) {
 			return false
 		}

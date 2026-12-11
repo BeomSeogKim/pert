@@ -68,8 +68,10 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		// A13, I10: a call through a C callback pointer is a foreign call.
 		c.report("AUTH.0008", e.Sp, "call through a C callback pointer requires a trusted body")
 	}
-	if _, direct := callee.(*Func); !direct && (f.Noalloc || f.Result == bodyNever) {
-		return c.unsupported(e.Sp, "indirect call with a noalloc contract or never result")
+	if _, direct := callee.(*Func); !direct && f.Unsafe && !c.trusted {
+		// A12: a call through the value of an @unsafe_call function is a
+		// call of that function.
+		c.report("AUTH.0008", e.Sp, "call through a function value with a caller obligation requires a trusted body")
 	}
 
 	if len(e.Args) != len(f.Params) {

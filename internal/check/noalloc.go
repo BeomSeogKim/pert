@@ -94,19 +94,51 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 			}
 		}
 	}
+	// C4 (T143): one node stands for every call through a @noalloc type.
+	indirect := &noallocNode{id: "indirect @noalloc call"}
+	var conversions []*noallocConversion
 	for _, node := range nodes {
 		if prog.declFailed(target, node.fn.Decl) {
 			node.sites = []noallocSite{{span: node.span, status: noallocFailedPremise}}
 			continue
 		}
-		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes}
+		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes,
+			indirect: indirect, conversions: &conversions}
 		walk.body()
 	}
-	propagateNoalloc(nodes)
-	chooseNoallocWitnesses(nodes)
+	all := append(append([]*noallocNode(nil), nodes...), indirect)
+	propagateNoalloc(all)
+	// C6, C7: a conversion to a @noalloc type needs verified or
+	// trust-dependent evidence, as the converting module sees the
+	// function; an admitted one joins the indirect node's callees, and
+	// the summaries are propagated again (they only increase).
+	var diagnostics []diag.Occurrence
+	admitted := false
+	for _, conv := range conversions {
+		ok := true
+		for _, fn := range conv.funcs {
+			switch status := fn.statusFor(conv.from); {
+			case status == noallocFailedPremise:
+				ok = false // D6: the callee's own failure is reported there
+			case status > noallocTrustDependent:
+				ok = false
+				diagnostics = append(diagnostics, diag.At("COST.0003", diag.Error, conv.span,
+					"conversion of "+fn.id+" to a @noalloc function type lacks a verified or trust-dependent guarantee"))
+			}
+		}
+		if ok {
+			for _, fn := range conv.funcs {
+				fn.callers = append(fn.callers, noallocCall{from: indirect, span: conv.span})
+				admitted = true
+			}
+		}
+	}
+	if admitted {
+		propagateNoalloc(all)
+	}
+	chooseNoallocWitnesses(all)
 
 	var results []NoallocResult
-	var diagnostics []diag.Occurrence
 	for _, node := range roots {
 		result := NoallocResult{Func: node.fn, Declared: node.declared, Status: noallocNames[node.status]}
 		for step := node; step != nil && step.distance != 0; step = step.next {
@@ -133,6 +165,11 @@ func noallocID(fn *Func) string { return fn.Module.Path + "::" + fn.Name() }
 // C7 and C8: an ordinary module boundary can expose only a passing declared
 // contract. An extern uses its own foreign-call summary in every module.
 func (n *noallocNode) availableTo(from *noallocNode) bool {
+	if n.fn == nil || from.fn == nil {
+		// C4, C6 (T143): the indirect node and its callees: each callee
+		// is a declared contract or a conversion admitted with evidence.
+		return true
+	}
 	return n.fn.Fn == nil || n.fn.Module == from.fn.Module || n.declared && n.status < noallocFailedPremise
 }
 

@@ -13,6 +13,21 @@ type noallocWalk struct {
 	info     *Info
 	byFunc   map[*Func]*noallocNode
 	excluded map[any]bool // G10, C3: arms excluded from the target's checking
+	// indirect stands for every call through a @noalloc function type; its
+	// callees are the functions formed as values of such types (C4, T143).
+	indirect *noallocNode
+	// converting is the conversion to a @noalloc type being walked, and
+	// conversions collects the functions each one forms (C6).
+	converting  *noallocConversion
+	conversions *[]*noallocConversion
+}
+
+// noallocConversion is one conversion of a function value to a @noalloc
+// type: where, in which function, and the functions it forms.
+type noallocConversion struct {
+	span  source.Span
+	from  *noallocNode
+	funcs []*noallocNode
 }
 
 func (w *noallocWalk) body() {
@@ -103,11 +118,22 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 		expr = p.X
 	}
 	if p, ok := expr.(*syntax.PathExpr); ok {
-		w.call(w.path(p.Path), span)
-		return
+		switch w.path(p.Path).(type) {
+		case *Func, *Builtin, *VariantObj, *TypeObj:
+			w.call(w.path(p.Path), span)
+			return
+		}
 	}
-	w.site(span, noallocUnknown)
-	w.expr(expr)
+	if f, ok := w.info.Types[expr].(*types.Func); ok && f.Noalloc && w.indirect != nil {
+		// C4 (T143): the type carries @noalloc; the call reaches the
+		// functions formed at such types.
+		w.indirect.callers = append(w.indirect.callers, noallocCall{from: w.node, span: span})
+	} else {
+		w.site(span, noallocUnknown)
+	}
+	if _, path := expr.(*syntax.PathExpr); !path {
+		w.expr(expr)
+	}
 }
 
 func (w *noallocWalk) block(block *syntax.Block) {
@@ -178,12 +204,30 @@ func (w *noallocWalk) args(args []*syntax.Arg) {
 }
 
 func (w *noallocWalk) expr(expr syntax.Expr) {
+	if expr != nil && w.conversions != nil && w.converting == nil && w.info.noallocConversions[bodySpan(expr)] {
+		// C6 (T143): the functions this expression forms need evidence.
+		w.converting = &noallocConversion{span: bodySpan(expr), from: w.node}
+		*w.conversions = append(*w.conversions, w.converting)
+		defer func() { w.converting = nil }()
+	}
 	switch e := expr.(type) {
 	case *syntax.PathExpr:
 		switch obj := w.path(e.Path).(type) {
 		case *Builtin:
 			if obj.Kind == BuiltinFunc {
 				w.site(e.Path.Sp, noallocUnknown)
+			}
+		case *Func:
+			// C4, C6 (T143): a function formed at a @noalloc type is a
+			// callee of every call through such a type.
+			callee := w.byFunc[obj]
+			if callee == nil || w.indirect == nil {
+				break
+			}
+			if w.converting != nil {
+				w.converting.funcs = append(w.converting.funcs, callee)
+			} else if f, ok := w.info.Types[e].(*types.Func); ok && f.Noalloc {
+				callee.callers = append(callee.callers, noallocCall{from: w.indirect, span: e.Sp})
 			}
 		}
 	case *syntax.BinaryExpr:

@@ -24,6 +24,7 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
 	c.info.ConstantKeys = make(map[syntax.Expr]string)
 	c.info.atomicSites, c.info.atomicTargetSites = nil, nil
+	c.info.noallocConversions = nil
 	c.info.deferredCompletion = nil
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
@@ -68,6 +69,7 @@ type bodyChecker struct {
 	// expression that depends on the target (G31).
 	targetControl bool
 	trusted       bool // the body being checked is @trusted (A11)
+	inTest        bool // the body being checked is a @test function (X1)
 	decl          bool // evaluating a declaration constant (declConst)
 }
 
@@ -88,6 +90,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		c.setParams(d.Params, f.Type)
 		c.result = f.Type.Result
 		c.trusted = hasAttr(d.Attrs, "trusted")
+		c.inTest = hasAttr(d.Attrs, "test")
 		if d.Body == nil {
 			return
 		}
@@ -114,7 +117,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		}
 	case *syntax.ConstDecl:
 		c.result = nil
-		c.trusted = false
+		c.trusted, c.inTest = false, false
 		if k, ok := c.info.Defs[d.Name].(*Const); ok {
 			start := len(c.diagnostics[c.mod])
 			c.expect(d.Value, k.Type, "TYPE.0001")
@@ -544,13 +547,14 @@ func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string)
 		case wantC && gotOther || gotC && wantOther:
 			code = "ABI.0002" // A19, A23, Y11
 		case wantOther && gotOther && wantFunc && gotFunc:
-			if w.Noalloc && !g.Noalloc {
-				without := *w
-				without.Noalloc = false
-				if types.Identical(&without, g) {
-					c.unsupported(sp, "inference of a noalloc function value")
-					return false
+			if noallocContract(w, g) {
+				// C6 (T143): the conversion needs evidence, which the
+				// noalloc analysis decides (COST.0003).
+				if c.info.noallocConversions == nil {
+					c.info.noallocConversions = make(map[source.Span]bool)
 				}
+				c.info.noallocConversions[sp] = true
+				return true
 			}
 			code = "TYPE.0021" // T25
 		}
@@ -608,10 +612,23 @@ func bodyBindingType(got, want types.Type) types.Type {
 	if want != nil && (got == invalid || got == bodyNever) {
 		return want
 	}
-	if _, ok := want.(*types.Func); ok && bodyCompatible(want, got) {
+	if _, ok := want.(*types.Func); ok && (bodyCompatible(want, got) || noallocContract(want, got)) {
 		return want
 	}
 	return got
+}
+
+// noallocContract reports the C6 conversion of an ordinary function type
+// to its @noalloc form (T143).
+func noallocContract(want, got types.Type) bool {
+	w, wantFunc := want.(*types.Func)
+	g, gotFunc := got.(*types.Func)
+	if !wantFunc || !gotFunc || !w.Noalloc || g.Noalloc || w.C || g.C {
+		return false
+	}
+	without := *w
+	without.Noalloc = false
+	return types.Identical(&without, g)
 }
 
 func bodyPath(e syntax.Expr) *syntax.Path {

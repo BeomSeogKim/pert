@@ -447,7 +447,14 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 		if !b.live() {
 			return nil
 		}
-		return b.emit(ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}, t, e.Sp)
+		op = ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}
+		if t == types.Typ[types.Never] {
+			// T24, S26 (T143): as a direct never call.
+			b.emit(op, nil, e.Sp)
+			b.end(&ir.Trap{Kind: "unreachable_executed", Site: e.Sp})
+			return nil
+		}
+		return b.emit(op, t, e.Sp)
 	}
 	if ft, ok := b.info.Types[e.Fun].(*types.Func); ok && op.Kind == ir.Call && lendsRead(ft) {
 		op.Args = b.lentArguments(e.Args, ft)

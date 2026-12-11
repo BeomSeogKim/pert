@@ -200,7 +200,6 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 			return o.Type
 		}
 	case *Func:
-		// A12, A13: an ordinary function type cannot carry these obligations.
 		if o.Fn == nil || hasAttr(o.Fn.Attrs, "unsafe_call") {
 			// A35, Y11: a Pert function value is never a C callback
 			// pointer; that rejection holds whatever the value carries.
@@ -208,10 +207,30 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 				c.report("ABI.0002", e.Sp, "a Pert function value cannot be used as a C callback pointer")
 				return invalid
 			}
-			return c.unsupported(e.Sp, "function value with a caller obligation")
 		}
-		if hasAttr(o.Fn.Attrs, "test") {
-			return c.unsupported(e.Sp, "function value of a test entry")
+		if o.Fn == nil {
+			// A13, A35: no rule gives a foreign declaration a Pert
+			// function type (T143: reported as a gap).
+			return c.unsupported(e.Sp, "function value of a foreign declaration")
+		}
+		if hasAttr(o.Fn.Attrs, "test") && !c.inTest {
+			// X1: a test is compiled only in the test plan; a value formed
+			// outside tests has no settled meaning (T143: reported).
+			return c.unsupported(e.Sp, "function value of a test entry outside a test")
+		}
+		if o.Type != nil && hasAttr(o.Fn.Attrs, "unsafe_call") {
+			// A12, T25, Y10: the value carries the caller obligation; one
+			// type per function, which shares the declared contract.
+			if o.valueType == nil || c.info.obligationBase[o.valueType] != o.Type {
+				t := *o.Type
+				t.Unsafe = true
+				o.valueType = &t
+				if c.info.obligationBase == nil {
+					c.info.obligationBase = make(map[*types.Func]*types.Func)
+				}
+				c.info.obligationBase[o.valueType] = o.Type
+			}
+			return o.valueType
 		}
 		if o.Type != nil {
 			return o.Type

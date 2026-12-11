@@ -69,6 +69,9 @@ type Func struct {
 	Fn     *syntax.FnDecl
 	Vis    syntax.Vis
 	Type   *types.Func // nil until signatures are checked
+	// valueType is the type of the function's value when it differs from
+	// Type: an @unsafe_call function's value carries its obligation (A12).
+	valueType *types.Func
 }
 
 // Const is a const declaration.
@@ -256,6 +259,13 @@ type Info struct {
 	// atomicTargetSites lists, in check order, those target data decides.
 	atomicSites       map[syntax.Expr]atomicSite
 	atomicTargetSites []syntax.Expr
+	// noallocConversions holds the spans of expressions Bodies converted
+	// from an ordinary function type to its @noalloc form; the noalloc
+	// analysis requires evidence for each (C6, COST.0003, T143).
+	noallocConversions map[source.Span]bool
+	// obligationBase maps the value type of an @unsafe_call function to
+	// the declared type, whose loan contract it shares (A12, O19, T143).
+	obligationBase map[*types.Func]*types.Func
 	// deferredCompletion holds each function whose normal completion
 	// depends on target data; each declared target decides it (G31).
 	deferredCompletion []deferredCompletion

@@ -547,6 +547,9 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 		event = c.intrinsic(event, target.Name(), args, values)
 	default:
 		contract := c.byFn[f]
+		if base := c.info.obligationBase[f]; base != nil {
+			contract = c.byFn[base] // A12, O19 (T143): the declared contract
+		}
 		if contract.valid {
 			event.value = func(in loanState) loanRefs {
 				if contract.static {

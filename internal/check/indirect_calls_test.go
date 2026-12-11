@@ -18,12 +18,14 @@ fn borrow_second(a: read Bytes, b: read Bytes) -> Option<View<Bytes>> from b {
 		{"Y10 different origin spelling and placement", borrow +
 			`fn f() { let cb: fn(x: read Bytes, y: read Bytes) -> Option<View<Bytes> from y> = borrow_second; _ = cb; }`, ""},
 		{"C6 forget declared contract", `@noalloc fn g() {} fn h() {} fn f(b: bool) -> fn() { return if b { g } else { h }; }`, ""},
-		{"C6 infer contract", `fn g() {} fn f() { let cb: @noalloc fn() = g; _ = cb; }`, UnsupportedCode},
-		{"C4 indirect contract proof", `fn f(cb: @noalloc fn()) { cb(); }`, UnsupportedCode},
+		// T143: C6 evidence is the noalloc analysis's (COST.0003), and an
+		// indirect call through a @noalloc type follows C4.
+		{"C6 infer contract", `fn g() {} fn f() { let cb: @noalloc fn() = g; _ = cb; }`, ""},
+		{"C4 indirect contract proof", `fn f(cb: @noalloc fn()) { cb(); }`, ""},
 		{"Y11 local callback mode", `@trusted("fixture") fn f() { let cb: extern(C) fn(read u8) = unreachable(); _ = cb; }`, "ABI.0001"},
 		{"A19 local callback result", `@trusted("fixture") fn f() { let cb: extern(C) fn() -> bool = unreachable(); _ = cb; }`, "ABI.0001"},
 		{"A13 untrusted C call", `fn f(cb: extern(C) fn(u8)) { cb(1); }`, "AUTH.0008"},
-		{"A12 caller obligation", `@unsafe_call("fixture") fn g() {} fn f() { let cb = g; _ = cb; }`, UnsupportedCode},
+		{"A12 caller obligation", `@unsafe_call("fixture") fn g() {} fn f() { let cb = g; _ = cb; }`, ""}, // T143: the value carries it
 		{"B4 typed call arity", `fn f() { _ = convert<u32, u64>(1u8); }`, "TYPE.0006"},
 		{"B3 bare builtin", `fn f() { let cb = assert; _ = cb; }`, "NAME.0001"}, // Q35
 		{"H3 join requires a scoped handle", `fn f() { thread::join(); }`, "THREAD.0003"},

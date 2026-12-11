@@ -747,5 +747,23 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T142-mixed-arm-"+tc.name, "arm place/owned", tc.operand, tc.edge, "cleanup", ordinary, "O36,F1,O37,E4", mixed+tc.src, tc.codes...)
 	}
+	// T143 (T133 #12), T25, Y10, O19, A12, C4: an indirect call through a
+	// value that carries a contract lends its arguments as a direct call
+	// does, and a never result ends the path.
+	const fv = "@noalloc fn head(x: read [u8; 1]) -> View<Bytes> from x { return x[..]; } @unsafe_call(\"x is nonempty\") fn first(x: read [u8; 1]) -> View<Bytes> from x { return x[..]; } fn stop() -> never { unreachable(); } "
+	for _, tc := range []struct {
+		name, edge, src string
+		codes           []string
+	}{
+		{"noalloc-view-write-after", next, "fn f() -> u8 { var a = [1u8]; let cb: @noalloc fn(s: read [u8; 1]) -> View<Bytes> from s = head; let v = cb(a); a[0usize] = 2u8; return v[0usize]; }", []string{"LOAN.0001"}},
+		{"noalloc-view-sound", next, "fn f() -> u8 { let a = [1u8]; let cb: @noalloc fn(s: read [u8; 1]) -> View<Bytes> from s = head; let v = cb(a); return v[0usize]; }", nil},
+		{"obligation-view-dangling", next, "@trusted(\"x is nonempty\") fn f(flag: bool) -> u8 { let keep = [1u8]; var v = keep[..]; let cb = first; if flag { let short = [2u8]; v = cb(short); } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"obligation-view-sound", next, "@trusted(\"x is nonempty\") fn f() -> u8 { let keep = [1u8]; let cb = first; let v = cb(keep); return v[0usize]; }", nil},
+		{"never-call-moves", "never", "fn sink(b: [u8; 1]) { _ = b; } fn f(flag: bool, cb: fn() -> never) -> u8 { let a = [1u8]; if flag { sink(move(a)); cb(); } return a[0usize]; }", nil},
+		{"never-value-ends-path", "never", "fn f(flag: bool) -> u8 { let cb = stop; if flag { cb(); } return 1u8; }", nil},
+		{"value-moved-into-call", next, "fn g(x: u8) -> u8 { return x; } fn apply(cb: fn(u8) -> u8, x: u8) -> u8 { return cb(x); } fn f() -> u8 { let cb = g; return apply(cb, 1u8) + cb(2u8); }", nil},
+	} {
+		add("T143-function-value-"+tc.name, "function value", "indirect-call", tc.edge, view, ordinary, "T25,Y10,O19,A12,C4", fv+tc.src, tc.codes...)
+	}
 	return rows
 }
