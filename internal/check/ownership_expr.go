@@ -2,7 +2,9 @@ package check
 
 import (
 	"maps"
+	"slices"
 
+	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
 )
@@ -65,6 +67,24 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 				c.argument(e.Args[i], p.Mode)
 			}
 		}
+		if c.state != nil && c.info.Types[e] != bodyNever {
+			if p, ok := ungroupOwnership(e.Fun).(*syntax.PathExpr); ok {
+				if fn, ok := c.info.Uses[p.Path.Segs[len(p.Path.Segs)-1]].(*Builtin); ok && fn.Name() == "drop" {
+					arg := e.Args[0].X
+					c.checkCleanupResult(c.argumentResult(arg), e.Sp)
+					c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg, Explicit: true})
+				}
+			}
+			if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
+				for i := len(fn.Params) - 1; i >= 0; i-- {
+					arg := e.Args[i].X
+					if fn.Params[i].Mode == syntax.Read && HasCleanup(c.info.Types[arg]) && !c.matchBorrows(arg) {
+						c.checkCleanupResult(c.argumentResult(arg), e.Sp)
+						c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg})
+					}
+				}
+			}
+		}
 		c.arguments = c.arguments[:depth]
 	case *syntax.TypedCallExpr:
 		// K3: Bodies records the result but no callee type for these calls.
@@ -74,7 +94,12 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		}
 		c.arguments = c.arguments[:depth]
 	case *syntax.IfExpr:
-		c.branch(e.Cond, func() {
+		if use == ownershipRead && HasCleanup(c.info.Types[e]) && !c.excluded[e.Then] && !c.excluded[e.Else] {
+			if _, known := ownershipBool(e.Cond); !known {
+				c.checkCleanupArms(e.Sp, []syntax.Expr{e.Then, e.Else})
+			}
+		}
+		c.branch(e.Cond, bodySpan(e.Then), bodySpan(e.Else), func() {
 			if !c.armExcluded(e.Then) {
 				c.expr(e.Then, use)
 			}
@@ -84,21 +109,32 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			}
 		})
 	case *syntax.MatchExpr:
-		c.match(e.Subject, len(e.Arms), func(i int, borrowed bool) {
-			arm := e.Arms[i]
-			if c.armExcluded(arm) {
-				return
+		if use == ownershipRead && HasCleanup(c.info.Types[e]) {
+			var values []syntax.Expr
+			key := matchKey(c.info, e.Subject)
+			for _, arm := range e.Arms {
+				if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(p syntax.Pattern) bool { return matchPatternKey(p, key) })) {
+					values = append(values, arm.Value)
+				}
 			}
-			c.matchArm(e.Subject, arm.Pats, borrowed, func() { c.expr(arm.Value, use) })
+			c.checkCleanupArms(e.Sp, values)
+		}
+		c.match(e.Subject, len(e.Arms), func(i int, borrowed bool) source.Span {
+			arm := e.Arms[i]
+			if !c.armExcluded(arm) {
+				c.matchArm(e.Subject, arm.Pats, borrowed, arm.Sp, func() { c.expr(arm.Value, use) })
+			}
+			return arm.Sp
 		})
 	case *syntax.ArmReturn:
 		c.expr(e.Value, ownershipTake)
+		c.releaseExit(e, e.Sp, 0)
 		c.finishTasks(0, e.Sp)
 		c.state = nil
 	case *syntax.ArmBreak:
-		c.transfer(true, e.Sp)
+		c.transfer(e, e.Sp, true)
 	case *syntax.ArmContinue:
-		c.transfer(false, e.Sp)
+		c.transfer(e, e.Sp, false)
 	}
 	if c.info.Types[e] == bodyNever {
 		c.state = nil
@@ -148,7 +184,7 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 	}
 	skip := maps.Clone(c.state)
 	c.expr(e.Y, ownershipRead)
-	c.state = joinOwnership(skip, c.state)
+	c.state = c.join(e.Sp, bodySpan(e.X), bodySpan(e.Y), skip, c.state)
 }
 
 // O8–O10, O35: use the parameter's recorded mode. A read argument may
@@ -224,6 +260,12 @@ func (c *ownershipChecker) matchBorrows(e syntax.Expr) bool {
 	}
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.IfExpr:
+		if c.excluded[e.Then] {
+			return c.matchBorrows(e.Else)
+		}
+		if c.excluded[e.Else] {
+			return c.matchBorrows(e.Then)
+		}
 		if value, known := ownershipBool(e.Cond); known {
 			if value {
 				return c.matchBorrows(e.Then)
@@ -232,8 +274,9 @@ func (c *ownershipChecker) matchBorrows(e syntax.Expr) bool {
 		}
 		return c.matchBorrows(e.Then) || c.matchBorrows(e.Else)
 	case *syntax.MatchExpr:
+		key := matchKey(c.info, e.Subject)
 		for _, arm := range e.Arms {
-			if c.matchBorrows(arm.Value) {
+			if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(p syntax.Pattern) bool { return matchPatternKey(p, key) })) && c.matchBorrows(arm.Value) {
 				return true
 			}
 		}
@@ -310,24 +353,29 @@ func (c *ownershipChecker) place(e syntax.Expr, use ownershipUse) {
 func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.PathExpr:
-		obj := c.placeObject(e)
-		switch c.state[obj].flags & (ownershipInitialized | ownershipMoved) {
-		case ownershipMoved:
-			c.report("OWN.0002", e.Sp, obj.Name()+" was moved and has not been reinitialized")
-			return false
-		case ownershipInitialized | ownershipMoved:
-			c.report("OWN.0003", e.Sp, obj.Name()+" is not initialized on every reaching path")
-			return false
-		}
-		return true
+		return c.readObject(c.placeObject(e), e.Sp)
 	case *syntax.IndexExpr:
+		c.checkCleanupProjection(e.X)
 		ready := c.readPlace(e.X)
 		c.expr(e.Index, ownershipRead)
 		return ready && c.state != nil
 	case *syntax.SelectExpr:
+		c.checkCleanupProjection(e.X)
 		return c.readPlace(e.X)
 	default:
 		c.expr(e, ownershipRead)
 		return c.state != nil
 	}
+}
+
+func (c *ownershipChecker) readObject(obj Object, span source.Span) bool {
+	switch c.state[obj].flags & (ownershipInitialized | ownershipMoved) {
+	case ownershipMoved:
+		c.report("OWN.0002", span, obj.Name()+" was moved and has not been reinitialized")
+		return false
+	case ownershipInitialized | ownershipMoved:
+		c.report("OWN.0003", span, obj.Name()+" is not initialized on every reaching path")
+		return false
+	}
+	return true
 }

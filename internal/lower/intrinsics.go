@@ -8,8 +8,7 @@ import (
 	"pert/internal/types"
 )
 
-// The chapter 09 rows that stage 0 lowers. The allocating rows stay
-// outside the subset.
+// The chapter 09 rows that stage 0 lowers.
 var loweredIntrinsics = map[string]bool{
 	"convert": true, "checked_int": true, "low_bits": true, "checked_enum": true,
 	"to_float": true, "trunc_int": true,
@@ -24,6 +23,7 @@ var loweredIntrinsics = map[string]bool{
 	"assert": true, "assert_eq": true, "unreachable": true,
 	"load_le": true, "load_be": true, "store_le": true, "store_be": true,
 	"raw_read_bytes": true, "raw_data": true, "raw_store": true,
+	"alloc_bytes": true, "copy_bytes": true, "drop": true,
 }
 
 // O10, O18: the whole-array place a[..] lends the array's storage as a

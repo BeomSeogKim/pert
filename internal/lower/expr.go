@@ -12,6 +12,14 @@ import (
 )
 
 func (b *builder) expr(e syntax.Expr) *ir.Value {
+	v := b.exprValue(e)
+	if _, tracked := b.temporaries[e]; tracked {
+		b.temporaries[e] = v
+	}
+	return v
+}
+
+func (b *builder) exprValue(e syntax.Expr) *ir.Value {
 	if !b.live() {
 		return nil
 	}
@@ -84,15 +92,20 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 	case *syntax.MatchExpr:
 		return b.matchExpr(e, t)
 	case *syntax.ArmReturn:
-		b.returnValue(e.Value)
+		b.returnValue(e, e.Value)
 	case *syntax.ArmBreak:
+		b.cleanups(e)
 		b.breakLoop(e.Sp)
 	case *syntax.ArmContinue:
+		b.cleanups(e)
 		b.continueLoop(e.Sp)
 	case *syntax.SelectExpr:
 		// T15: a field read projects the evaluated aggregate.
 		x := b.expr(e.X)
 		if b.live() {
+			if check.IsBuffer(x.Type) && e.Name.Name == "bytes" {
+				return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "buffer_bytes", Args: []*ir.Value{x}}, t, e.Sp)
+			}
 			return b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{x},
 				Fields: []int{fieldIndex(x.Type, e.Name.Name)}}, t, e.Sp)
 		}
@@ -374,6 +387,7 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 
 // S26, I1, I5: evaluate an indirect callee before arguments in source order.
 func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
+	defer b.cleanups(e)
 	if _, ok := b.object(e.Fun).(*check.TypeObj); ok {
 		return b.construct(e, t)
 	}
@@ -480,6 +494,8 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 			b.unsupported(site, "equal_elements on %s", vals[0].Type)
 			return nil
 		}
+	case "drop": // F2: the ownership plan records the explicit release.
+		return b.constant(unit, "()", site)
 	case "copy":
 		// O2: an SSA value is immutable, so the copy is the value itself.
 		return vals[0]

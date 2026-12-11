@@ -199,7 +199,7 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	}
 	switch q.kind {
 	case "symbol-at", "definition", "callers", "callee-at", "facts",
-		"noalloc-witness", "parameter-authority", "trusted-sites":
+		"noalloc-witness", "parameter-authority", "trusted-sites", "releases":
 	default:
 		// D21: these kinds need evidence the toolchain does not produce yet.
 		return q.unavailable("not_observable", findings)
@@ -266,6 +266,14 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 			}
 		}
 		return "answered", rows, !q.set.Incomplete[facts.EdgeKey{Edge: "params", Owner: id}], findings
+	case "releases":
+		if decl == nil || decl.Kind != "fn" {
+			return "absent", []queryRow{}, true, findings
+		}
+		if q.set.Incomplete[facts.EdgeKey{Edge: "calls", Owner: id}] {
+			return q.unavailable("stage_not_reached", findings)
+		}
+		return "answered", q.releaseRows(*decl), true, findings
 	case "noalloc-witness":
 		if decl == nil || (decl.Kind != "fn" && decl.Kind != "extern_fn") {
 			return "absent", []queryRow{}, true, findings
@@ -273,6 +281,28 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return q.noallocWitness(*decl, findings)
 	}
 	return q.unavailable("not_observable", findings)
+}
+
+// O26, C11, C14: report source-origin sites and their static count.
+func (q *queryRun) releaseRows(d facts.Decl) []queryRow {
+	rows := []queryRow{}
+	implicit := 0
+	for _, release := range q.set.Releases {
+		if release.Owner != d.ID {
+			continue
+		}
+		data := map[string]any{"type": release.Type, "implicit": !release.Explicit}
+		if release.Binding != "" {
+			data["binding"] = release.Binding
+		}
+		rows = append(rows, q.row(d.ID, diag.FromSource(release.Site), data))
+		if !release.Explicit {
+			implicit++
+		}
+	}
+	return append(rows, q.row(d.ID, diag.FromSource(d.Span), map[string]any{
+		"implicit_release_sites": implicit, "evidence_class": "static_estimate",
+	}))
 }
 
 func (q *queryRun) unavailable(reason string, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {

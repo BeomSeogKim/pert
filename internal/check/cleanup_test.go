@@ -1,0 +1,125 @@
+package check
+
+import (
+	"slices"
+	"testing"
+
+	"pert/internal/syntax"
+)
+
+func TestCleanupOwnership(t *testing.T) {
+	const sink = "fn consume(b: Buffer) { _ = b; } "
+	for _, tc := range []struct {
+		name, body string
+		codes      []string
+	}{
+		{"mixed join", `fn f(b: Buffer, c: bool) { if c { consume(move(b)); } else { _ = b; } }`, []string{"OWN.0005"}},
+		{"mixed loop entry", `fn f(b: Buffer, c: bool) { while c { consume(move(b)); } }`, []string{"OWN.0005", "OWN.0003"}},
+		{"mixed breaking edges", `fn f(b: Buffer, c: bool) { while true { if c { consume(move(b)); break; } else { _ = b; break; } } }`, []string{"OWN.0005"}},
+		{"unreachable loop body", `fn f(b: Buffer) { while false { consume(move(b)); } _ = b; }`, nil},
+		{"return edge excluded from join", `fn f(b: Buffer, c: bool) { if c { consume(move(b)); return; } _ = b; }`, nil},
+		{"both paths move", `fn f(b: Buffer, c: bool) { if c { consume(move(b)); } else { consume(move(b)); } }`, nil},
+		{"pending Result at scope exit", `fn f(r: Result<Buffer, bool>) { _ = len_after(r); } fn len_after(r: read Result<Buffer, bool>) -> u8 { match r { Ok(_) => {}, Err(_) => {} } return 1; }`, []string{"RESULT.0001"}},
+		{"explicit release keeps handling obligation", `fn f(r: Result<Buffer, bool>) { drop(move(r)); }`, []string{"RESULT.0001"}},
+		{"read requires a uniform ownership mode", `fn f(b: Buffer, n: Buffer, c: bool) -> usize { return len(if c { b } else { move(n) }); }`, []string{UnsupportedCode, "OWN.0005"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertOwnershipCodes(t, ownershipSource(t, sink+tc.body), tc.codes)
+		})
+	}
+}
+
+// H2, H4, O22: reserve before argument evaluation, then join between
+// inner and enclosing owners on a normal exit from the parent block.
+func TestCleanupPlanThreadEdges(t *testing.T) {
+	prog := ownershipSource(t, `
+fn work(n: u8) { _ = n; }
+fn input(p: bool) -> Result<u8, bool> {
+    return if p { Ok(1) } else { Err(false) };
+}
+fn f(t: Threads, outer: Buffer, local: Buffer, p: bool) -> Result<u8, bool> {
+    _ = outer;
+    thread::spawn(t, work(input(p)?)) as _ {
+        let inner = move(local);
+        _ = inner;
+        return Ok(1);
+    } else (_) { return Ok(0); }
+}
+fn joined(t: Threads) {
+    thread::spawn(t, work(1)) as task { thread::join(move(task)); } else (_) {}
+}
+fn conditional_join(t: Threads, p: bool) {
+    thread::spawn(t, work(1)) as task { if p { thread::join(move(task)); } } else (_) {}
+}
+`)
+	assertOwnershipCodes(t, prog, nil)
+	decls := prog.Packages[0].Modules[0].File.Decls
+	f := decls[2].(*syntax.FnDecl)
+	spawn := f.Body.Stmts[1].(*syntax.SpawnStmt)
+	try := spawn.Args[0].X.(*syntax.TryExpr)
+	returning := spawn.Body.Stmts[2].(*syntax.ReturnStmt)
+	plan := FunctionCleanup(prog, "", f)
+	if sites := plan.Edges[try]; len(sites) != 3 || sites[0].Task != spawn ||
+		sites[1].Binding.Name != "local" || sites[2].Binding.Name != "outer" {
+		t.Fatalf("reservation early exit has the wrong cleanup order: %+v", sites)
+	}
+	if sites := plan.Edges[returning]; len(sites) != 3 || sites[0].Binding.Name != "inner" ||
+		sites[1].Task != spawn || sites[2].Binding.Name != "outer" {
+		t.Fatalf("spawn parent return has the wrong cleanup order: %+v", sites)
+	}
+	f = decls[3].(*syntax.FnDecl)
+	spawn = f.Body.Stmts[0].(*syntax.SpawnStmt)
+	if sites := FunctionCleanup(prog, "", f).Edges[spawn.Body]; len(sites) != 0 {
+		t.Fatalf("a consumed task has implicit cleanup: %+v", sites)
+	}
+	f = decls[4].(*syntax.FnDecl)
+	spawn = f.Body.Stmts[0].(*syntax.SpawnStmt)
+	if sites := FunctionCleanup(prog, "", f).Edges[spawn.Body]; len(sites) != 1 || sites[0].Task != spawn {
+		t.Fatalf("a conditionally consumed task needs implicit cleanup: %+v", sites)
+	}
+}
+
+// O23, F4: ignoring several payloads releases the cleanup-bearing
+// positions in reverse declaration order.
+func TestCleanupPlanIgnoredPositions(t *testing.T) {
+	prog := ownershipSource(t, `
+enum E { Both(Buffer, u8, Buffer) }
+fn f(value: E) { match move(value) { E::Both(_, _, _) => {} } }
+`)
+	assertOwnershipCodes(t, prog, nil)
+	f := prog.Packages[0].Modules[0].File.Decls[1].(*syntax.FnDecl)
+	match := f.Body.Stmts[0].(*syntax.MatchStmt)
+	sites := FunctionCleanup(prog, "", f).IgnoredPattern(match.Arms[0].Pats[0])
+	if len(sites) != 2 || sites[0].Position != 2 || sites[1].Position != 0 {
+		t.Fatalf("ignored positional payloads have the wrong cleanup order: %+v", sites)
+	}
+}
+
+// O4, H8, H9: named storage can outlive a worker's borrow, and a fresh
+// owner can transfer to the worker, while a fresh borrowed owner cannot.
+func TestCleanupThreadBufferArguments(t *testing.T) {
+	const pass = "fn pass(b: Buffer) -> Buffer { return move(b); } "
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"named read", `fn work(b: read Buffer) { _ = len(b); }
+			fn f(t: Threads, b: Buffer) { thread::spawn(t, work(b)) as _ {} else (_) {} }`, nil},
+		{"fresh read", `fn work(b: read Buffer) { _ = len(b); }
+			fn f(t: Threads, b: Buffer) { thread::spawn(t, work(pass(move(b)))) as _ {} else (_) { return; } }`, []string{"THREAD.0006"}},
+		{"fresh transfer", `fn work(b: Buffer) { _ = len(b); }
+			fn f(t: Threads, b: Buffer) { thread::spawn(t, work(pass(move(b)))) as _ {} else (_) { return; } }`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := ownershipSource(t, pass+tc.src)
+			ds := append(Ownership(prog), Loans(prog)...)
+			var codes []string
+			for _, d := range ds {
+				codes = append(codes, d.Code)
+			}
+			if !slices.Equal(codes, tc.codes) {
+				t.Fatalf("codes %v, want %v: %+v", codes, tc.codes, ds)
+			}
+		})
+	}
+}

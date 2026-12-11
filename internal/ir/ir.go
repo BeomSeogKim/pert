@@ -110,6 +110,7 @@ const (
 	ThreadJoin     // join or release context Args[0], optionally yielding the result of Callee (H3-H5)
 	LoadAddr       // the value at the RawPtr Args[0]
 	StoreAddr      // Args[1] -> the place at the RawPtr Args[0]
+	Release        // release the owned value Args[0] in O23 order
 )
 
 // Op is one operation. Result is nil when the operation has no value.

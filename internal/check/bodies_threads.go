@@ -240,7 +240,7 @@ func unsupportedThreadComponent(t types.Type, allowResult bool, active map[*type
 		}
 		return unsupportedThreadComponent(t.Err, false, active)
 	case *types.Named:
-		if t.Obj.Decl == nil && (t.Obj.Name == "Buffer" || t.Obj.Name == "AtomicU32") {
+		if t.Obj.Decl == nil && t.Obj.Name == "AtomicU32" {
 			return t.Obj.Name
 		}
 		if active[t.Obj] {

@@ -146,9 +146,8 @@ func TestCheckAllocationContract(t *testing.T) {
 
 	writeFile(t, src, "@noalloc\nfn a(b: Buffer) { _ = b; }\n")
 	r = Check(dir)
-	if r.Outcome != "violated" || r.End.Errors != 2 || len(r.Diagnostics) != 2 ||
-		r.Diagnostics[0].Code != "COST.0002" || r.Diagnostics[1].Code != "RULE.0001" {
-		t.Fatalf("unknown allocation: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
+	if r.Outcome != "satisfied" || len(r.Diagnostics) != 0 {
+		t.Fatalf("allocation-free cleanup: outcome %s, diagnostics %v", r.Outcome, r.Diagnostics)
 	}
 	writeFile(t, src, "@noalloc\nfn a() -> u8 { return missing(); }\n")
 	r = Check(dir)

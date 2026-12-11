@@ -115,6 +115,13 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			fn.Params = append(fn.Params, b.value(t))
 		}
 		if body != nil {
+			b.cleanup = check.FunctionCleanup(prog, target, obj.Fn)
+			b.temporaries = make(map[syntax.Expr]*ir.Value)
+			for _, site := range b.cleanup.Sites {
+				if site.Value != nil {
+					b.temporaries[site.Value] = nil
+				}
+			}
 			b.scan(body)
 			if b.err != nil {
 				return nil, fmt.Errorf("%s: %w", fn.Name, b.err)
@@ -193,18 +200,20 @@ type binding struct {
 }
 
 type builder struct {
-	program   *check.Program
-	info      *check.Info
-	fn        *ir.Func
-	target    targetfile.Descriptor // pinned target constants (G8, G12)
-	current   *ir.Block
-	nextValue int
-	bindings  map[check.Object]binding
-	addressed map[check.Object]bool
-	loop      *loop
-	tasks     []threadContext
-	test      bool // the function is a @test (X1)
-	err       error
+	program     *check.Program
+	info        *check.Info
+	fn          *ir.Func
+	target      targetfile.Descriptor // pinned target constants (G8, G12)
+	current     *ir.Block
+	nextValue   int
+	bindings    map[check.Object]binding
+	cleanup     check.CleanupPlan
+	temporaries map[syntax.Expr]*ir.Value
+	addressed   map[check.Object]bool
+	loop        *loop
+	tasks       []threadContext
+	test        bool // the function is a @test (X1)
+	err         error
 }
 
 func (b *builder) excluded(arm any) bool {
@@ -235,9 +244,6 @@ func (b *builder) block(params ...types.Type) *ir.Block {
 }
 
 func (b *builder) end(term ir.Term) {
-	if _, returning := term.(*ir.Return); returning {
-		b.finishTasks(0, b.fn.Span)
-	}
 	b.current.Term = term
 	b.current = nil
 }

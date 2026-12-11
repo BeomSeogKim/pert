@@ -521,6 +521,23 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		x := infer(0, want, syntax.Read)
 		domain(x, duplicable(x, make(map[*types.TypeName]bool)), "copy requires a duplicable type")
 		result = x
+	case "alloc_bytes", "copy_bytes": // O27, O30, K10, G19
+		get(0, nominalType("Allocator"), syntax.Read)
+		if name == "alloc_bytes" {
+			get(1, bodySize, syntax.NoMode)
+			get(2, types.Typ[types.U8], syntax.NoMode)
+		} else {
+			get(1, bytes, syntax.Read)
+		}
+		err := c.mod.Scope.Parent.Lookup("AllocError").(*TypeObj).Named
+		result = &types.Result{Ok: nominalType("Buffer"), Err: err}
+	case "drop": // F2, K11
+		x := get(0, nil, syntax.NoMode)
+		if x != invalid && x != bodyNever && !HasCleanup(x) {
+			t := c.unsupported(sp, "drop without a supported cleanup type")
+			return t, t
+		}
+		result = bodyUnit
 	case "unreachable": // E10–E11
 		result = bodyNever
 	case "len": // B2

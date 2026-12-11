@@ -252,12 +252,16 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 	}
 	native := &ir.Module{Path: t.plan.Package, Target: t.target.ID}
 	exports := make(map[string]bool)
+	allocatorEntries := make(map[string]bool)
 	// A9, A27: a test with grants runs through an entry that supplies them.
 	for _, tc := range cases {
 		if len(tc.fn.Params) != 0 && grants[tc.id] == nil {
 			entry := lower.TestEntry(t.program, tc.fn, tc.id+"$entry")
 			entry.Exported = symbols[tc.id]
 			exports[entry.Exported] = true
+			if len(entry.Params) > 0 {
+				allocatorEntries[tc.id] = true
+			}
 			delete(symbols, tc.id)
 			native.Funcs = append(native.Funcs, entry)
 		}
@@ -298,12 +302,24 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 
 	var entry strings.Builder
 	entry.WriteString("#include <string.h>\n#include <unistd.h>\n\n")
-	for i := range cases {
-		fmt.Fprintf(&entry, "extern void __pert_test_%d(void);\n", i)
+	if len(allocatorEntries) > 0 {
+		entry.WriteString(systemTestAllocator)
+	}
+	for i, tc := range cases {
+		if !allocatorEntries[tc.id] {
+			fmt.Fprintf(&entry, "extern void __pert_test_%d(void);\n", i)
+			continue
+		}
+		fmt.Fprintf(&entry, "extern void __pert_test_%d(void *);\n", i)
+		fmt.Fprintf(&entry, "static void run_test_%d(void) { void *grant = &system_allocator; __pert_test_%d(&grant); }\n", i, i)
 	}
 	entry.WriteString("\nstatic const struct { const char *id; void (*run)(void); } tests[] = {\n")
 	for i, tc := range cases {
-		fmt.Fprintf(&entry, "    {%q, __pert_test_%d},\n", tc.id, i)
+		if allocatorEntries[tc.id] {
+			fmt.Fprintf(&entry, "    {%q, run_test_%d},\n", tc.id, i)
+		} else {
+			fmt.Fprintf(&entry, "    {%q, __pert_test_%d},\n", tc.id, i)
+		}
 	}
 	fmt.Fprintf(&entry, `};
 
@@ -322,6 +338,20 @@ int main(int argc, char **argv) {
 `, entryMarker, len(entryMarker), returnMarker, len(returnMarker))
 	return ll, entry.String(), nil
 }
+
+// G19, C2: the system grant pairs malloc with nonallocating free.
+const systemTestAllocator = `
+#include <stdlib.h>
+
+static void *test_alloc(void *identity, size_t length) { return malloc(length); }
+static void test_release(void *identity, void *data, size_t length) { free(data); }
+
+static struct {
+    void *identity;
+    void *(*allocate)(void *, size_t);
+    void (*release)(void *, void *, size_t);
+} system_allocator = { &system_allocator, test_alloc, test_release };
+`
 
 // runTest runs one test in its own child process under its deadline and
 // judges it (X5, X7, X11, E12, E13).

@@ -19,6 +19,7 @@ func (b *builder) stmts(block *syntax.Block) {
 		}
 		b.stmt(s)
 	}
+	b.cleanups(block)
 }
 
 func (b *builder) stmt(s syntax.Stmt) {
@@ -32,11 +33,12 @@ func (b *builder) stmt(s syntax.Stmt) {
 			b.bind(s.Name, v, s.Sp)
 		}
 	case *syntax.ReturnStmt:
-		b.returnValue(s.Value)
+		b.returnValue(s, s.Value)
 	case *syntax.ExprStmt:
 		b.expr(s.X)
 	case *syntax.DiscardStmt:
 		b.expr(s.Value)
+		b.cleanups(s)
 	case *syntax.AssignStmt:
 		b.assign(s)
 	case *syntax.IfStmt:
@@ -63,8 +65,10 @@ func (b *builder) stmt(s syntax.Stmt) {
 	case *syntax.ForStmt:
 		b.forStmt(s)
 	case *syntax.BreakStmt:
+		b.cleanups(s)
 		b.breakLoop(s.Sp)
 	case *syntax.ContinueStmt:
+		b.cleanups(s)
 		b.continueLoop(s.Sp)
 	case *syntax.WhileStmt:
 		b.whileStmt(s)
@@ -75,12 +79,13 @@ func (b *builder) stmt(s syntax.Stmt) {
 	}
 }
 
-func (b *builder) returnValue(e syntax.Expr) {
+func (b *builder) returnValue(node any, e syntax.Expr) {
 	var v *ir.Value
 	if e != nil {
 		v = b.expr(e)
 	}
 	if b.live() {
+		b.cleanups(node)
 		if v != nil && v.Type == unit {
 			v = nil
 		}
@@ -89,7 +94,7 @@ func (b *builder) returnValue(e syntax.Expr) {
 }
 
 // E2, E7, I1, I2, O22: evaluate the Result once and transfer only the
-// selected payload. The supported types have no implicit cleanup (O34).
+// selected payload before releasing the owners on the failure edge.
 func (b *builder) tryExpr(e *syntax.TryExpr) *ir.Value {
 	x := b.expr(e.X)
 	if !b.live() {
@@ -107,6 +112,7 @@ func (b *builder) tryExpr(e *syntax.TryExpr) *ir.Value {
 	b.current = failure
 	err := b.emit(ir.Op{Kind: ir.VariantPayload, Variant: failed, Args: []*ir.Value{x}}, operand.Err, e.Sp)
 	result := b.emit(ir.Op{Kind: ir.MakeVariant, Variant: failed, Args: []*ir.Value{err}}, b.fn.Result, e.Sp)
+	b.cleanups(e)
 	b.end(&ir.Return{Value: result})
 	b.current = success
 	return b.emit(ir.Op{Kind: ir.VariantPayload, Variant: ok, Args: []*ir.Value{x}}, operand.Ok, e.Sp)
@@ -141,6 +147,14 @@ func (b *builder) assign(s *syntax.AssignStmt) {
 	if old != nil {
 		v = b.emit(ir.Op{Kind: op, Args: []*ir.Value{old, v}}, old.Type, s.Sp)
 	}
+	for _, site := range b.cleanup.Edges[s] {
+		prior := b.emit(ir.Op{Kind: ir.Load, Slot: slot}, slot.Type, site.Span)
+		if len(fields) > 0 {
+			prior = b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{prior}, Fields: fields}, site.Type, site.Span)
+		}
+		b.release(prior, site.Span)
+	}
+
 	if len(fields) == 0 {
 		b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{v}}, nil, s.Sp)
 	} else {
@@ -166,6 +180,10 @@ func (b *builder) assignAddr(s *syntax.AssignStmt, op ir.OpKind) {
 	}
 	if old != nil {
 		v = b.emit(ir.Op{Kind: op, Args: []*ir.Value{old, v}}, old.Type, s.Sp)
+	}
+	for _, site := range b.cleanup.Edges[s] {
+		prior := b.emit(ir.Op{Kind: ir.LoadAddr, Args: []*ir.Value{ptr}}, site.Type, site.Span)
+		b.release(prior, site.Span)
 	}
 	b.emit(ir.Op{Kind: ir.StoreAddr, Args: []*ir.Value{ptr, v}}, nil, s.Sp)
 }
@@ -310,6 +328,7 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 			return nil
 		}
 		value := arm(i)
+		b.cleanups(p[0])
 		if b.err != nil {
 			return nil
 		}
@@ -327,6 +346,7 @@ func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.P
 	switch p := pat.(type) {
 	case *syntax.WildPat:
 		dispatch.Default = b.current
+		b.releaseIgnored(subject, p)
 	case *syntax.LitPat:
 		var key uint64
 		if p.Lit.Kind == "int" {
@@ -361,6 +381,7 @@ func (b *builder) variantArm(subject *ir.Value, dispatch *ir.Switch, p *syntax.V
 	}
 	dispatch.Values = append(dispatch.Values, uint64(v.Variant.Index))
 	dispatch.Cases = append(dispatch.Cases, b.current)
+	b.releaseIgnored(subject, p)
 	values := make(map[check.Object]*ir.Value)
 	for j, id := range p.Bindings {
 		if id.Name != "_" {
@@ -402,9 +423,8 @@ func (b *builder) sharedArm(subject *ir.Value, dispatch *ir.Switch, pats []synta
 }
 
 type loop struct {
-	taskDepth int
-	step      *ir.Block
-	done      *ir.Block
+	step *ir.Block
+	done *ir.Block
 }
 
 // I1, S14, S15: hold the evaluated view and its length through the loop;
@@ -468,7 +488,7 @@ func (b *builder) counted(s *syntax.ForStmt, start, limit *ir.Value, element fun
 	b.end(&ir.Branch{Cond: test, Then: body, Else: done})
 
 	parent := b.loop
-	current := &loop{done: done, taskDepth: len(b.tasks)}
+	current := &loop{done: done}
 	b.loop = current
 	b.current = body
 	b.bind(s.Binding, element(index), s.Binding.Sp)
@@ -500,7 +520,7 @@ func (b *builder) whileStmt(s *syntax.WhileStmt) {
 	b.end(&ir.Branch{Cond: cond, Then: body, Else: done})
 
 	parent := b.loop
-	b.loop = &loop{step: head, done: done, taskDepth: len(b.tasks)}
+	b.loop = &loop{step: head, done: done}
 	b.current = body
 	b.stmts(s.Body)
 	if b.live() {
@@ -515,7 +535,6 @@ func (b *builder) breakLoop(site source.Span) {
 		b.unsupported(site, "break outside a loop")
 		return
 	}
-	b.finishTasks(b.loop.taskDepth, site)
 	b.end(&ir.Jump{To: b.loop.done})
 }
 
@@ -527,6 +546,5 @@ func (b *builder) continueLoop(site source.Span) {
 	if b.loop.step == nil {
 		b.loop.step = b.block()
 	}
-	b.finishTasks(b.loop.taskDepth, site)
 	b.end(&ir.Jump{To: b.loop.step})
 }

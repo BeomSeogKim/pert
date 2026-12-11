@@ -14,8 +14,8 @@ func TestTryType(t *testing.T) {
 		{"not a Result function", `fn f(r: Result<u8, bool>) -> u8 { return move(r)?; }`, "RESULT.0002"},
 		{"distinct nominal errors", `enum A { Bad } enum B { Bad } fn f(r: Result<u8, A>) -> Result<u8, B> { return Ok(move(r)?); }`, "RESULT.0003"},
 		{"wrong constructed error", `fn f() -> Result<u8, u8> { return Ok(Err(true)?); }`, "RESULT.0003"},
-		{"cleanup-bearing success payload", `fn f(r: Result<Buffer, bool>) -> Result<Buffer, bool> { return Ok(move(r)?); }`, UnsupportedCode},
-		{"cleanup-bearing error payload", `fn f(r: Result<u8, Option<Buffer>>) -> Result<u8, Option<Buffer>> { return Ok(move(r)?); }`, UnsupportedCode},
+		{"cleanup-bearing success payload", `fn f(r: Result<Buffer, bool>) -> Result<Buffer, bool> { return Ok(move(r)?); }`, ""},
+		{"cleanup-bearing error payload", `fn f(r: Result<u8, Option<Buffer>>) -> Result<u8, Option<Buffer>> { return Ok(move(r)?); }`, ""},
 		{"explicit conversion", `enum A { Bad } enum B { Bad } fn f(r: Result<u8, A>) -> Result<u8, B> { return match move(r) { Ok(v) => Ok(v), Err(_) => Err(B::Bad) }; }`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestTryOwnership(t *testing.T) {
 		{"matched outer Result can still have a nested obligation", `fn f(r: Result<Result<u8, bool>, bool>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) => {}, Err(_) => {} } return Ok(move(s)?); }`, []string{UnsupportedCode}},
 		{"earlier array element", `fn g() -> Result<u8, bool> { return Ok(1); } fn f(s: Result<u8, bool>) -> Result<[Result<u8, bool>; 2], bool> { return Ok([g(), Ok(move(s)?)]); }`, []string{"RESULT.0001"}},
 		{"earlier struct field", `struct Pair { r: Result<u8, bool>, x: u8 } fn g() -> Result<u8, bool> { return Ok(1); } fn f(s: Result<u8, bool>) -> Result<Pair, bool> { return Ok(Pair(r: g(), x: move(s)?)); }`, []string{"RESULT.0001"}},
-		{"implicit cleanup unavailable", `fn f(b: Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, []string{UnsupportedCode}},
+		{"implicit cleanup on error edge", `fn f(b: Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, nil},
 		{"borrowed cleanup stays with its owner", `fn f(b: read Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

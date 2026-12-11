@@ -120,6 +120,14 @@ type Contract struct {
 	Status   string // one of NoallocStatus
 }
 
+// Release is O26/C11 query evidence, outside the policy table schema.
+// It is a static source-origin site, regardless of execution count.
+type Release struct {
+	Owner, Type, Binding string
+	Site                 source.Span
+	Explicit             bool
+}
+
 // Trust is a Trust row (P26 gives Assumptions).
 type Trust struct {
 	Site        source.Span
@@ -145,5 +153,6 @@ type Set struct {
 	Calls      []Call
 	Contracts  []Contract
 	Trusts     []Trust
+	Releases   []Release
 	Incomplete map[EdgeKey]bool
 }

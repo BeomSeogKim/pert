@@ -9,7 +9,7 @@ import (
 
 // E2, O4, O36: propagation owns its operand, and only Ok continues.
 // I5, O22: an Err exit abandons evaluated argument temporaries and releases
-// the remaining initialized owners. Stage 0 cannot emit implicit releases.
+// the remaining initialized owners.
 func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 	before := len(c.diagnostics)
 	c.expr(e.X, ownershipTake)
@@ -19,7 +19,8 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 	constructor := resultConstructor(c.info, e.X)
 	if constructor != "Ok" {
 		c.checkTasks(0, e.Sp)
-		needsCleanup, unknownResult, pendingLocal := false, false, false
+		c.releaseExit(e, e.Sp, 0)
+		unknownResult, pendingLocal := false, false
 		for _, temp := range c.arguments {
 			switch temp.obligation {
 			case pendingArgumentResult:
@@ -27,7 +28,6 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 			case unknownArgumentResult:
 				unknownResult = true
 			}
-			needsCleanup = needsCleanup || ownershipContains(c.info.Types[temp.value], ownershipCleanupType, make(map[*types.TypeName]bool))
 		}
 		for obj, state := range c.state {
 			if state.flags&ownershipInitialized == 0 || c.borrowed[obj] {
@@ -35,20 +35,9 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 			}
 			pendingLocal = pendingLocal || state.flags&ownershipPendingResult != 0
 			unknownResult = unknownResult || state.flags&ownershipUnknownResult != 0
-			var t types.Type
-			switch o := obj.(type) {
-			case *Local:
-				t = o.Type
-			case *Param:
-				t = o.Type
-			}
-			needsCleanup = needsCleanup || ownershipContains(t, ownershipCleanupType, make(map[*types.TypeName]bool))
 		}
 		if pendingLocal {
 			c.report("RESULT.0001", e.Sp, "propagation abandons a live value with a pending Result")
-		}
-		if needsCleanup {
-			c.report(UnsupportedCode, e.Sp, "propagation requiring implicit cleanup not supported in stage 0")
 		}
 		if unknownResult && !pendingLocal {
 			c.report(UnsupportedCode, e.Sp, "propagation past a value with unresolved Result obligations not supported in stage 0")
@@ -201,11 +190,6 @@ func (c *ownershipChecker) argumentResult(e syntax.Expr) argumentResult {
 		return receivedResult(c.info.Types[e])
 	}
 	return noArgumentResult
-}
-
-func ownershipCleanupType(t types.Type) bool {
-	n, ok := t.(*types.Named)
-	return ok && n.Obj.Decl == nil && n.Obj.Name == "Buffer"
 }
 
 func ownershipResultType(t types.Type) bool {

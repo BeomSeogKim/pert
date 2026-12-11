@@ -22,13 +22,13 @@ func intrinsicArity(name string) (typeArgs, count int, ok bool) {
 		"wrapping_add", "wrapping_sub", "wrapping_mul",
 		"saturating_add", "saturating_sub", "saturating_mul",
 		"rotate_left", "rotate_right", "equal_elements", "fill",
-		"assert_eq", "raw_read_bytes", "raw_store", "equal_text":
+		"assert_eq", "raw_read_bytes", "raw_store", "equal_text", "copy_bytes":
 		return 0, 2, true
-	case "checked_slice":
+	case "checked_slice", "alloc_bytes":
 		return 0, 3, true
 	case "wrapping_neg", "saturating_neg", "checked_neg", "swap_bytes",
 		"count_ones", "leading_zeros", "trailing_zeros", "copy",
-		"len", "assert", "raw_data", "validate_utf8":
+		"len", "assert", "raw_data", "validate_utf8", "drop":
 		return 0, 1, true
 	case "unreachable":
 		return 0, 0, true

@@ -7,11 +7,10 @@ import (
 	"pert/internal/types"
 )
 
-// TestEntry returns a function without parameters that supplies the grants
-// a @test declares and calls it (A9, A27, X4). A capability carries no data
-// in stage 0, so a grant is an empty value: lent for a `read` or `write`
-// parameter, transferred by value otherwise, and `Some` for an optional
-// grant, since the stage-0 runner holds every A1 kind.
+// TestEntry supplies the grants a @test declares and calls it (A9, A27,
+// X4). Its native caller passes the address of its system allocator grant
+// when requested (G19). Other grants are empty values. Each is lent,
+// transferred, or wrapped in Some according to the test's signature.
 func TestEntry(prog *check.Program, test *syntax.FnDecl, name string) *ir.Func {
 	obj := prog.Info.Defs[test.Name].(*check.Func)
 	fn := &ir.Func{Name: name, Span: test.Sp, Result: types.Typ[types.Unit]}
@@ -24,7 +23,14 @@ func TestEntry(prog *check.Program, test *syntax.FnDecl, name string) *ir.Func {
 		if option, ok := t.(*types.Option); ok {
 			grant = option.Elem
 		}
-		v := b.emit(ir.Op{Kind: ir.MakeStruct}, grant, p.Sp)
+		var v *ir.Value
+		if check.IsAllocator(grant) {
+			ref := b.value(&types.RawPtr{Elem: grant})
+			fn.Params = append(fn.Params, ref)
+			v = b.emit(ir.Op{Kind: ir.Load, Slot: &ir.Slot{Type: grant, Ref: ref}}, grant, p.Sp)
+		} else {
+			v = b.emit(ir.Op{Kind: ir.MakeStruct}, grant, p.Sp)
+		}
 		switch {
 		case p.Mode == syntax.Write:
 			slot := b.slot(p.Name.Name, v, p.Sp)
@@ -34,6 +40,7 @@ func TestEntry(prog *check.Program, test *syntax.FnDecl, name string) *ir.Func {
 		}
 		args = append(args, v)
 	}
+	b.current.Params = fn.Params
 	b.emit(ir.Op{Kind: ir.Call, Callee: declID(obj), Args: args}, nil, test.Sp)
 	b.end(&ir.Return{})
 	return fn

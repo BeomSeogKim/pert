@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/types"
 )
@@ -61,6 +62,8 @@ func (e *emitter) operation(op *ir.Op) {
 		e.functionAddress(op, result)
 	case ir.CallIndirect:
 		e.callIndirect(op, result)
+	case ir.Release:
+		e.release(op.Args[0].Type, valueName(op.Args[0]))
 	case ir.Intrinsic:
 		e.intrinsic(op, result, typ)
 	case ir.MakeVariant:
@@ -510,6 +513,10 @@ func (e *emitter) elemAddr(op *ir.Op, result string) {
 
 func (e *emitter) length(op *ir.Op, result string) {
 	arg := op.Args[0]
+	if check.IsBuffer(arg.Type) {
+		e.emitValue(result, "extractvalue %s %s, 1", bufferType, valueName(arg))
+		return
+	}
 	switch typ := arg.Type.(type) {
 	case *types.Array:
 		e.emitValue(result, "freeze i64 %d", typ.Len)

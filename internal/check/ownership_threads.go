@@ -50,7 +50,7 @@ func (c *ownershipChecker) split(s *syntax.SplitStmt) {
 	success := c.state
 	c.state = failure
 	c.block(s.Else)
-	c.state = joinOwnership(success, c.state)
+	c.state = c.join(s.Sp, s.Body.Sp, s.Else.Sp, success, c.state)
 }
 
 // H2: reservation failure precedes every argument evaluation and transfer.
@@ -62,6 +62,14 @@ func (c *ownershipChecker) spawn(s *syntax.SpawnStmt) {
 	failure := maps.Clone(c.state)
 	path := s.Fn.Segs
 	worker, _ := c.info.Uses[path[len(path)-1]].(*Func)
+	ownerDepth := len(c.owners)
+	taskType := &scopedTask{result: bodyUnit}
+	if worker != nil && worker.Type != nil {
+		taskType.result = worker.Type.Result
+	}
+	// H2, H4: the reservation is live during argument evaluation. Once
+	// dispatched, the same cleanup joins the worker if still outstanding.
+	c.owners = append(c.owners, cleanupOwner{id: s.Handle, typ: taskType, task: s})
 	if worker != nil && worker.Type != nil && len(worker.Type.Params) == len(s.Args) {
 		depth := len(c.arguments)
 		for i, arg := range s.Args {
@@ -75,18 +83,21 @@ func (c *ownershipChecker) spawn(s *syntax.SpawnStmt) {
 			if _, ok := task.Type.(*scopedTask); ok {
 				c.bind(s.Handle, false)
 				c.tasks = append(c.tasks, task)
+				c.owners[ownerDepth].obj = task
 			}
 		}
 		c.block(s.Body)
+		c.releaseOwners(s.Body, scopeEnd(s.Body.Sp), ownerDepth)
 		c.finishTasks(depth, s.Body.Sp)
 		c.tasks = c.tasks[:depth]
 	}
+	c.owners = c.owners[:ownerDepth]
 	success := c.state
 	c.state = failure
 	c.bind(s.ErrBind, false)
 	c.block(s.Else)
 	delete(c.state, c.info.Defs[s.ErrBind])
-	c.state = joinOwnership(success, c.state)
+	c.state = c.join(s.Sp, s.Body.Sp, s.Else.Sp, success, c.state)
 }
 
 // H4: all normal edges leaving the parent scope consume its handle.

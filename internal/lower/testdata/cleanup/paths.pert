@@ -1,0 +1,226 @@
+struct Pair { first: Buffer, last: Buffer }
+enum Choice { First(Buffer), Second(Buffer) }
+enum Multi { First(u8, Buffer, Buffer), Second(u8, Buffer, Buffer) }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1, byte) {
+        Ok(b) => move(b),
+        Err(_) => unreachable(),
+    };
+}
+
+fn missing(a: read Allocator) -> Buffer {
+    _ = a;
+    unreachable();
+}
+
+@noalloc
+fn read_buffer(b: read Buffer) -> usize { return len(b); }
+
+@noalloc
+fn close_buffer(b: Buffer) { _ = b; }
+
+fn scopes(a: read Allocator) {
+    let outside = make(a, 65);
+    if true {
+        let inside = make(a, 66);
+        _ = inside;
+    }
+    close_buffer(move(outside));
+    let tail = make(a, 67);
+    _ = tail;
+}
+
+@unsafe_call("records when the replacement expression runs")
+@authority(none)
+extern(C, "replacement_evaluated") fn replacement_evaluated();
+
+fn replacement(a: read Allocator) {
+    var b = make(a, 68);
+    b = new_buffer(a);
+    close_buffer(move(b));
+    b = make(a, 70);
+    replace_through_loan(write b, a);
+    var pair = Pair(first: make(a, 71), last: make(a, 72));
+    pair.first = make(a, 73);
+    var array = [make(a, 74), make(a, 75)];
+    array[0] = make(a, 76);
+    _ = pair;
+    _ = array;
+    _ = b;
+}
+
+@trusted("the fixture records when the replacement expression runs")
+fn new_buffer(a: read Allocator) -> Buffer {
+    replacement_evaluated();
+    return make(a, 69);
+}
+
+fn replace_through_loan(b: write Buffer, a: read Allocator) {
+    b = make(a, 109);
+}
+
+fn early(a: read Allocator) -> Buffer {
+    let first = make(a, 77);
+    let outgoing = make(a, 78);
+    if true {
+        let last = make(a, 79);
+        _ = first;
+        _ = last;
+        return move(outgoing);
+    } else {
+        return move(outgoing);
+    }
+}
+
+fn take(b: Buffer, held: read Buffer, n: u8) -> u8 {
+    _ = b;
+    _ = held;
+    return n;
+}
+
+fn propagate(a: read Allocator, input: Result<u8, Buffer>) -> Result<u8, Buffer> {
+    let local = make(a, 80);
+    _ = local;
+    return Ok(take(make(a, 81), make(a, 108), move(input)?));
+}
+
+fn forward(input: Result<Buffer, Buffer>) -> Result<Buffer, Buffer> {
+    return Ok(move(input)?);
+}
+
+fn propagation(a: read Allocator) {
+    match propagate(a, Err(make(a, 82))) {
+        Ok(_) => { unreachable(); },
+        Err(error) => { _ = error; },
+    }
+    match propagate(a, Ok(0u8)) {
+        Ok(n) => { assert(n == 0); },
+        Err(_) => { unreachable(); },
+    }
+    match forward(Ok(make(a, 83))) {
+        Ok(b) => { _ = b; },
+        Err(_) => { unreachable(); },
+    }
+    match forward(Err(make(a, 84))) {
+        Ok(_) => { unreachable(); },
+        Err(b) => { _ = b; },
+    }
+}
+
+fn loops(a: read Allocator) {
+    var i = 0u8;
+    while i < 3 {
+        let b = make(a, 85 + i);
+        _ = b;
+        i += 1;
+        if i == 1 { continue; }
+        if i == 2 { break; }
+    }
+    for j in 0u8 .. 2u8 {
+        let b = make(a, 87 + j);
+        _ = b;
+        _ = if j == 0 { continue } else { break };
+    }
+}
+
+fn arms(a: read Allocator, first: bool) {
+    let choice = if first { Choice::First(make(a, 89)) } else { Choice::Second(make(a, 90)) };
+    let size = match move(choice) {
+        Choice::First(b) | Choice::Second(b) => read_buffer(b),
+    };
+    assert(size == 1);
+    match Choice::Second(make(a, 97)) {
+        Choice::First(_) | Choice::Second(_) => {},
+    }
+    let b = Some(make(a, 98));
+    match b {
+        Some(inner) => { assert(read_buffer(inner) == 1); },
+        None => { unreachable(); },
+    }
+    _ = make(a, 99);
+    assert(read_buffer(make(a, 100)) == 1);
+    drop(move(b));
+    match Some(make(a, 101)) {
+        Some(_) => {},
+        None => {},
+    }
+}
+
+fn aggregate(a: read Allocator) {
+    let pair = Pair(last: make(a, 102), first: make(a, 103));
+    let values = [Some(make(a, 104)), None, Some(make(a, 105))];
+    let tagged = Choice::First(make(a, 106));
+    _ = tagged;
+    _ = values;
+    _ = pair;
+}
+
+fn empty(a: read Allocator) {
+    match alloc_bytes(a, 0, 120) {
+        Ok(b) => { assert(len(b) == 0); },
+        Err(_) => { unreachable(); },
+    }
+}
+
+fn copy_buffer(a: read Allocator) {
+    let b = make(a, 107);
+    match copy_bytes(a, b.bytes) {
+        Ok(clone) => { assert(len(clone) == 1); },
+        Err(_) => { unreachable(); },
+    }
+}
+
+fn normal(a: read Allocator) {
+    scopes(a);
+    replacement(a);
+    close_buffer(early(a));
+    propagation(a);
+    loops(a);
+    arms(a, true);
+    arms(a, false);
+    aggregate(a);
+    empty(a);
+    copy_buffer(a);
+    multi_payloads(a);
+}
+
+fn trapping(a: read Allocator) {
+    var b = make(a, 120);
+    b = missing(a);
+    _ = b;
+}
+
+fn allocation_failure(a: read Allocator) {
+    match alloc_bytes(a, 1, 10) {
+        Ok(_) => { unreachable(); },
+        Err(error) => { assert(error == AllocError::Unavailable); },
+    }
+}
+
+fn multi_payloads(a: read Allocator) {
+    let active = Multi::Second(0, make(a, 113), make(a, 114));
+    _ = active;
+    match Multi::First(0, make(a, 115), make(a, 116)) {
+        Multi::First(_, _, _) | Multi::Second(_, _, _) => {},
+    }
+}
+
+@unsafe_call("records the byte read by the scoped worker")
+@authority(none)
+extern(C, "worker_observed") fn worker_observed(byte: u8);
+
+@trusted("the fixture observes the byte before the parent releases it")
+fn read_worker(b: read Buffer) { worker_observed(b.bytes[0]); }
+
+fn dispose_worker(b: Buffer) { assert(len(b) == 1); }
+
+@test
+fn threaded_cleanup(t: read Threads, a: read Allocator) {
+    thread::spawn(t, dispose_worker(make(a, 121))) as _ {
+    } else (spawn_error) { _ = spawn_error; unreachable(); }
+    let outer = make(a, 120);
+    thread::spawn(t, read_worker(outer)) as _ {
+        return;
+    } else (err) { _ = err; unreachable(); }
+}

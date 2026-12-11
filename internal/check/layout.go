@@ -104,6 +104,12 @@ func (l layouts) of(t types.Type) (size, align uint64, state LayoutState) {
 }
 
 func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
+	if IsBuffer(t) {
+		return 4 * l.ptr, l.ptr, Sized
+	}
+	if IsAllocator(t) {
+		return l.ptr, l.ptr, Sized
+	}
 	obj := t.Obj
 	if obj.Decl == nil {
 		return 0, 0, Unsupported // a built-in nominal type

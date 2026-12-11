@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/source"
 	"pert/internal/types"
@@ -186,6 +187,12 @@ func (e *emitter) storageType(t types.Type) string {
 	case *types.Result:
 		return fmt.Sprintf("{ i8, %s, %s }", e.storageType(t.Ok), e.storageType(t.Err))
 	case *types.Named:
+		if check.IsBuffer(t) {
+			return bufferType
+		}
+		if check.IsAllocator(t) {
+			return "ptr"
+		}
 		if t.Obj.Kind == types.StructType {
 			fields := make([]types.Type, len(t.Obj.Fields))
 			for i, f := range t.Obj.Fields {
@@ -255,6 +262,9 @@ func (e *emitter) cAttr(t types.Type) string {
 			return "zeroext"
 		}
 		return ""
+	}
+	if check.IsAllocator(t) {
+		return "" // A9: only the synthetic test bridge can use this with C.
 	}
 	switch t := t.(type) {
 	case *types.Basic:

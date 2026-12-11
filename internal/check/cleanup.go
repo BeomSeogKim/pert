@@ -1,0 +1,278 @@
+package check
+
+import (
+	"fmt"
+	"slices"
+
+	"pert/internal/diag"
+	"pert/internal/source"
+	"pert/internal/syntax"
+	"pert/internal/types"
+)
+
+// Cleanup is one source-origin release of an owned value (O22–O26, I5).
+// Binding identifies a declared owner and Value an evaluated expression.
+// Task identifies a thread reservation or join. Otherwise, a site without a
+// binding or value releases a pattern's ignored payload.
+type Cleanup struct {
+	Span     source.Span
+	Type     types.Type
+	Binding  *syntax.Ident
+	Value    syntax.Expr
+	Variant  int
+	Position int
+	Task     *syntax.SpawnStmt
+	Explicit bool
+}
+
+// CleanupPlan keeps release order within each AST edge. Sites keeps the
+// deterministic discovery order for queries and static costs (O26, C11).
+type CleanupPlan struct {
+	Edges map[any][]Cleanup
+	Sites []Cleanup
+}
+
+func FunctionCleanup(prog *Program, target string, fn *syntax.FnDecl) CleanupPlan {
+	return analyzeOwnership(prog, target, fn).cleanup
+}
+
+func analyzeOwnership(prog *Program, target string, fn *syntax.FnDecl) *ownershipChecker {
+	c := &ownershipChecker{
+		info:         prog.Info,
+		state:        make(ownershipState),
+		borrowed:     make(map[Object]bool),
+		movedResults: make(map[*syntax.MoveExpr]argumentResult),
+		excluded:     prog.excludedArms[target].nodes,
+	}
+	for _, p := range fn.Params {
+		if obj, ok := c.info.Defs[p.Name].(*Param); ok && obj.Type != nil && obj.Type != invalid {
+			c.state[obj] = ownershipStatus{flags: ownershipInitialized}
+			c.borrowed[obj] = p.Mode != syntax.NoMode
+			if !c.borrowed[obj] {
+				c.setResult(obj, receivedResult(obj.Type))
+				c.addOwner(p.Name, obj.Type)
+			}
+		}
+	}
+	c.block(fn.Body)
+	c.releaseOwners(fn.Body, scopeEnd(fn.Body.Sp), 0)
+	return c
+}
+
+// HasCleanup implements O34 for the intrinsic Buffer and by-value aggregates.
+func HasCleanup(t types.Type) bool {
+	return ownershipContains(t, IsBuffer, make(map[*types.TypeName]bool))
+}
+
+func IsBuffer(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	return ok && n.Obj.Decl == nil && n.Obj.Name == "Buffer"
+}
+
+// IsAllocator identifies the opaque A27 allocation grant.
+func IsAllocator(t types.Type) bool { return t == nominalType("Allocator") }
+
+type cleanupOwner struct {
+	id   *syntax.Ident
+	obj  Object
+	typ  types.Type
+	task *syntax.SpawnStmt
+}
+
+func (c *ownershipChecker) addOwner(id *syntax.Ident, t types.Type) {
+	obj := c.info.Defs[id]
+	if obj != nil && !c.borrowed[obj] && HasCleanup(t) {
+		c.owners = append(c.owners, cleanupOwner{id: id, obj: obj, typ: t})
+	}
+}
+
+func scopeEnd(span source.Span) source.Span {
+	span.Start = span.End - 1
+	return span
+}
+
+func (c *ownershipChecker) recordCleanup(node any, site Cleanup) {
+	if c.solvingLoop || site.Task == nil && !HasCleanup(site.Type) {
+		return
+	}
+	if c.cleanup.Edges == nil {
+		c.cleanup.Edges = make(map[any][]Cleanup)
+	}
+	c.cleanup.Edges[node] = append(c.cleanup.Edges[node], site)
+	c.cleanup.Sites = append(c.cleanup.Sites, site)
+}
+
+// O22: declarations are in lexical order, including arm payloads and
+// parameters, and a whole move removes the binding from a normal exit.
+func (c *ownershipChecker) releaseOwners(node any, at source.Span, depth int) {
+	if c.state == nil {
+		return
+	}
+	for _, owner := range slices.Backward(c.owners[depth:]) {
+		status := c.state[owner.obj]
+		if owner.task != nil {
+			if owner.obj == nil || status.flags&ownershipInitialized != 0 {
+				c.recordCleanup(node, Cleanup{Span: at, Type: owner.typ, Task: owner.task, Binding: owner.id})
+			}
+			continue
+		}
+		if status.flags&ownershipInitialized != 0 {
+			if _, propagation := node.(*syntax.TryExpr); !propagation {
+				c.checkCleanupResult(resultFromState(status), at)
+			}
+			c.recordCleanup(node, Cleanup{Span: at, Type: owner.typ, Binding: owner.id})
+		}
+	}
+}
+
+func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
+	if c.state == nil {
+		return
+	}
+	for _, temp := range slices.Backward(c.arguments) {
+		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp.value], Value: temp.value})
+	}
+	c.releaseOwners(node, at, depth)
+}
+
+// E4, E5, F2: ending ownership cannot silently discharge a Result inside
+// the value. Unknown nested obligations keep their existing stage-0 boundary.
+func (c *ownershipChecker) checkCleanupResult(status argumentResult, at source.Span) {
+	switch status {
+	case pendingArgumentResult:
+		c.report("RESULT.0001", at, "cleanup would abandon a pending Result")
+	case unknownArgumentResult:
+		c.report(UnsupportedCode, at, "cleanup of a value with unresolved Result obligations not supported in stage 0")
+	}
+}
+
+func (c *ownershipChecker) replace(s *syntax.AssignStmt) {
+	if c.state != nil && s.Op == "=" && HasCleanup(c.info.Types[s.Target]) {
+		if ownershipContains(c.info.Types[s.Target], ownershipResultType, make(map[*types.TypeName]bool)) {
+			status := resultFromState(c.state[c.rootObject(s.Target)])
+			if c.borrowed[c.rootObject(s.Target)] {
+				status = receivedResult(c.info.Types[s.Target])
+			}
+			c.checkCleanupResult(status, s.Sp)
+		}
+		c.recordCleanup(s, Cleanup{Span: s.Sp, Type: c.info.Types[s.Target], Value: s.Target})
+	}
+}
+
+type ignoredMatchCleanup struct{ pattern syntax.Pattern }
+
+// F1, O23: an ignored payload in an owned match still has an owner. The
+// chosen variant edge releases it before entering the arm.
+func (c *ownershipChecker) ignoredCleanup(subject syntax.Expr, pats []syntax.Pattern) {
+	key := matchKey(c.info, subject)
+	for _, pat := range pats {
+		if key != "" && !matchPatternKey(pat, key) {
+			continue
+		}
+		node := ignoredMatchCleanup{pat}
+		switch pat := pat.(type) {
+		case *syntax.WildPat:
+			c.recordCleanup(node, Cleanup{Span: pat.Sp, Type: c.info.Types[subject], Variant: -1})
+		case *syntax.VariantPat:
+			v, ok := c.info.Uses[pat.Head.Segs[len(pat.Head.Segs)-1]].(*VariantObj)
+			if !ok || len(pat.Bindings) != variantArity(v) {
+				continue
+			}
+			payload, same := variantPayload(v, c.info.Types[subject])
+			if !same {
+				continue
+			}
+			for j, id := range slices.Backward(pat.Bindings) {
+				if id.Name != "_" {
+					continue
+				}
+				if !genericVariant(v) {
+					payload = v.Variant.Payloads[j]
+				}
+				c.recordCleanup(node, Cleanup{Span: id.Sp, Type: payload, Variant: v.Variant.Index, Position: j})
+			}
+		}
+	}
+}
+
+func (p CleanupPlan) IgnoredPattern(pat syntax.Pattern) []Cleanup {
+	return p.Edges[ignoredMatchCleanup{pat}]
+}
+
+// O7: only reaching edges participate, and only O34 types require
+// uniform initialization at the join.
+func (c *ownershipChecker) join(at, leftAt, rightAt source.Span, a, b ownershipState) ownershipState {
+	if !c.solvingLoop && a != nil && b != nil {
+		for _, owner := range c.owners {
+			if owner.task != nil {
+				continue
+			}
+			left, right := a[owner.obj].flags, b[owner.obj].flags
+			const mask = ownershipInitialized | ownershipMoved
+			if left&mask == ownershipInitialized && right&mask == ownershipMoved ||
+				left&mask == ownershipMoved && right&mask == ownershipInitialized {
+				initialized, moved := leftAt, rightAt
+				if left&mask == ownershipMoved {
+					initialized, moved = moved, initialized
+				}
+				c.mixedOwner(owner, at, initialized, moved)
+			}
+		}
+	}
+	return joinOwnership(a, b)
+}
+
+func (c *ownershipChecker) mixedOwner(owner cleanupOwner, at, initialized, moved source.Span) {
+	d := diag.At("OWN.0005", diag.Error, at, fmt.Sprintf("%s is initialized on one incoming edge and moved on another", owner.id.Name))
+	d.Related = []diag.Related{
+		{Role: "initialized_edge", Span: diag.FromSource(initialized)},
+		{Role: "uninitialized_edge", Span: diag.FromSource(moved)},
+	}
+	c.diagnostics = append(c.diagnostics, d)
+}
+
+// The fixed point carries differences from the first entry and a back
+// edge even if the final reporting walk cannot read the mixed binding.
+func (c *ownershipChecker) checkLoopHead(at, body source.Span, entry, head ownershipState) {
+	if c.solvingLoop {
+		return
+	}
+	for _, owner := range c.owners {
+		const mask = ownershipInitialized | ownershipMoved
+		if owner.task != nil {
+			continue
+		}
+		if start := entry[owner.obj].flags & mask; start != mask && head[owner.obj].flags&mask == mask {
+			first, back := at, body
+			if start == ownershipMoved {
+				first, back = back, first
+			}
+			c.mixedOwner(owner, at, first, back)
+		}
+	}
+}
+
+// O36, F1, O37: the current borrowing representation needs one ownership
+// mode at the join and a named backing place for a projection.
+func (c *ownershipChecker) checkCleanupArms(at source.Span, values []syntax.Expr) {
+	var owns, borrows bool
+	for _, value := range values {
+		if !c.typed(value) || c.info.Types[value] == bodyNever {
+			continue
+		}
+		if c.matchBorrows(value) {
+			borrows = true
+		} else {
+			owns = true
+		}
+	}
+	if owns && borrows {
+		c.report(UnsupportedCode, at, "borrowing an arm result that can be a place or an owned value not supported in stage 0")
+	}
+}
+
+func (c *ownershipChecker) checkCleanupProjection(base syntax.Expr) {
+	if HasCleanup(c.info.Types[base]) && !c.matchBorrows(base) {
+		c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary not supported in stage 0")
+	}
+}

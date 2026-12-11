@@ -214,6 +214,8 @@ func (e *execution) operation(f *frame, op *ir.Op, args []Value) (Value, error) 
 		t = op.Result.Type
 	}
 	switch op.Kind {
+	case ir.Release:
+		return Value{}, fmt.Errorf("implicit cleanup is outside the I24 reference subset")
 	case ir.Const:
 		return constant(t, op.Lit)
 	case ir.Add, ir.Sub, ir.Mul, ir.Neg, ir.Div, ir.Rem:

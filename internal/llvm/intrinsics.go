@@ -9,6 +9,10 @@ import (
 
 func (e *emitter) intrinsic(op *ir.Op, result, typ string) {
 	switch op.Callee {
+	case "alloc_bytes", "copy_bytes":
+		e.allocateBuffer(op, result, typ)
+	case "buffer_bytes":
+		e.bufferBytes(op, result)
 	case "load_be", "load_le":
 		e.loadBE(op, result, typ)
 	case "store_be", "store_le":

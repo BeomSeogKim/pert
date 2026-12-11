@@ -94,6 +94,10 @@ func (c *bodyChecker) selectExpr(e *syntax.SelectExpr) types.Type {
 	if x == invalid || x == bodyNever {
 		return x
 	}
+	// O18: Buffer exposes its bytes as a place, without transferring ownership.
+	if IsBuffer(x) && e.Name.Name == "bytes" {
+		return &types.Slice{Elem: types.Typ[types.U8]}
+	}
 	field := structField(x, e.Name.Name)
 	if field == nil {
 		c.report("NAME.0001", e.Name.Sp, fmt.Sprintf("%s has no field %s", x, e.Name.Name))

@@ -112,10 +112,6 @@ func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
 		c.report("RESULT.0003", e.Sp, fmt.Sprintf("propagation requires error type %s, found %s", result.Err, value.Err))
 		return invalid
 	}
-	// O34: stage 0 has no executable form for values bearing cleanup.
-	if ownershipContains(value, ownershipCleanupType, make(map[*types.TypeName]bool)) {
-		return c.unsupported(e.Sp, "propagation of a Result with a cleanup-bearing payload")
-	}
 	return value.Ok
 }
 

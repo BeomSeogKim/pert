@@ -45,6 +45,7 @@ func (b *builder) split(s *syntax.SplitStmt) {
 }
 
 type threadContext struct {
+	spawn   *syntax.SpawnStmt
 	binding check.Object
 	value   *ir.Value
 	worker  string
@@ -78,15 +79,12 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 	ready := b.emit(ir.Op{Kind: ir.ThreadReady, Args: []*ir.Value{context}}, boolean, s.Sp)
 	b.ifArms(ready, nil, func() *ir.Value {
 		depth := len(b.tasks)
-		b.tasks = append(b.tasks, threadContext{value: context, worker: callee})
+		b.tasks = append(b.tasks, threadContext{spawn: s, value: context, worker: callee})
 		args := b.arguments(s.Args, false, nil)
 		if b.live() {
 			b.emit(ir.Op{Kind: ir.ThreadStart, Callee: callee, Args: append([]*ir.Value{context}, args...)}, nil, s.Sp)
 			b.tasks[depth].binding = b.info.Defs[s.Handle]
 			b.stmts(s.Body)
-			if b.live() {
-				b.finishTasks(depth, s.Body.Sp)
-			}
 		}
 		b.tasks = b.tasks[:depth]
 		return nil
@@ -101,10 +99,13 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 	})
 }
 
-// H4, H22: a completed explicit join makes scope cleanup a no-op.
-func (b *builder) finishTasks(depth int, site source.Span) {
-	for i := len(b.tasks) - 1; i >= depth; i-- {
-		task := b.tasks[i]
-		b.emit(ir.Op{Kind: ir.ThreadJoin, Callee: task.worker, Args: []*ir.Value{task.value}}, nil, site)
+// H2, H4, H22: close the reservation at its checked release site.
+func (b *builder) closeTask(spawn *syntax.SpawnStmt, site source.Span) {
+	for _, task := range b.tasks {
+		if task.spawn == spawn {
+			b.emit(ir.Op{Kind: ir.ThreadJoin, Callee: task.worker, Args: []*ir.Value{task.value}}, nil, site)
+			return
+		}
 	}
+	b.unsupported(site, "cleanup without an active thread reservation")
 }

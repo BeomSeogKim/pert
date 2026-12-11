@@ -1,8 +1,10 @@
 package check
 
 import (
+	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/types"
 )
 
 // C3: the stage-0 subset uses resolved syntax before typed IR is available.
@@ -24,10 +26,6 @@ func (w *noallocWalk) body() {
 		return
 	}
 	fn := w.node.fn.Fn
-	for _, param := range fn.Params {
-		w.typ(param.Type)
-	}
-	w.typ(fn.Result)
 	w.block(fn.Body)
 }
 
@@ -37,62 +35,6 @@ func (w *noallocWalk) site(span source.Span, status noallocStatus) {
 
 func (w *noallocWalk) path(p *syntax.Path) Object {
 	return w.info.Uses[p.Segs[len(p.Segs)-1]]
-}
-
-func (w *noallocWalk) typ(t syntax.Type) {
-	if span, ok := w.typeSite(t, map[syntax.Decl]bool{}); ok {
-		w.site(span, noallocUnknown)
-	}
-}
-
-// Find source evidence of a Buffer, including a field of
-// an aggregate. A named aggregate's use is the source origin in this body.
-func (w *noallocWalk) typeSite(t syntax.Type, seen map[syntax.Decl]bool) (source.Span, bool) {
-	switch t := t.(type) {
-	case *syntax.NamedType:
-		switch obj := w.path(t.Path).(type) {
-		case *Builtin:
-			if obj.Kind == BuiltinType && obj.Name() == "Buffer" {
-				return t.Path.Sp, true
-			}
-		case *TypeObj:
-			if w.aggregateNeedsProof(obj.Named.Obj.Decl, seen) {
-				return t.Path.Sp, true
-			}
-		}
-		for _, arg := range t.Args {
-			if span, ok := w.typeSite(arg, seen); ok {
-				return span, true
-			}
-		}
-	case *syntax.ArrayType:
-		return w.typeSite(t.Elem, seen)
-	}
-	return source.Span{}, false
-}
-
-func (w *noallocWalk) aggregateNeedsProof(decl syntax.Decl, seen map[syntax.Decl]bool) bool {
-	if seen[decl] {
-		return false
-	}
-	seen[decl] = true
-	switch d := decl.(type) {
-	case *syntax.StructDecl:
-		for _, field := range d.Fields {
-			if _, ok := w.typeSite(field.Type, seen); ok {
-				return true
-			}
-		}
-	case *syntax.EnumDecl:
-		for _, variant := range d.Variants {
-			for _, payload := range variant.Payload {
-				if _, ok := w.typeSite(payload, seen); ok {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 // C4, C7, B8 and chapter 09: use resolved call targets and intrinsic summaries.
@@ -143,12 +85,12 @@ func intrinsicNoalloc(name string) noallocStatus {
 	case "assert", "assert_eq", "unreachable":
 		// E10: they only compare and trap; see the note above.
 		return noallocVerified
-	case "drop", "thread::join": // the native adapter or cleanup cost is unproven
+	case "drop", "thread::join":
+		// H18: the native join adapter's allocation cost is unproven.
+		// Buffer-only drop is handled separately in bufferCall.
 		return noallocUnknown
 	case "thread::spawn": // H18: reserving a thread may allocate.
 		return noallocMayAllocate
-	case "alloc_bytes", "copy_bytes": // alloc: outside the stage-0 subset
-		return noallocUnknown
 	default:
 		return noallocUnknown
 	}
@@ -183,7 +125,6 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.Block:
 		w.block(s)
 	case *syntax.LetStmt:
-		w.typ(s.Type)
 		w.expr(s.Value)
 	case *syntax.ReturnStmt:
 		w.expr(s.Value)
@@ -243,7 +184,7 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 	case *syntax.PathExpr:
 		switch obj := w.path(e.Path).(type) {
 		case *Builtin:
-			if obj.Kind == BuiltinFunc || obj.Name() == "Buffer" {
+			if obj.Kind == BuiltinFunc {
 				w.site(e.Path.Sp, noallocUnknown)
 			}
 		}
@@ -257,7 +198,9 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 		w.expr(e.X)
 	case *syntax.CallExpr:
 		if e.Fields == nil {
-			w.callee(e.Fun, e.Sp)
+			if !w.bufferCall(e) {
+				w.callee(e.Fun, e.Sp)
+			}
 		} else {
 			w.expr(e.Fun)
 		}
@@ -283,9 +226,6 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 		w.expr(e.Repeat)
 	case *syntax.TypedCallExpr:
 		w.call(w.info.Uses[e.Head], e.Sp)
-		for _, arg := range e.TArgs {
-			w.typ(arg)
-		}
 		w.args(e.Args)
 	case *syntax.MoveExpr:
 		w.expr(e.Place)
@@ -307,4 +247,45 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 	case *syntax.ArmReturn:
 		w.expr(e.Value)
 	}
+}
+
+// C2, C27, K10: zero-length requests and the system's infallible
+// release are allocation-free. A possibly positive request may allocate.
+func (w *noallocWalk) bufferCall(e *syntax.CallExpr) bool {
+	p := bodyPath(e.Fun)
+	if p == nil {
+		return false
+	}
+	fn, ok := w.path(p).(*Builtin)
+	if !ok {
+		return false
+	}
+	switch fn.Name() {
+	case "alloc_bytes":
+		if len(e.Args) != 3 {
+			return false
+		}
+		if length, ok := ungroupOwnership(e.Args[1].X).(*syntax.Lit); ok && length.Kind == "int" {
+			if n, err := lit.Int(length.Text); err == "" && n.Sign() == 0 {
+				return true
+			}
+		}
+		w.site(e.Sp, noallocMayAllocate)
+	case "copy_bytes":
+		if len(e.Args) != 2 {
+			return false
+		}
+		src := ungroupOwnership(e.Args[1].X)
+		if whole, ok := src.(*syntax.IndexExpr); ok && whole.Index == nil {
+			if array, ok := w.info.Types[whole.X].(*types.Array); ok && array.Len == 0 {
+				return true
+			}
+		}
+		w.site(e.Sp, noallocMayAllocate)
+	case "drop":
+		return len(e.Args) == 1 && calledTask(w.info, e) == nil && HasCleanup(w.info.Types[e.Args[0].X])
+	default:
+		return false
+	}
+	return true
 }

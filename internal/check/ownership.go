@@ -25,24 +25,7 @@ func ownershipFor(prog *Program, target string) []diag.Occurrence {
 				if !ok || fn.Body == nil {
 					continue
 				}
-				c := ownershipChecker{
-					info:         prog.Info,
-					state:        make(ownershipState),
-					borrowed:     make(map[Object]bool),
-					movedResults: make(map[*syntax.MoveExpr]argumentResult),
-					excluded:     prog.excludedArms[target].nodes,
-				}
-				for _, p := range fn.Params {
-					obj, ok := c.info.Defs[p.Name].(*Param)
-					if ok && obj.Type != nil && obj.Type != invalid {
-						c.state[obj] = ownershipStatus{flags: ownershipInitialized}
-						c.borrowed[obj] = p.Mode != syntax.NoMode
-						if !c.borrowed[obj] {
-							c.setResult(obj, receivedResult(obj.Type))
-						}
-					}
-				}
-				c.block(fn.Body)
+				c := analyzeOwnership(prog, target, fn)
 				ds = append(ds, c.diagnostics...)
 			}
 			local := ds[start:]
@@ -94,12 +77,16 @@ func joinOwnership(a, b ownershipState) ownershipState {
 }
 
 type ownershipLoop struct {
-	taskDepth         int
-	breaks, continues ownershipState
+	taskDepth           int
+	breaks, continues   ownershipState
+	breakAt, continueAt source.Span
+	ownerDepth          int
 }
 
 type ownershipChecker struct {
 	info         *Info
+	owners       []cleanupOwner
+	cleanup      CleanupPlan
 	state        ownershipState
 	borrowed     map[Object]bool
 	arguments    []ownershipTemporary                // I1, I5: evaluated temporaries awaiting their enclosing operation
@@ -127,12 +114,15 @@ func (c *ownershipChecker) report(code string, span source.Span, message string)
 }
 
 func (c *ownershipChecker) block(b *syntax.Block) {
+	depth := len(c.owners)
+	defer func() { c.owners = c.owners[:depth] }()
 	for _, s := range b.Stmts {
 		if c.state == nil {
 			return
 		}
 		c.stmt(s)
 	}
+	c.releaseOwners(b, scopeEnd(b.Sp), depth)
 	for _, s := range b.Stmts {
 		if let, ok := s.(*syntax.LetStmt); ok {
 			delete(c.state, c.info.Defs[let.Name])
@@ -149,6 +139,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		if c.state != nil {
 			c.bind(s.Name, false)
 			c.setResult(c.info.Defs[s.Name], c.argumentResult(s.Value))
+			c.addOwner(s.Name, c.info.Types[s.Value])
 		}
 	case *syntax.AssignStmt:
 		c.assign(s)
@@ -158,14 +149,22 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.spawn(s)
 	case *syntax.ReturnStmt:
 		c.expr(s.Value, ownershipTake)
+		c.releaseExit(s, s.Sp, 0)
 		c.finishTasks(0, s.Sp)
 		c.state = nil
 	case *syntax.DiscardStmt:
 		c.expr(s.Value, ownershipRead)
+		if c.state != nil && HasCleanup(c.info.Types[s.Value]) && !c.matchBorrows(s.Value) {
+			// A bare Result discard has already been diagnosed by Bodies.
+			if _, result := c.info.Types[s.Value].(*types.Result); !result {
+				c.checkCleanupResult(c.argumentResult(s.Value), s.Sp)
+			}
+			c.recordCleanup(s, Cleanup{Span: s.Sp, Type: c.info.Types[s.Value], Value: s.Value})
+		}
 	case *syntax.ExprStmt:
 		c.expr(s.X, ownershipRead)
 	case *syntax.IfStmt:
-		c.branch(s.Cond, func() {
+		c.branch(s.Cond, s.Then.Sp, cleanupElseSpan(s), func() {
 			if !c.armExcluded(s.Then) {
 				c.block(s.Then)
 			}
@@ -175,12 +174,12 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			}
 		})
 	case *syntax.MatchStmt:
-		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) {
+		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) source.Span {
 			arm := s.Arms[i]
-			if c.armExcluded(arm) {
-				return
+			if !c.armExcluded(arm) {
+				c.matchArm(s.Subject, arm.Pats, borrowed, arm.Sp, func() { c.block(arm.Body) })
 			}
-			c.matchArm(s.Subject, arm.Pats, borrowed, func() { c.block(arm.Body) })
+			return arm.Sp
 		})
 	case *syntax.ForStmt:
 		iter := c.info.Types[s.Iter]
@@ -193,20 +192,23 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			c.whileStmt(s)
 		}
 	case *syntax.BreakStmt:
-		c.transfer(true, s.Sp)
+		c.transfer(s, s.Sp, true)
 	case *syntax.ContinueStmt:
-		c.transfer(false, s.Sp)
+		c.transfer(s, s.Sp, false)
 	}
 }
 
 // S15: a loop exit carries the current state to the loop's join.
-func (c *ownershipChecker) transfer(isBreak bool, at source.Span) {
+func (c *ownershipChecker) transfer(node any, span source.Span, isBreak bool) {
 	if c.loop != nil {
-		c.finishTasks(c.loop.taskDepth, at)
+		c.releaseExit(node, span, c.loop.ownerDepth)
+		c.finishTasks(c.loop.taskDepth, span)
 		if isBreak {
-			c.loop.breaks = joinOwnership(c.loop.breaks, c.state)
+			c.loop.breaks = c.join(span, c.loop.breakAt, span, c.loop.breaks, c.state)
+			c.loop.breakAt = span
 		} else {
-			c.loop.continues = joinOwnership(c.loop.continues, c.state)
+			c.loop.continues = c.join(span, c.loop.continueAt, span, c.loop.continues, c.state)
+			c.loop.continueAt = span
 		}
 	}
 	c.state = nil
@@ -232,6 +234,7 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 			// O8, O35: the caller's storage stays initialized; the
 			// replacement is installed in it.
 			c.expr(s.Value, ownershipTake)
+			c.replace(s)
 			return
 		}
 		obj, ok := c.placeObject(target).(*Local)
@@ -240,6 +243,9 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 		}
 		c.expr(s.Value, ownershipTake)
 		if c.state != nil {
+			if c.state[obj].flags&ownershipInitialized != 0 {
+				c.replace(s)
+			}
 			c.state[obj] = ownershipStatus{flags: ownershipInitialized}
 			c.setResult(obj, c.argumentResult(s.Value))
 		}
@@ -252,7 +258,11 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 	c.expr(s.Value, ownershipTake)
 	if c.state != nil {
 		// I6: the right-hand side cannot invalidate the destination.
-		if c.readPlace(target) && ownershipContains(c.info.Types[target], ownershipResultType, make(map[*types.TypeName]bool)) {
+		if !c.readObject(c.rootObject(target), bodySpan(target)) {
+			return
+		}
+		c.replace(s)
+		if ownershipContains(c.info.Types[target], ownershipResultType, make(map[*types.TypeName]bool)) {
 			if root := c.rootObject(target); !c.borrowed[root] {
 				c.setResult(root, unknownArgumentResult)
 			}
@@ -269,7 +279,7 @@ func (c *ownershipChecker) bind(id *syntax.Ident, borrowed bool) {
 
 // I2: only the selected path runs. For an unknown condition, keep the
 // states from the arms that can fall through.
-func (c *ownershipChecker) branch(cond syntax.Expr, then, otherwise func()) {
+func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, then, otherwise func()) {
 	t := c.info.Types[cond]
 	if t != bodyBool && t != bodyNever {
 		return
@@ -291,7 +301,18 @@ func (c *ownershipChecker) branch(cond syntax.Expr, then, otherwise func()) {
 	first := c.state
 	c.state = otherEntry
 	otherwise()
-	c.state = joinOwnership(first, c.state)
+	c.state = c.join(bodySpan(cond), thenAt, elseAt, first, c.state)
+}
+
+func cleanupElseSpan(s *syntax.IfStmt) source.Span {
+	switch other := s.Else.(type) {
+	case *syntax.IfStmt:
+		return other.Sp
+	case *syntax.Block:
+		return other.Sp
+	default:
+		return bodySpan(s.Cond)
+	}
 }
 
 func ownershipBool(e syntax.Expr) (value, known bool) {
@@ -312,7 +333,7 @@ func ownershipBool(e syntax.Expr) (value, known bool) {
 // F1: match inspects a named place and transfers a temporary or the
 // result of an explicit move. A non-copy payload of inspected storage
 // is a shared loan.
-func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, bool)) {
+func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, bool) source.Span) {
 	if !c.typed(subject) {
 		return
 	}
@@ -323,22 +344,31 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 	}
 	borrowed := c.matchBorrows(subject)
 	var joined ownershipState
+	var previous source.Span
 	for i := 0; i < count; i++ {
 		c.state = maps.Clone(base)
-		arm(i, borrowed)
-		joined = joinOwnership(joined, c.state)
+		at := arm(i, borrowed)
+		joined = c.join(bodySpan(subject), previous, at, joined, c.state)
+		if c.state != nil {
+			previous = at
+		}
 	}
 	c.state = joined
 }
 
-func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, body func()) {
+func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
 	if key := matchKey(c.info, subject); key != "" && !slices.ContainsFunc(pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) }) {
 		c.state = nil
 		return
 	}
 	c.dischargeResult(subject, pats)
-	if len(pats) > 1 && !borrowed {
+	if !borrowed && (len(pats) > 1 || HasCleanup(c.info.Types[subject])) {
 		c.checkIgnoredMatchPayloads(subject, pats)
+	}
+	depth := len(c.owners)
+	defer func() { c.owners = c.owners[:depth] }()
+	if !borrowed {
+		c.ignoredCleanup(subject, pats)
 	}
 	// Y14: all alternatives initialize the same local bindings with the
 	// same ownership modes, so the body has one ownership entry state.
@@ -346,6 +376,9 @@ func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, 
 	if bound {
 		for j, id := range pat.Bindings {
 			c.bind(id, borrowed)
+			if local, ok := c.info.Defs[id].(*Local); ok {
+				c.addOwner(id, local.Type)
+			}
 			if !borrowed && ownershipContains(c.info.Types[subject], ownershipResultType, make(map[*types.TypeName]bool)) {
 				if local, ok := c.info.Defs[id].(*Local); ok && ownershipContains(local.Type, ownershipResultType, make(map[*types.TypeName]bool)) {
 					c.setResult(local, c.ignoredPayloadObligation(subject, matchKnownVariant(c.info, subject), local.Type, j))
@@ -354,6 +387,9 @@ func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, 
 		}
 	}
 	body()
+	if c.state != nil {
+		c.releaseOwners(pats[0], scopeEnd(armEnd), depth)
+	}
 	if bound {
 		for _, id := range pat.Bindings {
 			delete(c.state, c.info.Defs[id])
@@ -474,7 +510,8 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	}
 	c.solvingLoop = wasSolving
 	c.forIteration(s, head)
-	c.state = joinOwnership(head, c.loop.breaks)
+	c.checkLoopHead(s.Sp, s.Body.Sp, entry, head)
+	c.state = c.join(s.Sp, bodySpan(s.Iter), c.loop.breakAt, head, c.loop.breaks)
 	c.loop = outer
 }
 
@@ -499,18 +536,23 @@ func (c *ownershipChecker) whileStmt(s *syntax.WhileStmt) {
 	}
 	c.solvingLoop = wasSolving
 	exit := c.whileIteration(s, head)
-	c.state = joinOwnership(exit, c.loop.breaks)
+	c.checkLoopHead(s.Sp, s.Body.Sp, entry, head)
+	c.state = c.join(s.Sp, bodySpan(s.Cond), c.loop.breakAt, exit, c.loop.breaks)
 	c.loop = outer
 }
 
 // whileIteration runs one iteration from head and returns the state in
 // which the condition is false.
 func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipState) ownershipState {
-	c.loop = &ownershipLoop{taskDepth: len(c.tasks)}
+	c.loop = &ownershipLoop{taskDepth: len(c.tasks), ownerDepth: len(c.owners)}
 	c.state = maps.Clone(head)
 	c.expr(s.Cond, ownershipRead)
 	exit := maps.Clone(c.state)
-	if value, known := ownershipBool(s.Cond); known && value {
+	if value, known := ownershipBool(s.Cond); known {
+		if !value {
+			c.state = nil
+			return exit
+		}
 		exit = nil
 	}
 	if c.state != nil {
@@ -520,7 +562,7 @@ func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipSta
 }
 
 func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState) {
-	c.loop = &ownershipLoop{taskDepth: len(c.tasks)}
+	c.loop = &ownershipLoop{taskDepth: len(c.tasks), ownerDepth: len(c.owners)}
 	c.state = maps.Clone(head)
 	c.bind(s.Binding, true)
 	c.block(s.Body)

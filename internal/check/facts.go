@@ -112,6 +112,15 @@ func (b *factBuilder) module() {
 			}
 			b.owner = id
 			b.block(d.Body)
+			if d.Body != nil && !b.prog.declFailed(b.set.Target, d) {
+				for _, release := range FunctionCleanup(b.prog, b.set.Target, d).Sites {
+					fact := facts.Release{Owner: id, Type: release.Type.String(), Site: release.Span, Explicit: release.Explicit}
+					if release.Binding != nil {
+						fact.Binding = release.Binding.Name
+					}
+					b.set.Releases = append(b.set.Releases, fact)
+				}
+			}
 		case *syntax.ExternDecl:
 			id := b.decl(d, d.Name, "extern_fn", d.Vis, d.Attrs, d.Sp)
 			b.params(id, d.Params)

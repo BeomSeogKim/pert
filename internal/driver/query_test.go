@@ -112,7 +112,6 @@ func TestQueryUnavailableKinds(t *testing.T) {
 		{"references", "app::codec::hot::decode"},
 		{"type-at", "--path", "app/src/codec/hot.pert", "--digest", milestoneDigest(t, "clean", "src/codec/hot.pert"), "--offset", "0"},
 		{"view-loans", "app::codec::hot::decode"},
-		{"releases", "app::codec::hot::decode"},
 		{"test-ids"},
 		{"std", "load_be"},
 		{"ir", "app::codec::hot::decode"},
