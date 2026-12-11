@@ -180,8 +180,9 @@ type TargetConst struct {
 type BuiltinKind int
 
 const (
-	BuiltinType BuiltinKind = iota // u8, Bytes, View, Option, ... (B3, T28)
-	BuiltinFunc                    // an intrinsic function (chapter 09)
+	BuiltinType   BuiltinKind = iota // u8, Bytes, View, Option, ... (B3, T28)
+	BuiltinFunc                      // an intrinsic function (chapter 09)
+	BuiltinLayout                    // a layout name with no value form (Y19, K12)
 )
 
 // Builtin is a prelude name that is not a variant.

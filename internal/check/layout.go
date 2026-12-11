@@ -241,28 +241,28 @@ func (c *bodyChecker) layoutExpr(e *syntax.LayoutExpr) types.Type {
 	switch state {
 	case Unknown:
 		return invalid
-	case Unsupported:
-		return c.unsupported(e.Sp, fmt.Sprintf("%s of %s", e.Op, t))
 	case Unsized:
 		c.report("TYPE.0012", e.Sp, fmt.Sprintf("%s requires a sized type, found %s", e.Op, t))
 		return invalid
 	}
-	if e.Op != "offsetof" {
-		return bodySize
+	if e.Op == "offsetof" {
+		named, ok := t.(*types.Named)
+		if !ok || named.Obj.Kind != types.StructType {
+			c.report("TYPE.0012", e.Sp, fmt.Sprintf("offsetof requires a struct type, found %s", t))
+			return invalid
+		}
+		field := structField(t, e.Field.Name)
+		if field == nil {
+			c.report("TYPE.0012", e.Field.Sp, fmt.Sprintf("%s has no field %s", t, e.Field.Name))
+			return invalid
+		}
+		if !c.fieldAccessible(c.structModule(named), field) {
+			c.report("NAME.0003", e.Field.Sp, fmt.Sprintf("field %s of %s is inaccessible", field.Name, t))
+			return invalid
+		}
 	}
-	named, ok := t.(*types.Named)
-	if !ok || named.Obj.Kind != types.StructType {
-		c.report("TYPE.0012", e.Sp, fmt.Sprintf("offsetof requires a struct type, found %s", t))
-		return invalid
-	}
-	field := structField(t, e.Field.Name)
-	if field == nil {
-		c.report("TYPE.0012", e.Field.Sp, fmt.Sprintf("%s has no field %s", t, e.Field.Name))
-		return invalid
-	}
-	if !c.fieldAccessible(c.structModule(named), field) {
-		c.report("NAME.0003", e.Field.Sp, fmt.Sprintf("field %s of %s is inaccessible", field.Name, t))
-		return invalid
+	if state == Unsupported {
+		return c.unsupported(e.Sp, fmt.Sprintf("%s of %s", e.Op, t))
 	}
 	return bodySize
 }

@@ -12,12 +12,17 @@ import (
 // DeclTypes and Bodies, and lists their codes with the text at each span.
 func requiredConstCodes(t *testing.T, mods map[string]string) string {
 	t.Helper()
+	return requiredConstCodesOnTarget(t, mods, "")
+}
+
+func requiredConstCodesOnTarget(t *testing.T, mods map[string]string, target string) string {
+	t.Helper()
 	prog := program(t, mods)
 	if ds := Collect(prog); len(ds) != 0 {
 		t.Fatalf("collect: %v", ds)
 	}
 	Resolve(prog)
-	ds := DeclTypes(prog)
+	ds := DeclTypesTarget(prog, target)
 	ds = append(ds, Bodies(prog, 64)...)
 	var c []string
 	for _, d := range ds {
@@ -31,6 +36,18 @@ func requiredConstCodes(t *testing.T, mods map[string]string) string {
 		c = append(c, d.Code+"@"+text)
 	}
 	return strings.Join(c, " ")
+}
+
+// T34, T35, Q2: a target's evaluator can elaborate a later struct before
+// the form check. The failed evaluation and the form share one diagnostic.
+func TestTargetRequiredLenOfTextField(t *testing.T) {
+	const src = `@repr(usize) enum E { A = len(S(text: "a").text) }
+struct A { values: [u8; len(S(text: "a").text)] }
+struct S { text: View<Text> }`
+	const want = `CONST.0002@len(S(text: "a").text) CONST.0002@len(S(text: "a").text)`
+	if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": src}, "aarch64-apple-darwin"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 // T34: every operand and arm of a required constant, also one that I2
@@ -76,6 +93,19 @@ func TestRequiredConstForms(t *testing.T) {
 		{"dependent on a checked operation", "const N: Option<usize> = checked_add(1usize, 1usize);\nstruct S { a: [u8; match N { Some(_) => 1usize, None => 1usize / 0usize }] }", ""}, // T140
 		// T35 (VOTE6 F2): constant arrays and their selections and len.
 		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", ""},
+		{"const text length", `const N: usize = len("a");`, `CONST.0002@len("a")`},
+		{"const length of a static text view", `const S: View<Text> = "a"; const N: usize = len(S);`, "CONST.0002@len(S)"},
+		{"skipped text length", `const N: usize = if true { 1usize } else { len("a") };`, `CONST.0002@len("a")`},
+		{"array length", `struct S { a: [u8; len("a")] }`, `CONST.0002@len("a")`},
+		{"discriminant text length", `@repr(usize) enum E { A = len("a") }`, `CONST.0002@len("a")`},
+		{"skipped discriminant text length", `@repr(usize) enum E { A = if true { 1usize } else { len("a") } }`, `CONST.0002@len("a")`},
+		{"skipped discriminant text field length", `@repr(usize) enum E { A = if true { 1usize } else { len(S(text: "a").text) } } struct S { text: View<Text> }`, `CONST.0002@len(S(text: "a").text)`},
+		{"skipped array length using a later text field", `struct A { values: [u8; if true { 1usize } else { len(S(text: "a").text) }] } struct S { text: View<Text> }`, `CONST.0002@len(S(text: "a").text)`},
+		{"evaluated discriminant text field length", `@repr(usize) enum E { A = len(S(text: "a").text) } struct S { text: View<Text> }`, `CONST.0002@len(S(text: "a").text)`},
+		{"evaluated array length using a later text field", `struct A { values: [u8; len(S(text: "a").text)] } struct S { text: View<Text> }`, `CONST.0002@len(S(text: "a").text)`},
+		{"repeat text length", `fn f() { _ = [0u8; len("a")]; }`, `CONST.0002@len("a")`},
+		{"dependent on text length", `const N: usize = len("a"); struct S { a: [u8; N] }`, `CONST.0002@len("a")`},
+		{"runtime text length", `fn f() -> usize { return len("a"); }`, ""},
 		// R09-10, D6: a cycle is reported at each constant on it; a length
 		// or discriminant that reaches it depends on it and is silent.
 		{"cycle reached from a length", "const A: usize = B;\nconst B: usize = A;\nstruct S { a: [u8; A] }", "CONST.0001@B CONST.0001@A"},

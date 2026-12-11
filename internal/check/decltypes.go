@@ -36,6 +36,9 @@ func DeclTypes(prog *Program) []diag.Occurrence {
 			}
 		}
 	}
+	for _, check := range c.afterDeclTypes {
+		check()
+	}
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
@@ -58,6 +61,15 @@ type typeChecker struct {
 	diagnostics       map[*Module][]diag.Occurrence
 	declarationTarget targetfile.Descriptor
 	shapes            map[*types.TypeName]bool // false while a declaration's fields or payloads are being typed
+	afterDeclTypes    []func()
+}
+
+func (c *typeChecker) deferDeclCheck(check func()) {
+	mod := c.mod
+	c.afterDeclTypes = append(c.afterDeclTypes, func() {
+		c.mod = mod
+		check()
+	})
 }
 
 func newTypeChecker(prog *Program) *typeChecker {
@@ -283,7 +295,7 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		c.reportArity(fail.expr) // S26, B4, D6 (T157)
 		return 0, false
 	}
-	c.reportConstForms(t.Len, "array length uses a form outside constant expressions")
+	c.reportConstForms(t.Len, "array length uses a form outside constant expressions", fail)
 	if fail == nil && value.typ != types.Typ[types.Usize] {
 		fail = &lengthFailure{code: "CONST.0002", expr: t.Len}
 	}
@@ -486,7 +498,7 @@ func (c *typeChecker) enum(d *syntax.EnumDecl) {
 			}
 			// T34: a form outside constant expressions is reported
 			// whatever the backing type.
-			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
+			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", nil)
 		case repr == nil:
 		case variant.Discr == nil:
 			if len(variant.Payload) == 0 {
@@ -545,7 +557,7 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 	} else {
 		want := types.ByName[backing]
 		if !c.discriminantType(variant.Discr, want, width) {
-			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
+			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", nil)
 			return
 		}
 		v, fail := c.declConst(variant.Discr, want, target)
@@ -553,14 +565,21 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			c.reportArity(fail.expr) // S26, B4, D6 (T157)
 			return
 		}
-		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
+		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", fail)
 		if fail == nil && !types.Identical(v.typ, want) {
 			// T36: a well-typed discriminant of another type.
 			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, v.typ))
 			return
 		}
 		if fail != nil {
-			c.reportDeclConst(fail, variant.Discr, fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing))
+			message := fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing)
+			if fail.code == "CONST.0002" && !fail.elsewhere() {
+				// T34, Q2: the form check can identify a more specific
+				// disallowed form once later operand types are known.
+				c.deferDeclCheck(func() { c.reportDeclConst(fail, variant.Discr, message) })
+			} else {
+				c.reportDeclConst(fail, variant.Discr, message)
+			}
 			return
 		}
 		value = v.number
@@ -573,24 +592,28 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 	seen[key] = true
 }
 
-// T17, T34, T36, G9, G10, Q37: use ordinary contextual typing for a
-// target-dependent discriminant on its target, or for binary operators
-// in any required discriminant. Check arms that G10 does not exclude.
+// T17, T34, T36, G9, G10, Q35, Q37: use ordinary contextual typing for
+// a target-dependent discriminant on its target, and for binary operators
+// or a layout name used as a value in any required discriminant.
 func (c *typeChecker) discriminantType(e syntax.Expr, backing types.Type, width int) bool {
 	target := c.declarationTarget
 	targetTyped := target.ID != "" && c.targetDependent(e, make(map[*Const]bool))
-	hasBinary := false
+	needsTyping := targetTyped
 	var references []Object
 	walkConstExpr(e, func(e syntax.Expr) bool {
-		if _, ok := e.(*syntax.BinaryExpr); ok {
-			hasBinary = true
-		}
-		if path, ok := e.(*syntax.PathExpr); ok {
-			references = append(references, c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]])
+		switch e := e.(type) {
+		case *syntax.BinaryExpr:
+			needsTyping = true
+		case *syntax.PathExpr:
+			ref := c.info.Uses[e.Path.Segs[len(e.Path.Segs)-1]]
+			references = append(references, ref)
+			if b, ok := ref.(*Builtin); ok && b.Kind == BuiltinLayout {
+				needsTyping = true
+			}
 		}
 		return !c.outsideForm(e)
 	})
-	if !hasBinary && !targetTyped {
+	if !needsTyping {
 		return true
 	}
 	// Discriminants are typed during declaration elaboration, so the

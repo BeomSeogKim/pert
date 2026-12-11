@@ -99,7 +99,7 @@ func (c *typeChecker) declConst(e syntax.Expr, want types.Type, target targetfil
 // its length. Only evaluate the selected paths of constant expressions.
 func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 	value, fail := c.evalLength(e, bodySize, make(map[*Const]bool))
-	c.reportConstForms(e, "array length uses a form outside constant expressions")
+	c.reportConstForms(e, "array length uses a form outside constant expressions", fail)
 	if fail == nil && value.typ == bodySize {
 		return value.number.Uint64(), true
 	}
@@ -130,7 +130,7 @@ func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 func (c *bodyChecker) constValue(k *Const) {
 	e := k.Decl.Value
 	v, fail := c.evalLength(e, k.Type, map[*Const]bool{k: true})
-	c.reportConstForms(e, "constant "+k.Name()+" uses a form outside constant expressions")
+	c.reportConstForms(e, "constant "+k.Name()+" uses a form outside constant expressions", fail)
 	if fail != nil {
 		var message string
 		switch {
@@ -480,6 +480,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		}
 		switch o := c.info.Uses[lengthCallee(e)].(type) {
 		case *Builtin:
+			if o.Kind != BuiltinFunc {
+				break // Y19, Q35: typing diagnoses a layout name used as a value.
+			}
 			if v, done, fail := c.scalarIntrinsic(o.Ident, e.Args, want, active); done {
 				if fail != nil {
 					return v, fail
@@ -616,6 +619,17 @@ func (c *typeChecker) outsideForm(e syntax.Expr) bool {
 		case *Func:
 			return true
 		case *Builtin:
+			if o.Ident == "len" && len(e.Args) == 1 {
+				// T35, T34: the B2 non-array domains are runtime forms.
+				// A forbidden operand such as an O18 borrow is diagnosed
+				// at the operand itself.
+				arg := e.Args[0].X
+				b := bodyChecker{typeChecker: c}
+				t := sequence(b.lengthHint(arg))
+				if _, slice := t.(*types.Slice); slice || t == types.Typ[types.Text] || IsBuffer(t) {
+					return !c.outsideForm(ungroupOwnership(arg))
+				}
+			}
 			return o.Kind == BuiltinFunc && !constantBuiltin(o.Ident)
 		}
 	case *syntax.TypedCallExpr:
@@ -659,11 +673,28 @@ func constantBuiltin(name string) bool {
 // in every operand and arm, also one that I2 skips. An outside form is
 // not searched further, and a named constant is checked at its own
 // declaration.
-func (c *typeChecker) reportConstForms(e syntax.Expr, message string) {
+func (c *typeChecker) reportConstForms(e syntax.Expr, message string, fail *lengthFailure) {
+	report := func(e syntax.Expr) {
+		if fail != nil && fail.code == "CONST.0002" && within(fail.expr, e) {
+			fail.outside = true // Q2: one report at the disallowed form.
+		}
+		c.report("CONST.0002", bodySpan(e), message)
+	}
 	walkConstExpr(e, func(e syntax.Expr) bool {
 		if c.outsideForm(e) {
-			c.report("CONST.0002", bodySpan(e), message)
+			report(e)
 			return false
+		}
+		if call, ok := e.(*syntax.CallExpr); ok && c.shapes != nil && len(call.Args) == 1 {
+			if b, ok := c.info.Uses[lengthCallee(call)].(*Builtin); ok && b.Ident == "len" {
+				// T34, T35: the operand may project a field of a
+				// later declaration. Recheck after declaration typing.
+				c.deferDeclCheck(func() {
+					if c.outsideForm(call) {
+						report(call)
+					}
+				})
+			}
 		}
 		return true
 	})

@@ -355,40 +355,49 @@ are the evidence for each item.
 
 ### What stage 0 does not do yet
 
-- **Language.** The checker reports `TOOL.0015` for constructs that the
-  specification defines and stage 0 does not support yet. The message names
-  the construct. Known cases, each checked against this commit:
-  - a whole value of an array with more than 8,192 elements, such as
-    `let b = move(a);` for `a: [u8; 70000]`, or one returned by value
-    (`internal/check/large_values.go`); the uses through its storage,
-    listed above, are supported;
-  - an explicit enum discriminant that uses a layout query or a target
-    constant (`sizeof(u32)`, `target::os`)
-    (`internal/check/decltypes_const_test.go`);
-  - a `checked_enum` in an array length or an enum discriminant of a
-    declaration, whose enum is declared later in the package or is the enum
-    being declared (`TestConstCheckedEnumOrder`); in a `const` the same
-    expression is supported;
-  - a constant that depends on the target and has a float type or another
-    form that lowering cannot keep as a value;
-  - a conditional with a place arm and an owned arm that is itself in a
-    conditionally evaluated position: the right operand of `&&` or `||`, or
-    an arm of another conditional, such as
-    `k || (if k { s } else { make_s(a) }).n > 5u8`;
-  - a layout query on a built-in nominal type, such as `sizeof(Threads)`;
-  - `split_write` over elements that hold views, when the array is not a
-    local variable, such as `split_write(write h.v[..], 1usize)` for a
-    field `v: [View<Bytes>; 2]` of a local `h`;
-  - a worker argument or result that holds an enum payload, such as
-    `thread::spawn(t, work(E::A(1u8)))` for an enum `E` with a payload;
-  - a worker argument that borrows a `Result`, or a worker return value
-    that holds a `Result` nested in another type.
+- **Language.** Known cases where the checker reports `TOOL.0015` include
+  the following.
 
-  The list is not complete. The step that lowers a checked package to IR
-  keeps a refusal for every form it cannot translate; a program that the
-  checker accepts and lowering refuses stops `pert build` with
-  `build_failed` and `TARGET.0007`. No such program is known at this
-  commit.
+  - A whole-value operation such as moving or returning an array or a
+    struct containing an array when the value has more than 8,192 scalar
+    leaves. Local array element access through storage is supported.
+  - A `checked_enum` on a later enum in a declaration's array length or enum
+    discriminant. The same forward lookup works in a `const` initializer.
+    A lookup that matches an already known earlier variant of the enum being
+    declared also hits the limit. If the lookup and the discriminant being
+    defined depend on each other, the declaration has a constant cycle
+    (spec I19 and Q34).
+  - A target-dependent text-view constant, or an aggregate constant
+    containing a text view, including target-independent arrays, structs
+    and options.
+  - A conditional with a place arm and an owned arm in a conditionally
+    evaluated position, such as the right operand of `||` in
+    `k || (if k { s } else { make_s(a) }).n > 5u8` or an arm of another
+    conditional.
+  - A layout query that requires an unsupported built-in nominal layout,
+    such as `sizeof(Threads)`, `alignof(target::Os)`,
+    `sizeof(Option<ThreadError>)` or `offsetof(S, n)` when `S`
+    also has a `Threads` field.
+  - `split_write` on a projected array whose elements hold views, such as
+    `split_write(write h.v[..], 1usize)`. Even for a plain local array of
+    views, passing a split half to `checked_slice` hits the limit.
+  - A worker returning `never`, a worker argument or result containing an
+    enum payload, a worker argument borrowing a `Result` (including a
+    `write Slice<Result<u8, bool>>`), or a worker result containing a nested
+    `Result`.
+
+  In the following cases `pert check` succeeds, and lowering stops
+  `pert build` with `build_failed` and `TARGET.0007`.
+
+  - Using a target-independent text-view constant initialized by an
+    `if` or `match` expression.
+  - Calling `checked_slice` on an array literal, a temporary array returned
+    by a call, or an array field of a temporary struct returned by a call.
+  - Indexing or comparing a large array field of a struct parameter passed
+    by value.
+  - Evaluating a constructor with a field initializer that always diverges,
+    or a writable field projection whose base always diverges.
+
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails
   with `TARGET.0006`. The Linux and Windows signature catalogs of the example

@@ -28,12 +28,15 @@ func Prelude() *Scope {
 		"saturating_neg", "checked_neg", "checked_div", "checked_rem", "rotate_left", "rotate_right",
 		"swap_bytes", "count_ones", "leading_zeros", "trailing_zeros",
 		"len", "checked_slice", "validate_utf8", "equal_elements", "equal_text", "fill", "copy", "drop",
-		"assert", "assert_eq", "unreachable", "sizeof", "alignof", "offsetof",
+		"assert", "assert_eq", "unreachable",
 		"load_le", "load_be", "store_le", "store_be", "alloc_bytes", "copy_bytes",
 		"raw_read_bytes", "raw_data", "raw_store",
 		"atomic_u32", "atomic_load", "atomic_store", "atomic_fetch_add", "thread::join",
 	} {
 		scope.Names[name] = &Builtin{Ident: name, Kind: BuiltinFunc}
+	}
+	for _, name := range []string{"sizeof", "alignof", "offsetof"} {
+		scope.Names[name] = &Builtin{Ident: name, Kind: BuiltinLayout}
 	}
 	for _, name := range []string{"target", "thread"} {
 		scope.Names[name] = &ModuleObj{Bound: name, Builtin: name}

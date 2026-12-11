@@ -78,3 +78,26 @@ func TestLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestLayoutQueryDiagnostics(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		// Y19, K12, Q35: layout names have no ordinary value form.
+		{"grouped sizeof", "fn f() -> usize { return (sizeof)(1u8); }", "NAME.0001@sizeof"},
+		{"grouped alignof", "fn f() -> usize { return (alignof)(1u8); }", "NAME.0001@alignof"},
+		{"grouped offsetof", "fn f() -> usize { return (offsetof)(1u8); }", "NAME.0001@offsetof"},
+		{"grouped sizeof in a discriminant", "@repr(usize) enum E { A = (sizeof)(1u8) }", "NAME.0001@sizeof"},
+		// T17: an existing accessible direct field is required.
+		{"missing field of built-in", "fn f() -> usize { return offsetof(Threads, missing); }", "TYPE.0012@missing"},
+		{"missing field of opaque layout", "struct S { t: Threads } fn f() -> usize { return offsetof(S, missing); }", "TYPE.0012@missing"},
+		{"existing field of opaque layout", "struct S { t: Threads } fn f() -> usize { return offsetof(S, t); }", "TOOL.0015@offsetof(S, t)"},
+		{"sizeof opaque layout", "fn f() -> usize { return sizeof(Threads); }", "TOOL.0015@sizeof(Threads)"},
+		{"ordinary layout queries", "struct S { n: u8 } fn f() -> usize { return sizeof(S) + alignof(S) + offsetof(S, n); }", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := requiredConstCodes(t, map[string]string{"app::a": test.src}); got != test.want {
+				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
