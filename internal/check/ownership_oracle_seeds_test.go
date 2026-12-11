@@ -792,5 +792,19 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T146-array-part-"+tc.name, "element", "assignment-target", next, result, ordinary, "E4,E30,T9", tc.src, tc.codes...)
 	}
+	// T148 (R13-delta 3), E4, E31: the rest of move(x) ends with a match
+	// subject projected from it.
+	const mkr = "fn mk(n: u8) -> Result<u8, u8> { if n == 0u8 { return Err(n); } return Ok(n); } "
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"element-computed", "fn f(i: usize) { let rs = [mk(1u8), mk(2u8)]; match move(rs)[i] { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		{"element-constant", "fn f() -> u8 { let rs = [mk(1u8), mk(2u8)]; return match move(rs)[1usize] { Ok(v) => v, Err(_) => 0u8 }; }", []string{"RESULT.0001"}},
+		{"field", "struct S { a: Result<u8, u8>, b: Result<u8, u8> } fn f() { let s = S(a: mk(1u8), b: mk(2u8)); match move(s).a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		{"no-result-rest", "struct S { a: u8, b: u8 } fn f() -> u8 { let s = S(a: 1u8, b: 2u8); return match move(s).a { 1 => 1u8, _ => 0u8 }; }", nil},
+	} {
+		add("T148-moved-subject-"+tc.name, "projected-temporary", "match", next, result, ordinary, "E4,E30,E31,O36", mkr+tc.src, tc.codes...)
+	}
 	return rows
 }

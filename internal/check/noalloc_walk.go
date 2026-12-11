@@ -28,6 +28,32 @@ type noallocConversion struct {
 	span  source.Span
 	from  *noallocNode
 	funcs []*noallocNode
+	// opaque marks a source with a value leaf that is not a function name:
+	// a binding, parameter, field, call result or element, whose functions
+	// are not tracked, so it carries no C6 evidence (T148, R13-delta 1).
+	opaque bool
+}
+
+// namedLeaves reports whether every value leaf of e, through parentheses
+// and the selected arms of conditionals, names a function (C6, T148).
+func (w *noallocWalk) namedLeaves(e syntax.Expr) bool {
+	if t := w.info.Types[e]; t == bodyNever {
+		return true // a diverging arm supplies no value
+	}
+	if arms, ok := selectedArms(w.info, w.excluded, e); ok {
+		for _, arm := range arms {
+			if !w.namedLeaves(arm) {
+				return false
+			}
+		}
+		return true
+	}
+	p, ok := ungroupOwnership(e).(*syntax.PathExpr)
+	if !ok {
+		return false
+	}
+	_, named := w.path(p.Path).(*Func)
+	return named
 }
 
 func (w *noallocWalk) body() {
@@ -206,7 +232,7 @@ func (w *noallocWalk) args(args []*syntax.Arg) {
 func (w *noallocWalk) expr(expr syntax.Expr) {
 	if expr != nil && w.conversions != nil && w.converting == nil && w.info.noallocConversions[bodySpan(expr)] {
 		// C6 (T143): the functions this expression forms need evidence.
-		w.converting = &noallocConversion{span: bodySpan(expr), from: w.node}
+		w.converting = &noallocConversion{span: bodySpan(expr), from: w.node, opaque: !w.namedLeaves(expr)}
 		*w.conversions = append(*w.conversions, w.converting)
 		defer func() { w.converting = nil }()
 	}

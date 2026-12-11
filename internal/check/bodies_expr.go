@@ -217,22 +217,8 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 				return invalid
 			}
 		}
-		if o.Type != nil && hasAttr(o.Fn.Attrs, "unsafe_call") {
-			// A12, T25, Y10: the value carries the caller obligation; one
-			// type per function, which shares the declared contract.
-			if o.valueType == nil || c.info.obligationBase[o.valueType] != o.Type {
-				t := *o.Type
-				t.Unsafe = true
-				o.valueType = &t
-				if c.info.obligationBase == nil {
-					c.info.obligationBase = make(map[*types.Func]*types.Func)
-				}
-				c.info.obligationBase[o.valueType] = o.Type
-			}
-			return o.valueType
-		}
 		if o.Type != nil {
-			return o.Type
+			return c.funcValueType(o)
 		}
 	case *VariantObj:
 		if variantArity(o) != 0 {
@@ -485,8 +471,8 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 		case *Const:
 			return c.constType(o)
 		case *Func:
-			if o.Type != nil {
-				return o.Type
+			if o.Type != nil && o.Fn != nil {
+				return c.funcValueType(o) // T148: joins see the value's type
 			}
 		case *VariantObj:
 			if o.Enum.Decl != nil || o.Enum.Name != "Option" && o.Enum.Name != "Result" {
@@ -888,4 +874,23 @@ func (c *bodyChecker) testReference(fn *Func, at source.Span) bool {
 	}
 	c.report("NAME.0001", at, fn.Name()+" is a test function, named only inside test bodies of its package")
 	return false
+}
+
+// funcValueType is the type of a function's value: an @unsafe_call
+// function's carries the caller obligation (A12, T25, Y10), one type per
+// function, which shares the declared contract (obligationBase).
+func (c *bodyChecker) funcValueType(o *Func) *types.Func {
+	if o.Fn == nil || !hasAttr(o.Fn.Attrs, "unsafe_call") {
+		return o.Type
+	}
+	if o.valueType == nil || c.info.obligationBase[o.valueType] != o.Type {
+		t := *o.Type
+		t.Unsafe = true
+		o.valueType = &t
+		if c.info.obligationBase == nil {
+			c.info.obligationBase = make(map[*types.Func]*types.Func)
+		}
+		c.info.obligationBase[o.valueType] = o.Type
+	}
+	return o.valueType
 }

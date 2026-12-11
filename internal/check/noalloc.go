@@ -116,6 +116,11 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 	admitted := false
 	for _, conv := range conversions {
 		ok := true
+		if conv.opaque {
+			ok = false
+			diagnostics = append(diagnostics, diag.At("COST.0003", diag.Error, conv.span,
+				"conversion of a function value to a @noalloc function type has no evidence: only a function name carries it"))
+		}
 		for _, fn := range conv.funcs {
 			switch status := fn.statusFor(conv.from); {
 			case status == noallocFailedPremise:

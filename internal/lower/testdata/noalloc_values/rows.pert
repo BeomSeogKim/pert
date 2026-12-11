@@ -1,0 +1,44 @@
+// C4, C6, T25, Y10 (T148; R13-delta 1 and 2): conversions to a @noalloc
+// function type admitted with evidence (function names in a payload, an
+// array element and conditional arms) run without an allocation request;
+// joined obligation values are called in a trusted body. The allocator
+// prints '+' on each request and mark() prints '!'.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn ok(a: read Allocator) -> u8 { _ = a; return 2u8; }
+fn other(a: read Allocator) -> u8 { _ = a; return 3u8; }
+@noalloc fn run(cb: @noalloc fn(read Allocator) -> u8, a: read Allocator) -> u8 { return cb(a); }
+
+fn payload(a: read Allocator) -> u8 {
+	let o: Option<@noalloc fn(read Allocator) -> u8> = Some(ok);
+	return match o { Some(g) => run(g, a), None => 0u8 };
+}
+fn element(a: read Allocator) -> u8 {
+	let gs: [@noalloc fn(read Allocator) -> u8; 2] = [ok, other];
+	return run(gs[1usize], a);
+}
+fn arms(a: read Allocator, k: bool) -> u8 {
+	let h: @noalloc fn(read Allocator) -> u8 = if k { ok } else { other };
+	return run(h, a) + h(a);
+}
+
+@unsafe_call("x is small") fn inc(x: u8) -> u8 { return x + 1u8; }
+@unsafe_call("x is even") fn half(x: u8) -> u8 { return x / 2u8; }
+@trusted("the arguments are small and even")
+fn joined(k: bool) -> u8 {
+	let gs = [inc, half];
+	let g = if k { inc } else { half };
+	return gs[0usize](4u8) + gs[1usize](4u8) + g(4u8);
+}
+
+fn values(a: read Allocator) {
+	if payload(a) == 2u8 { mark(); }
+	if element(a) == 3u8 { mark(); }
+	if arms(a, true) == 4u8 && arms(a, false) == 6u8 { mark(); }
+	if joined(true) == 12u8 && joined(false) == 9u8 { mark(); }
+}

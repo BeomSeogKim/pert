@@ -181,6 +181,9 @@ func (c *bodyChecker) variantCall(v *VariantObj, e *syntax.CallExpr, want types.
 		if actual == invalid {
 			return invalid, invalid
 		}
+		if noallocContract(payload, actual) {
+			actual = payload // C6 (T148): the payload was converted
+		}
 	}
 	payload, ret := c.variantTypes(v, want, actual, e.Sp)
 	if ret == invalid {

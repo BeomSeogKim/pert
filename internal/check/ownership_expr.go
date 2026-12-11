@@ -395,13 +395,16 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	case *syntax.PathExpr:
 		return c.readObject(c.placeObject(e), e.Sp)
 	case *syntax.IndexExpr:
-		c.endProjectedTemporary(e.X)
+		moved := c.endProjectedBefore(e.X)
 		ready := c.readPlace(e.X)
+		c.endProjectedAfter(e.X, moved)
 		c.expr(e.Index, ownershipRead)
 		return ready && c.state != nil
 	case *syntax.SelectExpr:
-		c.endProjectedTemporary(e.X)
-		return c.readPlace(e.X)
+		moved := c.endProjectedBefore(e.X)
+		ready := c.readPlace(e.X)
+		c.endProjectedAfter(e.X, moved)
+		return ready
 	default:
 		c.expr(e, ownershipRead)
 		return c.state != nil
@@ -418,4 +421,21 @@ func (c *ownershipChecker) readObject(obj Object, span source.Span) bool {
 		return false
 	}
 	return true
+}
+
+// endProjectedBefore ends the temporary a projection reads (O36, E4),
+// except a move(x) base: its obligation is x's, known only once the move
+// is evaluated, so endProjectedAfter ends it (E31, T148; R13-delta 3).
+func (c *ownershipChecker) endProjectedBefore(base syntax.Expr) bool {
+	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved {
+		return true
+	}
+	c.endProjectedTemporary(base)
+	return false
+}
+
+func (c *ownershipChecker) endProjectedAfter(base syntax.Expr, moved bool) {
+	if moved && c.state != nil {
+		c.endProjectedTemporary(base)
+	}
 }
