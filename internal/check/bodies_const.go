@@ -64,11 +64,14 @@ type lengthFailure struct {
 	// premise marks an operation that typing already rejected, such as an
 	// intrinsic with the wrong number of arguments: D6, reported there.
 	premise bool
+	// dependent marks a layout query of a type left unknown by an earlier
+	// diagnostic (D6), still subject to required-expression typing.
+	dependent bool
 }
 
 // elsewhere reports a failure that another diagnostic already covers: a
 // form outside constant expressions (T34) or a failed typing premise (D6).
-func (f *lengthFailure) elsewhere() bool { return f.outside || f.premise }
+func (f *lengthFailure) elsewhere() bool { return f.outside || f.premise || f.dependent }
 
 // binaryTyping reports a failed operator premise under Q37.
 func (f *lengthFailure) binaryTyping() bool { return f.code == "TYPE.0001" || f.code == "TYPE.0004" }
@@ -408,11 +411,15 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		if c.shapes != nil && !c.prepareLayout(t, make(map[*types.TypeName]bool)) {
 			return lengthValue{}, c.layoutCycle(e)
 		}
-		if layoutDefined(t, e, c.ptrBits) {
+		_, _, state := Layout(t, c.ptrBits)
+		if state == Unknown {
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, dependent: true}
+		}
+		if state == Sized {
 			if e.Op == "offsetof" {
-				n := t.(*types.Named)
-				if !c.fieldAccessible(c.structModule(n), structField(n, e.Field.Name)) {
-					break // T17: required-expression typing reports the inaccessible field.
+				field := structField(t, e.Field.Name)
+				if field == nil || !c.fieldAccessible(c.structModule(t.(*types.Named)), field) {
+					break // T17: required-expression typing reports the field error.
 				}
 			}
 			n := new(big.Int).SetUint64(LayoutValue(c.info, e, c.ptrBits))

@@ -193,8 +193,15 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.allowMixed(s.Value)
 		c.expr(s.Value, ownershipRead)
 		if t := c.info.Types[s.Value]; c.state != nil && (HasCleanup(t) || ownsResult(t)) {
-			// A bare Result discard has already been diagnosed by Bodies.
 			_, result := t.(*types.Result)
+			if result {
+				// S28, E4, E5, E31, D6: Bodies reported this discard.
+				// For error recovery, remove only this place's obligation
+				// so its owner does not report it again at exit.
+				if root, levels, ok := c.fieldPart(s.Value); ok {
+					c.updateResultPart(root, levels, noArgumentResult)
+				}
+			}
 			c.endValue(s, s.Value, s.Sp, !result)
 		}
 		c.endFull(s, depth)

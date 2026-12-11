@@ -4,8 +4,49 @@ import (
 	"slices"
 	"testing"
 
+	"pert/internal/diag"
 	"pert/internal/syntax"
 )
+
+// S28, E4, E5, E31, D6: the rejected discard reports at the operand;
+// an outstanding obligation in a sibling still reports at scope exit.
+func TestDiscardResultDiagnostics(t *testing.T) {
+	const result = "Result<u8, bool>"
+	for _, tc := range []struct {
+		name, declarations, param, operand string
+		sibling                            bool
+	}{
+		{"whole", "", result, "x", false},
+		{"field", "struct W { r: " + result + " }", "W", "x.r", false},
+		{"nested field", "struct W { i: I } struct I { r: " + result + " }", "W", "x.i.r", false},
+		{"element", "", "[" + result + "; 1]", "x[0]", false},
+		{"field sibling", "struct W { r: " + result + ", s: " + result + " }", "W", "x.r", true},
+		{"nested field sibling", "struct W { i: I } struct I { r: " + result + ", s: " + result + " }", "W", "x.i.r", true},
+		{"element sibling", "", "[" + result + "; 2]", "x[0]", true},
+		{"Option sibling", "struct W { r: " + result + ", s: Option<" + result + "> }", "W", "x.r", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.declarations + " fn f(x: " + tc.param + ") { _ = " + tc.operand + "; }"
+			p := program(t, map[string]string{"app::a": src})
+			ds := append(Collect(p), Resolve(p)...)
+			ds = append(ds, DeclTypes(p)...)
+			ds = append(ds, Bodies(p, 64)...)
+			ds = append(ds, Ownership(p)...)
+			var got []string
+			for _, d := range Cascades(ds) {
+				sp := d.Span.(diag.Span)
+				got = append(got, d.Code+"@"+src[sp.Start:sp.End])
+			}
+			want := []string{"RESULT.0001@" + tc.operand}
+			if tc.sibling {
+				want = append(want, "RESULT.0001@}")
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("diagnostics %v, want %v", got, want)
+			}
+		})
+	}
+}
 
 func TestCleanupOwnership(t *testing.T) {
 	const sink = "fn consume(b: Buffer) { _ = b; } "

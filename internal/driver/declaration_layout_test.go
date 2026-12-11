@@ -131,6 +131,32 @@ struct Cycle { bytes: [u8; LENGTH] }
 	}
 }
 
+// T9, T17, T29, D6: the two lengths share one layout cycle per target;
+// an independent invalid layout query still has its own diagnostic.
+func TestMutualDeclarationLayoutCycle(t *testing.T) {
+	dir := declarationLayoutPackage(t)
+	writeFile(t, filepath.Join(dir, "src", "negative.pert"), `
+struct A { b: [u8; sizeof(B)] }
+struct B { a: [u8; sizeof(A)] }
+struct Unsized { bytes: [u8; sizeof(Text)] }
+`)
+	r := Check(dir)
+	if r.Outcome != "violated" || !r.End.Complete || len(r.Diagnostics) != 4 {
+		t.Fatalf("expected one cycle and one unsized layout per target: %s, %v", r.Outcome, r.Diagnostics)
+	}
+	counts := make(map[[2]string]int)
+	for _, d := range r.Diagnostics {
+		counts[[2]string{d.Target, d.Code}]++
+	}
+	for _, target := range []string{darwinARM64, linuxDeclarationTarget} {
+		for _, code := range []string{"CONST.0001", "TYPE.0012"} {
+			if counts[[2]string{target, code}] != 1 {
+				t.Errorf("expected one %s on %s: %v", code, target, r.Diagnostics)
+			}
+		}
+	}
+}
+
 // I7, X12: native lowering uses the host's evaluated array types and
 // aggregate constant even though the plan lists Linux first.
 func TestDeclarationLayoutNative(t *testing.T) {

@@ -284,11 +284,3 @@ func LayoutValue(info *Info, e *syntax.LayoutExpr, ptrBits int) uint64 {
 	}
 	return 0
 }
-
-// layoutDefined reports whether the query e of the type t has a value.
-func layoutDefined(t types.Type, e *syntax.LayoutExpr, ptrBits int) bool {
-	if _, _, state := Layout(t, ptrBits); state != Sized {
-		return false
-	}
-	return e.Op != "offsetof" || structField(t, e.Field.Name) != nil
-}
