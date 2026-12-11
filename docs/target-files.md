@@ -112,26 +112,28 @@ subset. Broad SDK signature coverage remains open.
 ## Versioning and lock inputs
 
 Both files are UTF-8 JSON objects with schema `"1.0"`. Unknown fields,
-duplicate keys and unsupported versions are invalid. Commands consume
+duplicate keys, keys with uppercase or non-ASCII letters, a JSON `null` at
+any depth, nesting deeper than 128 levels and unsupported versions are
+invalid (G29). An unknown target key invalidates a whole binding file, while
+an invalid signature in one target's section makes the evidence unavailable
+only for that target (G28; `TestInvalidCatalogSectionIsTargetScoped`).
+Within one target's section a repeated symbol is invalid. Commands consume
 the files as read-only evidence. The lock pins the J20 tree digest of the
 whole `targets/<id>/` directory and the raw byte digest of each package
 binding under its G25 logical path. Editing even whitespace changes the
 pin. After changing a known local input, `pert plan --write-lock`
 records the new digests. The check commands never update them.
 
-## Proposed specification edits
+## Status in the specification
 
-Proposed replacement for the open term in chapter 00.
+[spec/00-terms.md](../spec/00-terms.md) still lists "binding file" among the
+terms whose meaning the rules do not fix: the portable file grammar and
+encoding of normalized ABI signatures remain open, as does how a platform
+catalog establishes complete signature evidence. [spec/README.md](../spec/README.md)
+repeats this under its known gaps, with the representation of the G12
+descriptor data and complete pinned signature evidence under G13. This
+document describes the formats that stage 0 implements; chapter 10 (G11 to
+G13, G28, G29) and chapter 11 state the rules.
 
-> **Binding file** — A versioned read-only file that supplies external
-> symbols by target ID, with each symbol's normalized ABI parameter and
-> result types, calling convention, and deployment availability. The
-> root lock pins each package binding file by logical path and each
-> platform binding file through its target tree. (G11–G13, J9, J16, J19)
-
-Proposed replacement for the target-files clause in the Known gaps
-paragraph.
-
-> Stage 0 implements JSON formats for binding files (G11) and target
-> descriptors (G12). Specification of the complete target descriptors
-> and signature catalogs for native SDKs remains open (G12, G13).
+The behavior above is tested in `internal/targetfile` and in
+`internal/driver/target_files_test.go`.

@@ -9,16 +9,19 @@ agents write most production code. It is free and open source.
 
 Stage 0. A first compiler, written in Go, lives in this repository
 (`cmd/pert`, `internal/...`). It checks a package against the language
-rules and the project's own rules, formats sources, and builds a static
-library for arm64 macOS. It covers only part of the language; see
-[What stage 0 does not do yet](#what-stage-0-does-not-do-yet).
+rules and the project's own rules, formats sources, builds a static library
+for arm64 macOS, and runs a package's `@test` functions natively. It covers
+only part of the language; see [What stage 0 supports](#what-stage-0-supports)
+and [What stage 0 does not do yet](#what-stage-0-does-not-do-yet).
 
 The specification in [`spec/`](spec/README.md) is a draft: its chapters are
 written and checked against one another, and the points that are still open
 are listed there. The draft can be checked with
 `python3 tools/check-spec.py`.
 
-Work starts on arm64 macOS. Linux and Windows follow.
+Work starts on arm64 macOS. Linux and Windows follow. Today the compiler
+checks code for Linux and Windows targets but builds and runs only on
+arm64 macOS.
 
 ## Goals
 
@@ -26,7 +29,7 @@ Work starts on arm64 macOS. Linux and Windows follow.
    error, and the toolchain enforces many rules the way lints do.
 2. **Lean and fast.** Compiled programs need no mandatory runtime. Rust is the
    reference point: the target is equal or better speed and resource use.
-   Nothing has been measured yet.
+   The speed of compiled programs has not been measured yet.
 3. **Project rules break the build.** A project writes its own rules, and a
    violation fails at compile or build time instead of in a hook or a test.
 
@@ -116,7 +119,7 @@ binding files change (see [Locks](docs/stage0.md#locks)):
 
 ```console
 $ pert plan --write-lock | head -1
-result 1.0 plan resolved
+result 1.1 plan resolved
 $ ls
 build.lock.json
 build.plan.json
@@ -127,9 +130,9 @@ Now check and build the package:
 
 ```console
 $ pert check | head -1
-result 1.0 check satisfied
+result 1.1 check satisfied
 $ pert build | head -1
-result 1.0 build built
+result 1.1 build built
 $ ls build/aarch64-apple-darwin/debug
 libhello.a
 obj
@@ -148,14 +151,20 @@ follows from the outcome.
 | Command | Outcome | Exit |
 | --- | --- | --- |
 | `pert check [--config debug\|release]` | `satisfied` | 0 |
-| | `violated`: a syntax, type or rule error, or an unsupported construct | 1 |
+| | `violated`: a syntax, type or rule error | 1 |
+| | `unsupported`: the source uses a construct that stage 0 does not support (`TOOL.0015`) | 2 |
 | | `invalid_invocation`: an unknown argument, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock, no toolchain, or a digest that differs from the lock | 2 |
 | | `internal_failure`: the package has dependencies | 3 |
 | `pert build [--config debug\|release]` | `built`: writes `build/<target>/<config>/lib<name>.a` | 0 |
-| | `violated`, as for `check` | 1 |
-| | `build_failed`: a product kind or target stage 0 cannot build | 1 |
+| | `violated`, `unsupported`, as for `check` | 1, 2 |
+| | `build_failed`: a product kind stage 0 cannot build, or emission or linking failed | 1 |
 | | `missing_prerequisite`, as for `check`, or no `xcrun`, `clang` or SDK | 2 |
+| `pert test [--config debug\|release] [ID...]` | `passed`: builds and runs the selected `@test` functions and compile fixtures natively | 0 |
+| | `failed`: a test failed or timed out, an ID matched nothing, or the package has no tests | 1 |
+| | `incomplete`: no failure, but a test was skipped or unavailable | 2 |
+| | `violated`, `unsupported`, `missing_prerequisite`, `build_failed`: the package did not check or build, as for `check` and `build` | 1, 2 |
+| | `invalid_invocation`: an unknown argument or a malformed ID | 2 |
 | `pert fmt [--check] [file...]` | `canonical`: every file is canonical, or was rewritten | 0 |
 | | `not_canonical` (with `--check`) or `syntax_error` | 1 |
 | | `invalid_invocation` | 2 |
@@ -163,21 +172,37 @@ follows from the outcome.
 | | `invalid_invocation`: an unknown argument, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock (without `--write-lock`), a declared file that is absent, or (with `--write-lock`) no toolchain | 2 |
 | | `internal_failure`: the package has dependencies | 3 |
+| `pert query KIND SELECTOR` | `answered`: the rows of the answer | 0 |
+| | `absent`: nothing matches the selector | 1 |
+| | `unavailable`: stage 0 cannot answer this kind yet, or its evidence is missing | 2 |
+| | `invalid_invocation`: an unknown kind, or a missing or malformed selector | 2 |
+| `pert explain CODE` or `OCCURRENCE` | `explained` | 0 |
+| | `absent`: the code or the occurrence is unknown | 1 |
 | `pert run`, `bench`, `guide` | `internal_failure`: not implemented yet | 3 |
 
-`check` and `build` default to `--config debug`. `fmt` without files
+`check`, `build` and `test` default to `--config debug`. `fmt` without files
 formats every module of the plan except fixture sources; with `--check` it
 reports and changes nothing. `plan` without `--write-lock` reads the lock
-but does not compare it with the installed toolchain; `check` and `build`
-do.
+but does not compare it with the installed toolchain; `check`, `build` and
+`test` do.
+
+`pert query` answers nine kinds: `symbol-at`, `definition`, `callers`,
+`callee-at`, `facts`, `noalloc-witness`, `parameter-authority`, `releases`
+and `trusted-sites`. The other kinds of
+[spec chapter 15](spec/15-diagnostics-and-queries.md) answer `unavailable`.
+A selector is a declaration or module ID such as `app::codec::hot::decode`,
+or `--path P --digest D --offset N` for a position in a source file.
+`trusted-sites` lists every trusted declaration, unchecked operation and
+foreign call under the selector; [`docs/site-identity.md`](docs/site-identity.md)
+describes its rows. `pert explain TOOL.0015` prints a registry entry.
 
 ```console
 $ pert check > /dev/null; echo "exit $?"
 exit 0
 $ pert check --json | head -c 48; echo
-{"schema":"1.0","command":"check","selectors":[]
+{"schema":"1.1","command":"check","selectors":[]
 $ pert run | head -1
-result 1.0 run internal_failure
+result 1.1 run internal_failure
 $ pert run > /dev/null; echo "exit $?"
 exit 3
 ```
@@ -191,23 +216,154 @@ exit 3
   the sources in the `plan` record.
 - A `RULE.0001` diagnostic names the project rule, the subject that breaks
   it, a witness and the rule's `because` text.
-- `TOOL.0011` with the message "... not supported in stage 0" is a limit of
-  this compiler, not an error in the program: rewrite the construct.
+- `TOOL.0015` ("... not supported in stage 0") is a limit of this compiler,
+  not an error in the program. It makes `check` and `build` end with the
+  outcome `unsupported` and exit status 2, ahead of `violated`. Rewrite the
+  construct or leave it out.
+
+### What stage 0 supports
+
+The sources under `internal/driver/testdata/` and the tests that use them
+are the evidence for each item.
+
+- **Types and expressions.** Integers, floats, `bool`, `char`, arrays,
+  slices, views, structs (named-field construction), enums whose variants
+  carry several payloads, `Option` and `Result`, `@repr(C)` structs, and the
+  layout queries `sizeof`, `alignof` and `offsetof`.
+- **Control flow.** `if`, `match` (with shared arms such as
+  `E::A(x) | E::B(x)`, and integer, `char`, `bool` and unit patterns),
+  `while`, `break`, `continue`, and `for` over ranges, slices, views, and
+  arrays held in a binding, a parameter or a constant (an array reached
+  through a field or an element is not supported yet; see below). The `?`
+  operator propagates a `Result`.
+- **Places.** Assignment and compound assignment to a local, a field, an
+  element or a projection of them.
+- **Ownership.** Explicit moves (`move(x)`), parameter modes (`read`, `write`), views with
+  origins and live loans, and implicit cleanup of cleanup-bearing values at
+  the end of their scope (spec O34).
+- **Function values.** `fn` values, indirect calls and C callback pointers.
+- **Threads.** Scoped `thread::spawn` and `thread::join`, and `split_write`
+  (spec chapter 07).
+- **C ABI.** `extern(C)` declarations checked against the pinned binding
+  catalogs of the toolchain, `@export` functions, and `@repr(C)` structs passed
+  by value and by pointer. See [`docs/target-files.md`](docs/target-files.md).
+- **Project rules.** Rule files, fixtures, the trusted-sites query and the
+  stable identity of a trusted site
+  ([`docs/site-identity.md`](docs/site-identity.md)).
+- **Formatter and parser.** `pert fmt` and the parser, tested by a
+  [golden corpus](internal/golden/COVERAGE.md) that accounts for every
+  production of the grammar and every formatting rule.
+- **Build and test.** A `static_library` for `aarch64-apple-darwin`, and
+  `pert test` on the same target. Linux and Windows targets are checked
+  and not built (spec G3).
+- **Reference interpreter.** An executable model of the typed IR for the
+  milestone subset, compared with native runs
+  ([`docs/reference-interpreter.md`](docs/reference-interpreter.md)).
+- **Schema files.** JSON Schemas of the plan and the lock
+  ([`schema/README.md`](schema/README.md)).
 
 ### What stage 0 does not do yet
 
-- **Language.** The checker reports `TOOL.0011` for constructs it does not
-  support yet, among them `while`, `break` and `continue`, range iteration,
-  struct construction with named fields, `thread::spawn`, some patterns and
-  some forms of array length and enum discriminant. The list is not
-  complete; the message names the construct.
-- **Targets and products.** `pert build` builds only a `static_library` for
-  `aarch64-apple-darwin`. Another product kind or target fails with
-  `TARGET.0006`.
+- **Language.** The checker reports `TOOL.0015` for constructs that the
+  specification defines and stage 0 does not support yet. The message names
+  the construct. Known cases, each with a test in `internal/check`:
+  - iteration over an array reached through a field or an element
+    (`for x in p.a`, `for x in m[0]`), or over an array temporary whose
+    elements do not copy (`TestIterationDiagnostics`);
+  - a value whose `Result` obligations stage 0 cannot know, such as the
+    result of a call that returns `Option<Result<..>>`, in three cases:
+    projecting a field or element of a fresh temporary of that kind
+    (`_ = [mk(), mk()][1usize];`, oracle cell `R06-05-indexed-discard`,
+    which allows `RESULT.0001` or `TOOL.0015`); a `return` in a later
+    operand of a call whose earlier operand moves such a value
+    (`TestTryOwnership`); and a store into a field whose pending `Result`
+    became unknown through a `write` borrow of that field
+    (`TestOwnershipUses`);
+  - assignment to a whole-array place such as `a[..] = a[..]`;
+  - a `write` parameter whose type holds a view, and a `split_write` of
+    elements that hold views;
+  - a thread worker argument or result of type `AtomicU32`, or one that
+    nests a `Result` obligation, and a `Result` from `thread::join` that is
+    kept in a binding and matched later (returning it, matching it
+    exhaustively on the spot and `?` are supported);
+  - a function value that stands for a function with a caller obligation
+    (`@unsafe_call`), a `@test` function or a bare built-in, and a
+    `@noalloc` contract inferred for or proved through an indirect call;
+  - array lengths and enum discriminants that use a layout query or a
+    target constant (`sizeof(u32)`, `target::os`);
+  - intrinsics outside the supported set, such as `atomic_u32`.
+
+  The list is not complete. The step that lowers a checked package to IR has
+  limits of its own: it rejects, for example, returning a view of an array
+  field or element of a by-value `read` parameter, which the checker
+  accepts (`internal/lower`, `TestReturnedViewOfByValueParameter`). Such a
+  case stops `pert build` with `build_failed` and `TARGET.0007`.
+- **Targets and products.** `pert build` builds only a `static_library`,
+  for `aarch64-apple-darwin`. Another product kind on that target fails
+  with `TARGET.0006`. The Linux and Windows signature catalogs of the example
+  toolchain are empty, and its Darwin catalog lists only `abort` and `write`
+  ([`docs/target-files.md`](docs/target-files.md)).
 - **Commands.** `pert run`, `bench` and `guide` are not implemented.
-  `pert plan` does not show the tools a link would use: `tools` in its plan
-  view is unavailable.
-- **Dependencies.** A package with dependencies fails with `TOOL.0011`.
+  `pert query` answers nine of the kinds of chapter 15 and returns
+  `unavailable` for the rest. `pert plan` does not show the tools a link
+  would use: `tools` in its plan view is unavailable.
+- **Dependencies.** A package with dependencies fails with
+  `internal_failure` and the message "Package dependencies are not
+  supported yet." (`TOOL.0011`).
+- **Specification.** The open questions of the draft, such as the terms that
+  the rules leave unfixed and the unconfirmed minimum deployments, are listed
+  under "Known gaps of this draft" in [`spec/README.md`](spec/README.md).
+- **Speed.** Nothing about the speed or size of compiled programs has been
+  measured. [`docs/latency.md`](docs/latency.md) measures only how long
+  `pert check` takes.
+
+## Testing the compiler
+
+From the root of the repository:
+
+```sh
+gofmt -l .
+go vet ./...
+go test ./...
+python3 tools/check-spec.py
+```
+
+`gofmt -l .` must print nothing, and the other three must exit 0. Tests that
+build and run native code need arm64 macOS with the Xcode command line
+tools, and skip themselves where `xcrun` is missing. Golden files under
+`testdata/` are rewritten with `go test ./... -update`; review their diff.
+
+The ownership oracle (`TestOwnershipOracle` in `internal/check`) runs a
+generated matrix of programs about ownership, loans and `Result`
+obligations, each with the answer the specification gives. A cell where
+stage 0 differs from the specification is listed in
+`internal/check/testdata/ownership_oracle_known.txt`. That list may only
+shrink: a fixed cell is removed from it, and a new entry is never added to
+let a regression pass. Its cells are known gaps too, for example a
+constant `never` arm that is rejected with `FLOW.0001`, and a nested
+field or element store beside a sibling's pending `Result` that is
+rejected with `RESULT.0001`.
+The latency benchmark is off by default and is described in
+[`docs/latency.md`](docs/latency.md).
+
+## Documents
+
+- [`spec/`](spec/README.md): the specification, a draft.
+- [`docs/stage0.md`](docs/stage0.md): a walkthrough of the stage-0
+  toolchain on the milestone example.
+- [`docs/target-files.md`](docs/target-files.md): target descriptors and
+  binding files.
+- [`docs/site-identity.md`](docs/site-identity.md): the identity of a
+  trusted site and the trusted-sites query.
+- [`docs/reference-interpreter.md`](docs/reference-interpreter.md): the
+  reference interpreter.
+- [`docs/latency.md`](docs/latency.md): measured latency of `pert check`.
+- [`schema/README.md`](schema/README.md): JSON Schemas of the plan and the
+  lock.
+- [`internal/golden/COVERAGE.md`](internal/golden/COVERAGE.md): coverage of
+  the golden corpus.
+- [`AGENTS.md`](AGENTS.md): rules for coding agents working in this
+  repository.
 
 ## License
 

@@ -12,6 +12,10 @@ repository root.
 The milestone example is the acceptance test of stage 0. It holds one
 toolchain and two versions of one package, `app`: `clean` satisfies every
 rule, and `mutant` breaks the language rules once and a project rule once.
+The test is `TestMilestoneAcceptance` in
+[`internal/driver/milestone_test.go`](../internal/driver/milestone_test.go).
+The example uses only a small part of the language; the README lists
+[what stage 0 supports](../README.md#what-stage-0-supports).
 
 ```console
 $ cd "$work/milestone"
@@ -131,7 +135,7 @@ per fixture follow the `result` line:
 ```console
 $ cd clean
 $ pert check | head -1
-result 1.0 check satisfied
+result 1.1 check satisfied
 $ pert check | grep '^rule' | cut -f2,4
 rule="app::hot"	outcome="satisfied"
 rule="app::layers"	outcome="satisfied"
@@ -156,23 +160,69 @@ messages masked as `*`.
 
 ```console
 $ pert build | head -1
-result 1.0 build built
+result 1.1 build built
 $ pert build | grep '^target' | cut -f1-3
 target	target="aarch64-apple-darwin"	product="record"
 $ nm build/aarch64-apple-darwin/debug/librecord.a | grep record_decode | cut -c18-
 T _record_decode
 $ pert build --config release | head -1
-result 1.0 build built
+result 1.1 build built
 $ ls build/aarch64-apple-darwin
 debug
 release
 ```
 
+## Running the tests
+
+`clean` has four `@test` functions in `app::codec::hot`. `pert test` checks
+the package, builds a test executable for each target, runs it and reports
+one `item` record per test. It needs the same Xcode tools as `pert build`:
+
+```console
+$ pert test | head -1
+result 1.1 test passed
+$ pert test | grep '^item' | cut -f2,6
+id="app::codec::hot::bad_index"	outcome="pass"
+id="app::codec::hot::oversized"	outcome="pass"
+id="app::codec::hot::truncated"	outcome="pass"
+id="app::codec::hot::valid"	outcome="pass"
+$ pert test app::codec::hot::valid | grep '^item' | cut -f2,6
+id="app::codec::hot::valid"	outcome="pass"
+```
+
+`bad_index` is declared `@test(trap = index_out_of_bounds)`: it passes
+because it traps in the way it declares. A selector that matches nothing,
+or a package with no tests, makes the outcome `failed`.
+
+## The trusted-sites query
+
+`pert query trusted-sites` lists the trusted declarations, unchecked
+operations and foreign calls under a selector, then one row of counts. The
+C adapter of `clean` holds one trusted function and four unchecked
+operations:
+
+```console
+$ pert query trusted-sites app | head -1
+result 1.1 query answered
+$ pert query trusted-sites app | grep '^row' | cut -f3
+id="app::os::decoder_abi::decode_c trusted_fn"
+id="app::os::decoder_abi::decode_c unchecked_op #0"
+id="app::os::decoder_abi::decode_c unchecked_op #1"
+id="app::os::decoder_abi::decode_c unchecked_op #2"
+id="app::os::decoder_abi::decode_c unchecked_op #3"
+id="app"
+$ pert query trusted-sites app | grep '^row' | tail -1 | cut -f6
+data={"unique_sites":5,"unknown_foreign_bodies":0}
+```
+
+How a site ID stays stable across edits is in
+[site-identity.md](site-identity.md).
+
 ## Formatting
 
 ```console
 $ pert fmt --check | grep -E '^(result|file)'
-result 1.0 fmt canonical
+result 1.1 fmt canonical
 file	file="app/src/codec/hot.pert"	status="canonical"
 file	file="app/src/os/decoder_abi.pert"	status="canonical"
 ```
@@ -192,14 +242,14 @@ const n: usize = false;
 $ pert check > /dev/null; echo "exit $?"
 exit 1
 $ pert check | head -1
-result 1.0 check violated
+result 1.1 check violated
 $ pert check | grep '^diag' | cut -f2,4,6
 code="TYPE.0001"	at="app/src/os/bad.pert:1:18"	msg="expected usize, found bool"
 code="RULE.0001"	at="app/src/codec/hot.pert:1:1"	msg="The project rule is violated."
 $ pert check | grep '^diag' | grep RULE.0001 | cut -f7,10,12
 rule="app::layers"	witness="import app::codec::hot -> app::os::example"	because="Keep the decoder independent of the C adapter"
 $ pert build | head -1
-result 1.0 build violated
+result 1.1 build violated
 ```
 
 `build` runs the same checks first and builds nothing when they fail.
@@ -254,7 +304,7 @@ unchanged it writes the same lock again:
 $ cd ../clean
 $ cp build.lock.json "$work/clean.lock"
 $ pert plan --write-lock | head -1
-result 1.0 plan resolved
+result 1.1 plan resolved
 $ cmp build.lock.json "$work/clean.lock" && echo unchanged
 unchanged
 ```
@@ -264,11 +314,11 @@ To accept a changed toolchain, write the lock again with it selected:
 ```console
 $ export PERT_TOOLCHAIN_ROOT="$work/milestone/changed"
 $ pert check | head -1
-result 1.0 check missing_prerequisite
+result 1.1 check missing_prerequisite
 $ pert plan --write-lock | head -1
-result 1.0 plan resolved
+result 1.1 plan resolved
 $ pert check | head -1
-result 1.0 check satisfied
+result 1.1 check satisfied
 ```
 
 The repository's two milestone locks are test data. To regenerate them, run

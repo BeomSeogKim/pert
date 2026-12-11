@@ -47,8 +47,9 @@ them.
 - Uniqueness inside arrays of objects: target IDs (G4), product names (J6),
   compile fixture paths (J21) and benchmark IDs (J13).
 - J7: the floors of `min_os` and `min_libc`.
-- J3: that a path names an existing file or directory with exactly that
-  spelling, and that only a `dep-path` leaves the plan's directory.
+- J3, J38: that a path names an existing file or directory with exactly that
+  spelling, and that only a `dep-path` leaves the plan's directory; a
+  package binding path also must not pass through a symbolic link.
 - J4, J5: dependency names, the dependency graph and the rules on a
   dependency's plan.
 - J6: that an entry module exists and declares `fn main`.

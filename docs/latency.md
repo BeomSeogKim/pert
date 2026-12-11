@@ -1,8 +1,14 @@
 # Check latency of the stage-0 compiler
 
-Status: informative. This document records one set of measurements of
-`pert check` against the proposed latency acceptance thresholds. It defines
-no rule.
+Status: informative. This document records measurements of `pert check`
+against the proposed latency acceptance thresholds. It defines no rule.
+
+There are two sets. The first was taken at commit `bef0dbe`, on a machine
+that other processes were loading heavily; it does not show that the
+thresholds are met (see [Repeat at `bef0dbe`](#repeat-at-bef0dbe)). The
+second, taken earlier at commit `84c7486`, met them on a lighter load; the
+checker has gained many features since, and that set describes the checker
+as it was then. The method is the same for both.
 
 ## Thresholds under test
 
@@ -85,8 +91,8 @@ diagnostic set, and one number is reported for both.
 
 The thresholds speak of a warm measurement, so they are meant for a
 resident checker; the in-process path is the measurement compared with
-them. The CLI path is reported because it is what exists today, and it
-meets the same thresholds.
+them. The CLI path is reported because it is what exists today; it met the same
+thresholds in the earlier set.
 
 ### Ten times unrelated code
 
@@ -115,13 +121,62 @@ defect is reported by a project rule.
 
 ## Machine
 
+Both sets ran on the same machine:
+
 - Apple M4, 10 cores, 24 GiB memory
 - macOS 27.2.1
 - Go 1.27.4, darwin/arm64
-- Other processes were running during the measurement (load average about
-  5); the spread between runs below shows their effect.
+- Other processes were running during the measurements; the spread between
+  runs shows their effect.
 
-## Results
+## Repeat at `bef0dbe`
+
+The same test, run three times in a row at commit `bef0dbe`. The load average
+of the machine was about 5.6 at the start of the first run and 16.6 at the
+end of the second; other jobs were running throughout. All times are in
+milliseconds.
+
+First run:
+
+| Case | Path | Source bytes | p50 | p95 | max | Edit p95 | Repair p95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| milestone | in-process | 2401 | 17.70 | 19.01 | 20.39 | 18.57 | 19.46 |
+| milestone | CLI | 2401 | 21.80 | 27.60 | 38.93 | 27.60 | 27.54 |
+| milestone + 10x unrelated | in-process | 27357 | 36.51 | 49.63 | 61.57 | 50.59 | 46.44 |
+| milestone + 10x unrelated | CLI | 27357 | 34.40 | 37.80 | 125.67 | 37.00 | 37.99 |
+| public signature, 1 dependent | in-process | 2528 | 19.76 | 25.44 | 38.66 | 26.17 | 24.97 |
+| public signature, 1 dependent | CLI | 2528 | 23.05 | 31.88 | 48.54 | 31.88 | 31.60 |
+| public signature, 10 dependents | in-process | 3257 | 19.80 | 21.89 | 24.37 | 21.96 | 21.65 |
+| public signature, 10 dependents | CLI | 3257 | 24.11 | 25.86 | 28.23 | 25.89 | 25.70 |
+| public signature, 50 dependents | in-process | 6497 | 33.39 | 36.64 | 54.93 | 36.81 | 36.48 |
+| public signature, 50 dependents | CLI | 6497 | 39.78 | 42.91 | 44.56 | 43.03 | 42.72 |
+
+p95 over the three runs (lowest to highest):
+
+| Case | In-process p95 | CLI p95 |
+|---|---:|---:|
+| milestone | 19.01 – 150.28 | 27.60 – 65.73 |
+| milestone + 10x unrelated | 49.63 – 84.97 | 37.80 – 65.38 |
+| public signature, 1 dependent | 19.69 – 37.43 | 25.73 – 38.84 |
+| public signature, 10 dependents | 21.89 – 36.54 | 25.86 – 43.57 |
+| public signature, 50 dependents | 36.64 – 69.52 | 42.91 – 65.66 |
+
+What these runs support:
+
+- Every case passed its correctness check: each timed step produced exactly
+  the expected diagnostics.
+- The p50 of the milestone case is 17.70, 20.07 and 33.27 ms in-process and
+  21.80, 23.42 and 30.15 ms on the CLI, against 3.03 and 6.83 ms in the
+  earlier set. The first run began under about the same load as the earlier
+  set, so the increase is probably not load alone. It was not profiled and
+  its cause is unknown.
+- The highest p95 of the milestone case, in-process, is 150.28 ms, above the
+  100 ms and 150 ms thresholds. The third run had the heaviest load and a
+  maximum of 452.16 ms. Because the load was uncontrolled, these runs neither
+  show that the thresholds are met nor that they are missed. A measurement on
+  an idle machine is still needed.
+
+## Earlier results, at `84c7486`
 
 One run, all times in milliseconds:
 
@@ -149,7 +204,7 @@ highest):
 | public signature, 10 dependents | 4.66 – 5.44 | 7.63 – 8.81 |
 | public signature, 50 dependents | 6.29 – 7.07 | 9.66 – 10.14 |
 
-### Thresholds
+### Thresholds in the earlier set
 
 | Threshold | Measured p95 (in-process; CLI), highest of three runs | Result |
 |---|---|---|
@@ -164,6 +219,7 @@ The single largest time, 77 ms (CLI, 10x case), is below every threshold.
 
 ## Where the time goes
 
+This profile belongs to the earlier set at `84c7486`; it was not repeated.
 A CPU profile of the in-process path (`-cpuprofile` on the same test)
 shows:
 

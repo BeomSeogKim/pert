@@ -1,7 +1,8 @@
 # Reference interpreter
 
-This informative document describes the proposed I20 subset implemented by
-`internal/interp`. The interpreter takes compiler-produced, pre-optimization
+This informative document describes the reference interpreter in
+`internal/interp`. The operations it executes are the subset that
+[I24](../spec/08-evaluation-and-ir.md) enumerates for I20. The interpreter takes compiler-produced, pre-optimization
 IR and explicit typed inputs for the stage-0 target `aarch64-apple-darwin`.
 An execution returns a typed value, its first trap with a D3 span, or an
 unavailable reason. It retains the fixture observations made before that
@@ -34,6 +35,12 @@ enums. Integer operations use the operand's bit width and signedness.
 support byte elements. `Store` and `SlotView` use local byte-array slots.
 The C adapter's raw primitives use byte pointers and pointer- or
 `usize`-valued output cells.
+
+Operations outside the subset make a run unavailable at the operation
+(I25), with the observations made so far kept: implicit cleanup (`Release`),
+function values and indirect calls, `split_write`, and the scoped thread
+operations. Whole byte-array values are read back from their slot with
+`Load`.
 
 The subset has no ownership-visible cleanup instruction. A language trap
 ends execution at its site without unwind or cleanup (E11). The interpreter
@@ -73,35 +80,24 @@ host observer's ordered effects and explicitly declared cleanup marker
 before return or trap. These are observations of the double. Disjoint
 decoder out cells expose their final contents at this ABI boundary.
 
-Run the differential fixtures on arm64 macOS with the macOS SDK and Clang.
+Two tests run the differential fixtures: `TestReferenceInterpreter`, for the
+milestone decoder and an arithmetic fixture, and `TestConformanceTryShared`,
+for `?` propagation, shared variant arms and ordered foreign observations on
+the package in `internal/driver/testdata/conformance/try-shared`. Run them on
+arm64 macOS with the macOS SDK and Clang; without `xcrun` or on another host
+they skip the native half.
 
 ```sh
-go test ./internal/driver -run '^TestReferenceInterpreter$' -count=1 -v
+go test ./internal/driver -run '^(TestReferenceInterpreter|TestConformanceTryShared)$' -count=1 -v
 ```
 
-## Proposed specification text
+## Status in the specification
 
-For the two open entries in `spec/00-terms.md`:
-
-> **Deterministic milestone subset** — The pre-optimization typed IR
-> fragment for the stage-0 decoder, its C adapter and its tests, comprising
-> typed literals, byte arrays and local array storage, byte views and their
-> bounds operations, the decoder's three trusted byte and pointer
-> primitives, integer arithmetic and comparison, fieldless enums and
-> `Option` and `Result` variants, assertions, direct calls and single-thread
-> control flow with explicit returns and traps, as enumerated in the
-> deterministic milestone operation table. (I20)
-
-> **Foreign-operation test double** — A fixture-declared deterministic
-> replacement for a direct foreign declaration, paired by declaration ID
-> and ABI symbol across the reference and native executions, that provides
-> the same typed results and ordered effects and cleanup for the paired
-> inputs and live regions. (I20, I22, I23)
-
-The operation table in the first entry would take the inventory and
-arithmetic coverage above into the normative text. After adoption, replace
-the I20 line in the specification README's Known gaps section with:
-
-> I20's deterministic operations are enumerated in the deterministic
-> milestone operation table. The portable binding and replay format for
-> foreign-operation test doubles remains open.
+The term "deterministic milestone subset" is defined in
+[spec/00-terms.md](../spec/00-terms.md) by reference to I24, and I24's table
+is the normative list of operations. The term "foreign-operation test
+double" is still listed there among the terms whose meaning the rules do not
+yet fix, and [spec/README.md](../spec/README.md) names the declaration and
+binding of foreign-operation replacements in differential fixtures among its
+known gaps. What stage 0 does for a double is the Go `interp.Double`
+described above.

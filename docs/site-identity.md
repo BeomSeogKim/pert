@@ -17,7 +17,7 @@ tables (P11), built in `internal/check/facts.go`:
 | -------------- | ---------------------------------------------------------------- | ------------------------------ |
 | `trusted_fn`   | the declaration, from its first attribute to the end of its body | the declaration itself         |
 | `unchecked_op` | the call of an intrinsic whose privilege is trusted (B9): `raw_read_bytes`, `raw_data`, `raw_store` | the enclosing function |
-| `foreign_call` | the call whose callee is an `extern(C, ...)` declaration         | the enclosing function         |
+| `foreign_call` | the call whose callee is an `extern(C, ...)` declaration, or a call through a value of C function type (a callback) | the enclosing function         |
 
 The owner is a D23 declaration ID, the module path followed by `::` and the
 function's name. A row also carries an authority set, which stage 0 leaves
@@ -60,7 +60,7 @@ and `scope` the plan, target and configuration. Its `data` holds:
 | ------------- | ------------------------------------------------------------------------ |
 | `kind`        | the P11 trust kind                                                       |
 | `owner`       | the D23 ID of the owner                                                  |
-| `callee`      | for a `foreign_call` only, the D23 ID of the foreign declaration         |
+| `callee`      | for a `foreign_call` only, the D23 ID of the foreign declaration; empty for a call through a callback, which has none |
 | `primitive`   | for an `unchecked_op` only, the name of the operation                    |
 | `obligations` | a list of objects (A34): for a `trusted_fn`, its `@trusted` text (A11) and any `@unsafe_call` text (A12), each with `attribute`, `text` and `provisions`; for a `foreign_call`, the `@unsafe_call` text of the callee in the same form (A12, A13); for an `unchecked_op`, the preconditions and conditional access obligations of the primitive from the intrinsic table, each with `kind` (`precondition` or `access`), `text` and `provisions` |
 | `assumptions` | the P26 text of the row                                                  |
@@ -68,7 +68,8 @@ and `scope` the plan, target and configuration. Its `data` holds:
 The last row has the selector as its `id`, an unavailable `span`, and in
 `data` the keys `unique_sites`, the number of distinct site spans among the
 site rows, and `unknown_foreign_bodies`, the number of distinct foreign
-declarations that those rows call; stage 0 knows no foreign body.
+declarations that those rows call, where every call through a callback
+counts toward one more, nameless entry; stage 0 knows no foreign body.
 
 The index of a site ID counts the distinct site spans of its owner and kind
 over every declared target of the plan, ordered by start offset and then by
@@ -120,7 +121,10 @@ as unavailable, and an incomplete collection; with Darwin alone every ID is
 known. In `failed-call`, `tick` calls the unresolved `target_tick` in the
 Linux-only arm before the shared foreign call; with Linux and Darwin declared,
 the shared call's ID is unavailable on Darwin, since the unresolved call
-could have been an earlier foreign call site. In `failed-later`, a
+could have been an earlier foreign call site. In `callback`, a trusted function calls through a parameter of type
+`extern(C) fn(u32) -> u32`; the query reports it as `foreign_call #0` with
+one unknown foreign body (`TestSiteIdentityCallback`). In `selector`, a
+function and a module share one path (`TestTrustedSitesSelector`). In `failed-later`, a
 one-target variant, `poke` stores through `raw_store` before an unresolved
 call: the store keeps `unchecked_op #0` and the later foreign call's ID is
 unavailable, in an incomplete collection (`TestSiteIdentityFixedIndex`).
