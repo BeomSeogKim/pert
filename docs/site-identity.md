@@ -1,11 +1,11 @@
 # Stable source identity of a trusted site
 
 Informative. This page records how the stage-0 toolchain identifies a trusted
-site, the evidence of what that identity survives, and a proposal for the
-open term "Stable source identity of a trusted site" in
-[spec/00-terms.md](../spec/00-terms.md) (A17, J32, J33). Nothing here changes
-a rule: the proposed texts at the end are for review, and `spec/` changes only
-when they are adopted.
+site, the evidence of what that identity survives, and the reasoning behind
+the site ID. The rules are A32 and A33 in
+[spec/06-authority-and-c-abi.md](../spec/06-authority-and-c-abi.md), with A17,
+J32 and J33; where this page and those provisions differ, the provisions
+hold.
 
 ## What identifies a site today
 
@@ -27,8 +27,8 @@ unless the callee of a foreign call declares `@assume_noalloc` or
 the site. A site inside an arm that a target excludes has no row for that
 target (G10, P24).
 
-Two identities exist on top of these rows, and neither is an identity of one
-site:
+Two identities other than the site ID exist on top of these rows, and
+neither is an identity of one site:
 
 - **The site span.** `pert query facts ID` lists the `Trust` rows of a
   declaration with their `site`: a logical path and two byte offsets (O9).
@@ -41,21 +41,51 @@ site:
   function, with equal assumptions, share one witness ID. That is by design:
   an exemption covers an edge, not a site.
 
-The query that A17 requires, `pert query trusted-sites`, answers
-`unavailable` with the reason `not_observable` (D21): stage 0 has no
-individual site identity to report.
+## The trusted-sites query
+
+`pert query trusted-sites SELECTOR` (A17, D18, D19) answers with one row per
+`Trust` row of the queried target, in the order above, followed by one row of
+counts. `internal/driver/query_trusted.go` implements it. The selector is a
+declaration ID, a module ID, or a module path prefix such as the package name;
+a module or a prefix selects every owner in or under it.
+
+A site row has the V24 keys: `id` is the site ID of A32, `span` the site span
+and `scope` the plan, target and configuration. Its `data` holds:
+
+| Key           | Value                                                                    |
+| ------------- | ------------------------------------------------------------------------ |
+| `kind`        | the P11 trust kind                                                       |
+| `owner`       | the D23 ID of the owner                                                  |
+| `callee`      | for a `foreign_call` only, the D23 ID of the foreign declaration         |
+| `obligations` | the `@trusted` text of a `trusted_fn` (A11), the `@unsafe_call` text of the callee of a `foreign_call` (A13); empty for an `unchecked_op` |
+| `assumptions` | the P26 text of the row                                                  |
+
+The last row has the selector as its `id`, an unavailable `span`, and in
+`data` the keys `unique_sites`, the number of distinct site spans among the
+site rows, and `unknown_foreign_bodies`, the number of distinct foreign
+declarations that those rows call; stage 0 knows no foreign body.
+
+The index of a site ID counts the distinct site spans of its owner and kind
+over every declared target of the plan, ordered by start offset and then by
+decreasing end offset, so an operation that encloses another precedes it
+(A32, J33). When a declared target was not checked, or the owner fails
+checking on some declared target, a site that would precede another could be
+missing; the query then reports that owner's indexed site IDs as unavailable,
+a `trusted_fn` site ID staying known, and marks the collection incomplete
+(A33, P24).
 
 ## Evidence
 
 `TestSiteIdentity` in `internal/driver/site_identity_test.go` runs the check
 pipeline of the driver on the packages under
 `internal/driver/testdata/site-identity/` and reads, for every `Trust` row,
-its witness ID, its span and the site ID proposed below. `base` holds one
+its witness ID, its span and the site ID that the trusted-sites query
+reports. `base` holds one
 module, `app::os::io`, with a foreign declaration `c_tick`, a trusted
 function `poke` whose body has one `raw_store` and one call to `c_tick`, and
 an ordinary function `zero`. Each other variant makes one change:
 
-| Variant         | Change against `base` (or `second`)                                                   | Witness ID                | Span    | Proposed site ID          |
+| Variant         | Change against `base` (or `second`)                                                   | Witness ID                | Span    | Site ID                   |
 | --------------- | ------------------------------------------------------------------------------------- | ------------------------- | ------- | ------------------------- |
 | `reformat`      | whitespace, line breaks and comments                                                  | kept                      | changed | kept                      |
 | `move-in-file`  | `poke` below `zero`, `c_tick` to the end of the file                                  | kept                      | changed | kept                      |
@@ -65,20 +95,32 @@ an ordinary function `zero`. Each other variant makes one change:
 | `second-edited` | against `second`: the operands of the first of each pair changed                      | kept                      | kept for the unedited site | kept for both |
 | `renamed`       | `poke` renamed `poke_byte`                                                            | owner `app::os::io::poke_byte` | changed | owner `app::os::io::poke_byte` |
 
-Read against `base`, `second-edited` also shows the limit of the proposal: it
+Read against `base`, `second-edited` also shows the limit of an index: it
 inserts an operation of each kind before the original one, whose text is
-unchanged and whose proposed site ID moves from `#0` to `#1`.
+unchanged and whose site ID moves from `#0` to `#1`.
+
+Two more variants exercise the declared targets. In `target-union`, the
+trusted function `tick` makes a foreign call in an arm that only Linux
+selects, before a second foreign call that every target selects
+(`TestSiteIdentityTargetUnion`). With Linux and Darwin declared, the second
+call is `foreign_call #1` also on Darwin, which excludes the arm; with Darwin
+alone it is `foreign_call #0`. In `failed-arm`, `poke` fails checking inside
+an arm that only Linux selects (`TestSiteIdentityUnavailable`). With Linux
+and Darwin declared, a Darwin query reports `poke trusted_fn` and the sites
+of another function, `tock`, with their IDs, the two indexed sites of `poke`
+as unavailable, and an incomplete collection; with Darwin alone every ID is
+known.
 
 What the evidence supports:
 
 - A reformat and a move inside the module keep the witness ID. The span does
-  not survive either, so a span is not a candidate for the term.
+  not survive either, so a span cannot be the stable source identity.
 - Moving the trusted function to another module or renaming it changes its
   D23 declaration ID, and with it every identity derived from the owner. This
   is the result to keep: D23 defines a declaration ID as independent of line
   and source digest but not of module or name, and a site belongs to its
   owner. A tool that wants to follow a site across such a move has to follow
-  the declaration first, which is outside this term.
+  the declaration first, which A32 does not cover.
 - Moving the foreign declaration that a call names keeps the identity of the
   call site, because the callee is not part of it.
 - Two identical operations of one kind in one function cannot be told apart
@@ -90,22 +132,11 @@ a fixture: its suffix depends on the other edges of the same owner and kind,
 so adding a foreign call to a callee with different assumptions changes the
 witness ID of an unchanged call in the same function.
 
-The test computes the proposed site ID from the rows of one target; the
-fixtures have no target-dependent arm, so the clause of the proposal about
-excluded arms is not exercised.
+## Why an index
 
-## Proposal
-
-**Site ID.** A trusted declaration is identified by `OWNER trusted_fn`. A
-primitive unchecked operation or a foreign call site is identified by
-`OWNER KIND #INDEX`, where `OWNER` is the D23 ID of the enclosing function,
-`KIND` is `unchecked_op` or `foreign_call`, and `INDEX` counts from 0 the
-sites of that owner and kind in the order of their start offsets in the
-function's source. An operation that encloses another precedes it. Sites in
-arms that a target excludes are counted, so that one site has one ID over all
-declared targets, as J33 counts it once.
-
-Within these limits the site ID of a site is unchanged:
+A32 identifies a primitive unchecked operation or a foreign call site by its
+owner, its kind and its index among the sites of that owner and kind. Within
+these limits the site ID of a site is unchanged:
 
 - any edit outside the body of its owner, including a reformat, comments, a
   move of the owner within its module and a move or rename of a callee;
@@ -115,7 +146,8 @@ Within these limits the site ID of a site is unchanged:
 
 It changes when the owner is renamed or moved to another module, when a site
 of the same owner and kind is inserted before it or removed from before it,
-and when sites of the same kind are reordered.
+when sites of the same kind are reordered, and when a change of the declared
+targets adds or removes a site before it.
 
 Alternatives considered:
 
@@ -126,44 +158,7 @@ Alternatives considered:
 - **An index per intrinsic or callee** instead of per kind would also survive
   an insertion of an operation on another intrinsic or callee. A `Trust` row
   does not record the intrinsic, so this needs a field that P11 does not
-  have. Adopting it later would change every site ID, so the choice belongs
-  to the decision that closes the term.
+  have. Adopting it later would change every site ID; A32 counts per kind.
 
 The site ID does not replace the witness ID: exemptions keep covering edges
 (J33), and an edge lists the sites that the site ID tells apart.
-
-### Proposed text for spec/00-terms.md
-
-Remove the entry "Stable source identity of a trusted site" from "Terms whose
-meaning the rules do not yet fix", and add to the defined terms:
-
-> - **Site ID** — The site ID is the stable source identity of a trusted site:
->   its owner and kind, followed for an operation in a body by the index of
->   the site among the sites of that owner and kind in source order. (A17,
->   A32)
-
-### Proposed provision for spec/06-authority-and-c-abi.md
-
-> - **A32.** The stable source identity of A17 is the site ID: `OWNER
->   trusted_fn` for a trusted declaration, and `OWNER KIND #INDEX` for a
->   primitive unchecked operation or a foreign call site, where `OWNER` is the
->   D23 ID of the enclosing function, `KIND` is the P11 trust kind and `INDEX`
->   counts from 0 the sites of that owner and kind in the order of their start
->   offsets in the function's source, arms that a target excludes included.
-
-### Proposed text for spec/README.md, "Known gaps"
-
-Replace the last item with:
-
-> - These need an implementation and are not part of this draft: a golden
->   corpus for the parser and the formatter, the format of a binding file
->   (G11) and of a target descriptor (G12), and machine-readable schema files
->   for the plan and the lock.
-
-If the review keeps the term open instead, replace "the limits within which a
-semantic site identifier is stable" with "a site identity that tells apart
-two identical operations of one kind in one function (A17)", and the
-open-term entry's text with: "The trusted-site query requires a stable
-identity; the witness ID of J32 is stable under a reformat and a move within
-a module but names an edge, not a site, and the rules do not specify an
-individual site identity. (A17, J32, J33)"

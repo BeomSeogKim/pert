@@ -1,0 +1,24 @@
+result 1.1 query answered
+plan	id="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9"	inputs="sha256:22f745416bd267d0a3d4f83f92ee2513aa08e89f3229ebdb33dc1b3d53e97695"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"	selectors=["trusted-sites","app"]
+policy	identity="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=0
+rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
+target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["ok",{"unavailable":"not_observable"}]	emit=["not_requested",{"unavailable":"not_requested"}]	link=["not_requested",{"unavailable":"not_requested"}]	exec=["not_requested",{"unavailable":"not_requested"}]
+row	kind="trusted-sites"	id="app::os::decoder_abi::decode_c trusted_fn"	span=["app/src/os/decoder_abi.pert",25,861]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"assumptions":"[null,null,null]","kind":"trusted_fn","obligations":["Input stays readable and stable; the result aliases that input."],"owner":"app::os::decoder_abi::decode_c"}
+row	kind="trusted-sites"	id="app::os::decoder_abi::decode_c unchecked_op #0"	span=["app/src/os/decoder_abi.pert",477,502]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"assumptions":"[null,null,null]","kind":"unchecked_op","obligations":[],"owner":"app::os::decoder_abi::decode_c"}
+row	kind="trusted-sites"	id="app::os::decoder_abi::decode_c unchecked_op #1"	span=["app/src/os/decoder_abi.pert",573,600]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"assumptions":"[null,null,null]","kind":"unchecked_op","obligations":[],"owner":"app::os::decoder_abi::decode_c"}
+row	kind="trusted-sites"	id="app::os::decoder_abi::decode_c unchecked_op #2"	span=["app/src/os/decoder_abi.pert",588,599]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"assumptions":"[null,null,null]","kind":"unchecked_op","obligations":[],"owner":"app::os::decoder_abi::decode_c"}
+row	kind="trusted-sites"	id="app::os::decoder_abi::decode_c unchecked_op #3"	span=["app/src/os/decoder_abi.pert",614,640]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"assumptions":"[null,null,null]","kind":"unchecked_op","obligations":[],"owner":"app::os::decoder_abi::decode_c"}
+row	kind="trusted-sites"	id="app"	span={"unavailable":"not_observable"}	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"unique_sites":5,"unknown_foreign_bodies":0}
+time	stage="check"	ms=0
+time	stage="fixtures"	ms=0
+time	stage="format"	ms=0
+time	stage="lex"	ms=0
+time	stage="load"	ms=0
+time	stage="lock"	ms=0
+time	stage="parse"	ms=0
+time	stage="plan"	ms=0
+time	stage="policy"	ms=0
+time	stage="verify"	ms=0
+end	complete=true	errors=0	reports=0	omitted=0

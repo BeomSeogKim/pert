@@ -1,0 +1,17 @@
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_tick") fn c_tick(x: u32) -> u32;
+
+@trusted("The pointer is writable for one byte.")
+fn poke(p: RawPtr<u8>) -> u32 {
+    if target::os == target::Os::Linux {
+        let wrong: u8 = true;
+    }
+    raw_store(p, 0u8);
+    return c_tick(1u32);
+}
+
+@trusted("The tick source is ready.")
+fn tock() -> u32 {
+    return c_tick(2u32);
+}

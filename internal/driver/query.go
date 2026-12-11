@@ -199,7 +199,7 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	}
 	switch q.kind {
 	case "symbol-at", "definition", "callers", "callee-at", "facts",
-		"noalloc-witness", "parameter-authority":
+		"noalloc-witness", "parameter-authority", "trusted-sites":
 	default:
 		// D21: these kinds need evidence the toolchain does not produce yet.
 		return q.unavailable("not_observable", findings)
@@ -232,7 +232,15 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		}
 	}
 	mod, decl := q.lookup(id)
-	if mod == nil && decl == nil {
+	prefix := false
+	if q.kind == "trusted-sites" && mod == nil && decl == nil {
+		// D18: trusted-sites also takes a module path prefix, such as the
+		// package name, that some module of the plan lies under (A17).
+		for _, m := range q.set.Modules {
+			prefix = prefix || strings.HasPrefix(m.ID, id+"::")
+		}
+	}
+	if mod == nil && decl == nil && !prefix {
 		return "absent", []queryRow{}, true, findings
 	}
 	switch q.kind {
@@ -243,6 +251,9 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return "answered", []queryRow{q.moduleRow(*mod)}, true, findings
 	case "facts":
 		rows, complete := q.facts(id, mod != nil)
+		return "answered", rows, complete, findings
+	case "trusted-sites":
+		rows, complete := q.trustedSites(id, decl == nil)
 		return "answered", rows, complete, findings
 	case "callers":
 		rows, complete := q.callers(id)

@@ -162,6 +162,12 @@ func findAttr(attrs []*syntax.Attr, name string) *syntax.Attr {
 	return nil
 }
 
+// AttrText returns the decoded text of the one literal argument of the
+// attribute name, and whether it is present.
+func AttrText(attrs []*syntax.Attr, name string) (string, bool) {
+	return basis(attrs, name)
+}
+
 // basis returns the decoded text of the one literal argument of the
 // attribute name, and whether it is present.
 func basis(attrs []*syntax.Attr, name string) (string, bool) {

@@ -5,10 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"pert/internal/check"
-	"pert/internal/facts"
+	"pert/internal/diag"
 	"pert/internal/plan"
 	"pert/internal/policy"
 	"pert/internal/source"
@@ -18,29 +19,46 @@ const siteIdentityDir = "testdata/site-identity"
 
 // siteRow is one Trust row of a fixture package as each identity sees it:
 // the J32 witness ID of its edge, the site span of O9 and P11 (logical
-// path and byte offsets) that the facts query reports, and the site ID
-// that docs/site-identity.md proposes for the open term of A17.
+// path and byte offsets) that the facts query reports, and the A32 site ID
+// that query trusted-sites reports, with "unavailable" for A33.
 type siteRow struct {
-	witness, span, proposed string
+	witness, span, site string
 }
 
-// trustSites runs the check pipeline of the driver on one variant and
-// returns every Trust row of its facts, in the order of check.Facts.
-func trustSites(t *testing.T, variant string) []siteRow {
+const darwin, linux = "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"
+
+// trustSites runs the check pipeline of the driver on one variant with the
+// declared targets and answers query trusted-sites for the package on the
+// first of them. It returns every Trust row of that target's facts, in the
+// order of check.Facts, and whether the collection is complete. A variant
+// whose name starts with "failed" may have check errors.
+func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, bool) {
 	t.Helper()
-	const target = "aarch64-apple-darwin"
+	if len(targets) == 0 {
+		targets = []string{darwin}
+	}
+	target := targets[0]
+	p := &plan.Plan{Package: "app", SourceRoot: "src"}
+	for _, id := range targets {
+		p.Targets = append(p.Targets, plan.Target{ID: id})
+	}
 	c := checkRun{
 		fs:      os.DirFS(filepath.Join(siteIdentityDir, variant)),
-		plan:    &plan.Plan{Package: "app", SourceRoot: "src"},
+		plan:    p,
 		elapsed: make(map[string]float64),
+		checked: make(map[string]bool),
 	}
 	prog, ds := c.parse()
 	if prog == nil || hasError(ds) {
 		t.Fatalf("%s: parse: %v", variant, ds)
 	}
-	if ds := c.checkProgram(prog, []string{target}, nil); len(ds) != 0 {
+	if ds := c.checkProgram(prog, targets, nil); hasError(ds) && !strings.HasPrefix(variant, "failed") {
 		t.Fatalf("%s: check: %v", variant, ds)
 	}
+	for _, id := range targets {
+		c.checked[id] = true
+	}
+	c.program = prog
 	set := check.Facts(prog, target)
 
 	// J31-J33: a rule that every Trust row violates names each edge.
@@ -59,45 +77,37 @@ func trustSites(t *testing.T, variant string) []siteRow {
 			}
 		}
 	}
-	proposed := proposedSiteIDs(set)
+	q := queryRun{c: &c, kind: "trusted-sites", target: target, set: set}
+	answer, complete := q.trustedSites("app", true)
+	if len(answer) != len(set.Trusts)+1 {
+		t.Fatalf("%s: %d rows for %d Trust rows", variant, len(answer), len(set.Trusts))
+	}
 	rows := make([]siteRow, len(set.Trusts))
 	for i, tr := range set.Trusts {
 		sp := spanText(tr.Site)
 		if witnessOf[sp] == "" {
 			t.Fatalf("%s: no witness names the site %s", variant, sp)
 		}
-		rows[i] = siteRow{witnessOf[sp], sp, proposed[i]}
+		if got := answer[i].Span.(diag.Span); got != diag.FromSource(tr.Site) {
+			t.Fatalf("%s: row %d has the span %v", variant, i, got)
+		}
+		site, ok := answer[i].ID.(string)
+		if !ok {
+			site = "unavailable"
+		}
+		rows[i] = siteRow{witnessOf[sp], sp, site}
 	}
-	return rows
+	return rows, complete
 }
 
 func spanText(sp source.Span) string {
 	return fmt.Sprintf("%s:%d-%d", sp.File.Path, sp.Start, sp.End)
 }
 
-// proposedSiteIDs computes, for each Trust row of set in its order, the
-// site ID that docs/site-identity.md proposes: the owner, the kind and,
-// for an operation inside a body, its index among the sites of that owner
-// and kind in source order. It is a proposal under review, not a rule,
-// and nothing outside this test computes it.
-func proposedSiteIDs(set *facts.Set) []string {
-	ids := make([]string, len(set.Trusts))
-	index := make(map[[2]string]int)
-	for i, tr := range set.Trusts { // check.Facts orders by owner, then start
-		ids[i] = tr.Owner + " " + tr.Kind
-		if tr.Kind != "trusted_fn" {
-			key := [2]string{tr.Owner, tr.Kind}
-			ids[i] += fmt.Sprintf(" #%d", index[key])
-			index[key]++
-		}
-	}
-	return ids
-}
-
-// A17, J32, J33, O9, P11: for a trusted declaration, a primitive unchecked
-// operation and a foreign call site, how a reformat, a move, a second
-// identical operation and a rename change the identities that exist today
-// (the witness ID and the site span) and the proposed site ID. The
+// A17, A32, J32, J33, O9, P11: for a trusted declaration, a primitive
+// unchecked operation and a foreign call site, how a reformat, a move, a
+// second identical operation and a rename change the witness ID, the site
+// span and the site ID that query trusted-sites reports. The
 // variants and the reasoning are in docs/site-identity.md.
 func TestSiteIdentity(t *testing.T) {
 	ids := func(prefix, owner string, ops ...string) []string {
@@ -109,50 +119,53 @@ func TestSiteIdentity(t *testing.T) {
 	}
 	const poke = "app::os::io::poke"
 	one := []string{"unchecked_op", "foreign_call"}
-	oneProposed := []string{"unchecked_op #0", "foreign_call #0"}
+	oneSite := []string{"unchecked_op #0", "foreign_call #0"}
 	two := []string{"unchecked_op", "unchecked_op", "foreign_call", "foreign_call"}
-	twoProposed := []string{"unchecked_op #0", "unchecked_op #1", "foreign_call #0", "foreign_call #1"}
+	twoSite := []string{"unchecked_op #0", "unchecked_op #1", "foreign_call #0", "foreign_call #1"}
 	cases := []struct {
 		variant, owner string
-		ops, proposed  []string
+		ops, site      []string
 	}{
-		{"base", poke, one, oneProposed},
+		{"base", poke, one, oneSite},
 		// (a) Whitespace, line breaks and comments.
-		{"reformat", poke, one, oneProposed},
+		{"reformat", poke, one, oneSite},
 		// (b) The trusted function moved below another declaration and
 		// the foreign declaration to the end of the file; the foreign
 		// declaration moved to another module; the trusted function moved
 		// to another module, whose path is part of its declaration ID
 		// (D23).
-		{"move-in-file", poke, one, oneProposed},
-		{"move-callee", poke, one, oneProposed},
-		{"move-file", "app::os::poke::poke", one, oneProposed},
+		{"move-in-file", poke, one, oneSite},
+		{"move-callee", poke, one, oneSite},
+		{"move-file", "app::os::poke::poke", one, oneSite},
 		// (c) A second identical operation of each kind after the first:
-		// one witness ID for both (J33), two proposed IDs.
-		{"second", poke, two, twoProposed},
-		{"second-edited", poke, two, twoProposed},
+		// one witness ID for both (J33), two site IDs.
+		{"second", poke, two, twoSite},
+		{"second-edited", poke, two, twoSite},
 		// (d) The enclosing function renamed.
-		{"renamed", "app::os::io::poke_byte", one, oneProposed},
+		{"renamed", "app::os::io::poke_byte", one, oneSite},
 	}
 	all := make(map[string][]siteRow)
 	for _, tc := range cases {
-		rows := trustSites(t, tc.variant)
+		rows, complete := trustSites(t, tc.variant)
+		if !complete {
+			t.Errorf("%s: incomplete", tc.variant)
+		}
 		all[tc.variant] = rows
-		var witness, proposed []string
+		var witness, site []string
 		for _, r := range rows {
 			witness = append(witness, r.witness)
-			proposed = append(proposed, r.proposed)
+			site = append(site, r.site)
 		}
 		if want := ids("trust ", tc.owner, tc.ops...); !slices.Equal(witness, want) {
 			t.Errorf("%s: witness IDs\n got %q\nwant %q", tc.variant, witness, want)
 		}
-		if want := ids("", tc.owner, tc.proposed...); !slices.Equal(proposed, want) {
-			t.Errorf("%s: proposed IDs\n got %q\nwant %q", tc.variant, proposed, want)
+		if want := ids("", tc.owner, tc.site...); !slices.Equal(site, want) {
+			t.Errorf("%s: site IDs\n got %q\nwant %q", tc.variant, site, want)
 		}
 	}
 
 	// (a) The span is a location, not an identity: a reformat moves every
-	// site while the witness and proposed IDs stay.
+	// site while the witness and site IDs stay.
 	for i, r := range all["reformat"] {
 		if r.span == all["base"][i].span {
 			t.Errorf("reformat: site %d kept its span %s", i, r.span)
@@ -161,10 +174,10 @@ func TestSiteIdentity(t *testing.T) {
 
 	// (c) second-edited changes the arguments of the first operation of
 	// each kind and leaves the second byte for byte where it was: the
-	// second keeps its span and proposed ID, and the first keeps its ID.
+	// second keeps its span and site ID, and the first keeps its ID.
 	for i, r := range all["second-edited"] {
-		if before := all["second"][i]; r.proposed != before.proposed {
-			t.Errorf("second-edited: site %d is %q, was %q", i, r.proposed, before.proposed)
+		if before := all["second"][i]; r.site != before.site {
+			t.Errorf("second-edited: site %d is %q, was %q", i, r.site, before.site)
 		}
 	}
 	for _, i := range []int{2, 4} { // the second unchecked_op and foreign_call
@@ -175,9 +188,63 @@ func TestSiteIdentity(t *testing.T) {
 
 	// The limit of an index: read against base, second-edited inserts an
 	// operation of each kind before the original one, whose text is
-	// unchanged and whose proposed ID moves from #0 to #1.
+	// unchanged and whose site ID moves from #0 to #1.
 	base, edited := all["base"][1], all["second-edited"][2]
-	if base.proposed != poke+" unchecked_op #0" || edited.proposed != poke+" unchecked_op #1" {
-		t.Errorf("insertion before a site: base %q, second-edited %q", base.proposed, edited.proposed)
+	if base.site != poke+" unchecked_op #0" || edited.site != poke+" unchecked_op #1" {
+		t.Errorf("insertion before a site: base %q, second-edited %q", base.site, edited.site)
+	}
+}
+
+// A32, J33, G10: the index counts the sites of every declared target. tick
+// has a foreign call in an arm that only Linux selects, before a second
+// foreign call that every target selects.
+func TestSiteIdentityTargetUnion(t *testing.T) {
+	const tick = "app::os::io::tick"
+	for _, tc := range []struct {
+		targets []string
+		want    []string
+	}{
+		// Darwin excludes the arm, but Linux classifies its call.
+		{[]string{darwin, linux}, []string{"trusted_fn", "foreign_call #1"}},
+		{[]string{linux, darwin}, []string{"trusted_fn", "foreign_call #0", "foreign_call #1"}},
+		// With Darwin alone the arm holds no site of any declared target.
+		{[]string{darwin}, []string{"trusted_fn", "foreign_call #0"}},
+	} {
+		rows, complete := trustSites(t, "target-union", tc.targets...)
+		var got, want []string
+		for _, r := range rows {
+			got = append(got, r.site)
+		}
+		for _, w := range tc.want {
+			want = append(want, tick+" "+w)
+		}
+		if !complete || !slices.Equal(got, want) {
+			t.Errorf("%v: complete %v, site IDs\n got %q\nwant %q", tc.targets, complete, got, want)
+		}
+	}
+}
+
+// A33, P24: poke fails checking on Linux only, in an arm that Darwin
+// excludes. On Darwin its rows are known, but a site that Linux would
+// classify before them could be missing, so its indexed site IDs are
+// unavailable and the collection is incomplete; its trusted_fn ID and the
+// sites of tock keep their IDs.
+func TestSiteIdentityUnavailable(t *testing.T) {
+	rows, complete := trustSites(t, "failed-arm", darwin, linux)
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.site)
+	}
+	want := []string{
+		"app::os::io::poke trusted_fn", "unavailable", "unavailable",
+		"app::os::io::tock trusted_fn", "app::os::io::tock foreign_call #0",
+	}
+	if complete || !slices.Equal(got, want) {
+		t.Errorf("complete %v, site IDs\n got %q\nwant %q", complete, got, want)
+	}
+	// With Darwin alone no declared target fails, and every ID is known.
+	rows, complete = trustSites(t, "failed-arm", darwin)
+	if !complete || rows[1].site != "app::os::io::poke unchecked_op #0" {
+		t.Errorf("Darwin alone: complete %v, rows %v", complete, rows)
 	}
 }
