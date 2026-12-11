@@ -200,3 +200,39 @@ func TestTestRunnerJudgement(t *testing.T) {
 		})
 	}
 }
+
+// A9, A27, H20: the native runner can provide the declared Threads grant
+// in each entry form, including the stable storage for an exclusive loan.
+func TestNativeThreadsGrant(t *testing.T) {
+	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+	path := filepath.Join(dir, "src", "cases.pert")
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = append(src, `
+fn thread_worker(n: u8) -> u8 { return n + 1; }
+fn use_threads(t: read Threads) {
+    thread::spawn(t, thread_worker(4)) as task {
+        assert_eq(thread::join(move(task)), 5u8);
+    } else (_) { assert(false); }
+}
+@test fn thread_read(t: read Threads) { use_threads(t); }
+@test fn thread_write(t: write Threads) { use_threads(t); }
+@test fn thread_owned(t: Threads) { use_threads(t); }
+@test fn thread_optional(t: Option<Threads>) {
+    match move(t) { Some(grant) => { use_threads(grant); }, None => { assert(false); } }
+}
+`...)
+	if err := os.WriteFile(path, src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	selectors := []string{"app::cases::thread_read", "app::cases::thread_write", "app::cases::thread_owned", "app::cases::thread_optional"}
+	r := Test(dir, selectors)
+	if r.Outcome != "passed" {
+		t.Fatalf("outcome %s: %v", r.Outcome, r.Diagnostics)
+	}
+	if items := r.Evidence.(testEvidence).Items; len(items) != len(selectors) {
+		t.Fatalf("items: %+v", items)
+	}
+}

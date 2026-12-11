@@ -59,6 +59,10 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 	case *syntax.ArrayExpr:
 		c.array(e, out)
 	case *syntax.CallExpr:
+		if task := calledTask(c.info, e); task != nil {
+			c.joinTask(c.objectSlot(task), e.Sp, out, c.info.Types[e])
+			break
+		}
 		if _, ok := c.object(e.Fun).(*TypeObj); ok {
 			c.construct(e, out)
 			break
@@ -112,6 +116,7 @@ func (c *loanWalk) tryExpr(e *syntax.TryExpr, out loanSlot) {
 		err := c.slot()
 		c.define(err, e.Sp, []loanSlot{value}, func(in loanState) loanRefs { return loanProject(in[value], "Err") })
 		c.emit(loanEvent{at: e.Sp, uses: []loanSlot{err}, result: err})
+		c.finishTasks(0, e.Sp)
 		c.dropLocals(0, e.Sp)
 	}
 	if constructor == "Err" || c.info.Types[e] == bodyNever {

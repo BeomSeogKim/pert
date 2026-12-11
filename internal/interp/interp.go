@@ -265,6 +265,10 @@ func (e *execution) operation(f *frame, op *ir.Op, args []Value) (Value, error) 
 		if region := f.slots[op.Slot]; region != nil {
 			return Value{Type: t, Address: Address{Region: region}, Length: uint64(len(region.bytes))}, nil
 		}
+	case ir.SplitLen, ir.SplitPart:
+		return Value{}, fmt.Errorf("unsupported split_write operation (I24)")
+	case ir.ThreadReserve, ir.ThreadReady, ir.ThreadStart, ir.ThreadJoin:
+		return Value{}, fmt.Errorf("unsupported scoped thread operation (I24)")
 	case ir.ViewLen:
 		return length(args[0])
 	case ir.ViewIndex:

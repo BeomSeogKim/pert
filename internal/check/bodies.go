@@ -51,11 +51,12 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 
 type bodyChecker struct {
 	*typeChecker
-	ptrBits int
-	result  types.Type
-	loops   int
-	target  targetfile.Descriptor // G10, I19: zero until a target pins the constants
-	trusted bool                  // the body being checked is @trusted (A11)
+	ptrBits      int
+	result       types.Type
+	loops        int
+	target       targetfile.Descriptor // G10, I19: zero until a target pins the constants
+	trusted      bool                  // the body being checked is @trusted (A11)
+	pendingJoins map[*syntax.CallExpr]bool
 }
 
 var (
@@ -84,7 +85,12 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 			return
 		}
 		start := len(c.diagnostics[c.mod])
-		if !c.block(d.Body) && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
+		ends := c.block(d.Body)
+		for join := range c.pendingJoins {
+			c.unsupported(join.Sp, "a joined Result outside direct return, exhaustive match or propagation")
+		}
+		clear(c.pendingJoins)
+		if !ends && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
 			sp := d.Body.Sp
 			sp.Start = sp.End - 1
 			c.report("FLOW.0001", sp, "non-unit function has a path without a return")
@@ -189,6 +195,7 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		t := c.expr(s.Value, nil)
 		if _, ok := t.(*types.Result); ok {
 			c.report("RESULT.0001", bodySpan(s.Value), "a Result cannot be discarded")
+			c.acceptJoinedResult(s.Value)
 		}
 		return t == bodyNever
 	case *syntax.ExprStmt:
@@ -218,9 +225,9 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		c.loops--
 		return cond == bodyNever
 	case *syntax.SplitStmt:
-		c.unsupported(s.Sp, "split_write statement")
+		return c.split(s)
 	case *syntax.SpawnStmt:
-		c.unsupported(s.Sp, "thread::spawn statement")
+		return c.spawn(s)
 	}
 	return false
 }
@@ -351,6 +358,7 @@ func (c *bodyChecker) returnValue(e syntax.Expr, sp source.Span) {
 	}
 	if e != nil {
 		c.expect(e, c.result, "TYPE.0001")
+		c.acceptJoinedResult(e)
 	} else {
 		c.require(c.result, bodyUnit, sp, "TYPE.0001")
 	}

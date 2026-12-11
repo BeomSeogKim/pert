@@ -92,6 +92,7 @@ func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
 		operandContext = c.tryOperandContext(e.X, want, result.Err)
 	}
 	operand := c.expr(e.X, operandContext)
+	c.acceptJoinedResult(e.X)
 	if operand == invalid || c.result == invalid {
 		return invalid
 	}
@@ -190,6 +191,10 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 			return o.Type
 		}
 	case *Local:
+		if _, task := o.Type.(*scopedTask); task {
+			c.report("THREAD.0003", e.Sp, "a task handle may only be moved directly into thread::join or drop")
+			return invalid
+		}
 		if o.Type != nil {
 			return o.Type
 		}

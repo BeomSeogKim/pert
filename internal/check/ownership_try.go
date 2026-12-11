@@ -18,6 +18,7 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 	}
 	constructor := resultConstructor(c.info, e.X)
 	if constructor != "Ok" {
+		c.checkTasks(0, e.Sp)
 		needsCleanup, unknownResult, pendingLocal := false, false, false
 		for _, temp := range c.arguments {
 			switch temp.obligation {
@@ -29,11 +30,11 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 			needsCleanup = needsCleanup || ownershipContains(c.info.Types[temp.value], ownershipCleanupType, make(map[*types.TypeName]bool))
 		}
 		for obj, state := range c.state {
-			if state&ownershipInitialized == 0 || c.borrowed[obj] {
+			if state.flags&ownershipInitialized == 0 || c.borrowed[obj] {
 				continue
 			}
-			pendingLocal = pendingLocal || state&ownershipPendingResult != 0
-			unknownResult = unknownResult || state&ownershipUnknownResult != 0
+			pendingLocal = pendingLocal || state.flags&ownershipPendingResult != 0
+			unknownResult = unknownResult || state.flags&ownershipUnknownResult != 0
 			var t types.Type
 			switch o := obj.(type) {
 			case *Local:
@@ -80,22 +81,22 @@ func (c *ownershipChecker) holdTemporary(e syntax.Expr) {
 func (c *ownershipChecker) setResult(obj Object, status argumentResult) {
 	state, tracked := c.state[obj]
 	if tracked {
-		state &^= ownershipPendingResult | ownershipUnknownResult
+		state.flags &^= ownershipPendingResult | ownershipUnknownResult
 		switch status {
 		case pendingArgumentResult:
-			state |= ownershipPendingResult
+			state.flags |= ownershipPendingResult
 		case unknownArgumentResult:
-			state |= ownershipUnknownResult
+			state.flags |= ownershipUnknownResult
 		}
 		c.state[obj] = state
 	}
 }
 
 func resultFromState(state ownershipStatus) argumentResult {
-	if state&ownershipPendingResult != 0 {
+	if state.flags&ownershipPendingResult != 0 {
 		return pendingArgumentResult
 	}
-	if state&ownershipUnknownResult != 0 {
+	if state.flags&ownershipUnknownResult != 0 {
 		return unknownArgumentResult
 	}
 	return noArgumentResult

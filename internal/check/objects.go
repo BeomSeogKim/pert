@@ -97,6 +97,7 @@ type VariantObj struct {
 type Local struct {
 	Ident *syntax.Ident
 	Var   bool // declared with var (S8)
+	Split bool // exclusive slice bound by O15
 	Type  types.Type
 	Used  bool // S27
 }

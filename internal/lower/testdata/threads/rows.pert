@@ -1,0 +1,129 @@
+@unsafe_call("The host starts the witness before calling the fixture.")
+@authority(none)
+extern(C, "note_argument") fn note_argument(n: u32) -> u32;
+
+@unsafe_call("The host starts the witness before calling the fixture.")
+@authority(none)
+extern(C, "note_worker") fn note_worker(n: u32) -> u32;
+
+@trusted("The fixture host supplies the witness.")
+fn argument(n: u32) -> u32 { return note_argument(n); }
+
+@trusted("The fixture host supplies the witness.")
+fn worker(dst: write Bytes, n: u32) -> u32 {
+	fill(write dst, 7);
+	return note_worker(n);
+}
+
+fn run(t: read Threads, early: bool) -> u32 {
+	var buf = [0u8, 0u8];
+	thread::spawn(t, worker(write buf[..], match early {
+		true => return 33u32,
+		false => argument(11),
+	})) as task {
+		let n = thread::join(move(task));
+		return n + convert<u32>(buf[1]);
+	} else (err) {
+		return match err { ThreadError::Unavailable => 99u32 };
+	}
+}
+
+fn argument_result(early: bool) -> Result<u32, u32> {
+	return if early { Err(33) } else { Ok(argument(11)) };
+}
+
+fn propagated_spawn(t: read Threads, early: bool) -> Result<u32, u32> {
+	var buf = [0u8, 0u8];
+	thread::spawn(t, worker(write buf[..], argument_result(early)?)) as task {
+		let n = thread::join(move(task));
+		return Ok(n + convert<u32>(buf[1]));
+	} else (_) { return Err(99); }
+}
+
+fn propagated_spawn_code(t: read Threads, early: bool) -> u32 {
+	return match propagated_spawn(t, early) { Ok(n) | Err(n) => n };
+}
+
+fn add_one(n: u8) -> u8 { return n + 1; }
+fn echo_function(op: fn(n: u8) -> u8) -> fn(n: u8) -> u8 { return op; }
+fn worker_function_value(t: read Threads) -> u8 {
+	thread::spawn(t, echo_function(add_one)) as task {
+		let op = thread::join(move(task));
+		return op(6);
+	} else (_) { return 0; }
+}
+
+fn fill_half(dst: write Slice<u32>, n: u32) { fill(write dst, n); }
+
+fn split_run(t: read Threads, at: usize) -> u32 {
+	var buf = [0u32, 0u32, 0u32];
+	split_write(write buf[..], at) as left, right {
+		thread::spawn(t, fill_half(write left, 1)) as _ {
+			thread::spawn(t, fill_half(write right, 2)) as task {
+				drop(move(task));
+			} else (_) { return 98; }
+		} else (_) { return 97; }
+	} else { return 99; }
+	return buf[0] + buf[1] * 10 + buf[2] * 100;
+}
+
+fn fill_bytes(buf: write Bytes) { fill(write buf, 6); }
+
+fn leave_early(t: read Threads, buf: write Bytes) {
+	for i in 0usize..2usize {
+		thread::spawn(t, fill_bytes(write buf)) as _ {
+			if i == 0 { continue; }
+			break;
+		} else (_) {}
+	}
+	thread::spawn(t, fill_bytes(write buf)) as _ { return; } else (_) {}
+}
+
+fn view_worker(buf: read Bytes) -> Option<View<Bytes>> from buf {
+	return checked_slice(buf, 0, len(buf));
+}
+
+fn returned_view(t: read Threads) -> u8 {
+	var buf = [9u8, 3u8];
+	thread::spawn(t, view_worker(buf[..])) as task {
+		return match thread::join(move(task)) { Some(view) => view[0], None => 0u8 };
+	} else (_) { return 0; }
+}
+
+fn result_worker() -> Result<u8, bool> { return Ok(4); }
+fn propagate_join(t: read Threads) -> Result<u8, bool> {
+	thread::spawn(t, result_worker()) as task {
+		return Ok(thread::join(move(task))?);
+	} else (_) { return Err(false); }
+}
+fn returned_result(t: read Threads) -> u8 {
+	return match propagate_join(t) { Ok(n) => n, Err(_) => 0u8 };
+}
+
+fn propagate_unit(t: read Threads, buf: write Bytes) -> Result<u8, u32> {
+	thread::spawn(t, fill_bytes(write buf)) as _ {
+		_ = argument_result(true)?;
+		return Ok(0);
+	} else (_) { return Err(99); }
+}
+fn joined_on_error(t: read Threads) -> u8 {
+	var buf = [0u8];
+	return match propagate_unit(t, write buf[..]) {
+		Ok(_) => 0u8,
+		Err(code) => if code == 33 { buf[0] } else { 0u8 },
+	};
+}
+
+fn trapping_worker() { assert(false); }
+fn worker_trap(t: read Threads) {
+	thread::spawn(t, trapping_worker()) as _ {} else (_) {}
+}
+
+@export("split_control")
+fn split_control(reach: u8) -> u8 {
+	var buf = [5u8, 6u8];
+	if reach == 1 {
+		split_write(write buf[..], 1) as _, right { fill(write right, 7); } else {}
+	}
+	return buf[1];
+}

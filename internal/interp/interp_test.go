@@ -50,3 +50,27 @@ func TestUnsignedArithmeticWidth(t *testing.T) {
 		}
 	}
 }
+
+// I24-I25: a reached thread reservation is unavailable, while an
+// observation produced before that operation remains in the result.
+func TestScopedThreadUnavailableKeepsObservations(t *testing.T) {
+	entry := &ir.Func{Name: "entry", Result: unit, Blocks: []*ir.Block{{
+		Ops: []*ir.Op{
+			{Kind: ir.Call, Callee: "observe"},
+			{Kind: ir.ThreadReserve, Callee: "worker"},
+			{Kind: ir.Call, Callee: "observe"},
+		},
+		Term: &ir.Return{},
+	}}}
+	observe := &ir.Func{Name: "observe", Extern: true, Result: unit}
+	module := &ir.Module{Target: "aarch64-apple-darwin", Funcs: []*ir.Func{entry, observe}}
+	got := Run(module, entry.Name, nil, map[string]Double{
+		observe.Name: func([]Value) (Value, []Observation) {
+			return Value{Type: unit}, []Observation{{Kind: "trace", Detail: "before reservation"}}
+		},
+	})
+	if !strings.Contains(got.Unavailable, "scoped thread") || got.Trap != nil || len(got.Observations) != 1 ||
+		got.Observations[0].Detail != "before reservation" {
+		t.Fatalf("unavailable result and observation: %+v", got)
+	}
+}

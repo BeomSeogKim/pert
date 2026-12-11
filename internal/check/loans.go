@@ -76,6 +76,10 @@ const (
 	loanShared
 	loanExclusive
 	loanReserved // I6: compatible with reads
+	loanSplit    // O15: an exclusive split binding, which may be reborrowed
+	loanThreadRead
+	loanThreadWrite
+	loanThreadResult // H10: carried view origin, usable after joining
 )
 
 // A root is a resolved storage binding, temporary expression, or the
@@ -95,8 +99,19 @@ type loanRef struct {
 // O13, O14: two regions of one root overlap unless they select distinct
 // fields; a field overlaps every place that contains it.
 func loanFieldsOverlap(a, b string) bool {
-	return a == "" || b == "" || a == b ||
-		strings.HasPrefix(a, b+".") || strings.HasPrefix(b, a+".")
+	for a != "" && b != "" {
+		left, restA, _ := strings.Cut(a, ".")
+		right, restB, _ := strings.Cut(b, ".")
+		if left != right {
+			splitA, _, _ := strings.Cut(left, ":")
+			splitB, _, _ := strings.Cut(right, ":")
+			// Distinct halves of the same split are disjoint. Two
+			// separately evaluated splits may use different boundaries.
+			return strings.HasPrefix(left, "@") && strings.HasPrefix(right, "@") && splitA != splitB
+		}
+		a, b = restA, restB
+	}
+	return true
 }
 
 // O4, O8, O21: a view held in a parameter's incoming value points into
@@ -128,6 +143,7 @@ type loanEvent struct {
 	escape     loanSlot
 	result     loanSlot
 	rawData    loanSlot
+	threadRead loanSlot
 }
 
 // O3, O12, I2, I5: solve reachable uses backwards first, then propagate
@@ -234,10 +250,15 @@ func loanUse(live loanLive, slot loanSlot, at source.Span) {
 func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	if e.escape != 0 {
 		for ref := range in[e.escape] {
-			if ref.kind == loanBinder || ref.kind == loanBorrowed {
+			if ref.kind == loanBinder || ref.kind == loanBorrowed || ref.kind == loanSplit {
 				c.report("LOAN.0004", e.at, "a loan cannot be stored, returned, or passed by value", source.Span{})
 				break
 			}
+		}
+	}
+	if e.threadRead != 0 {
+		if _, temporary := in[e.threadRead][loanRef{kind: loanTemporary}]; temporary {
+			c.report("THREAD.0006", e.at, "a temporary read argument cannot outlive dispatch through the join", source.Span{})
 		}
 	}
 	if e.result != 0 {
@@ -276,7 +297,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				c.unsupportedPayloadView(ref.inlinePayload)
 			}
 			switch ref.kind {
-			case loanView, loanBinder, loanShared, loanExclusive, loanReserved:
+			case loanView, loanBinder, loanShared, loanExclusive, loanReserved, loanSplit, loanThreadRead, loanThreadWrite:
 			default:
 				continue
 			}
@@ -288,10 +309,15 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				if place.root != ref.root || !loanFieldsOverlap(place.field, ref.field) {
 					continue
 				}
+				exclusive := e.access == loanExclusive || e.access == loanThreadWrite
 				switch {
-				case e.access == loanExclusive && ref.kind == loanView:
+				case ref.kind == loanSplit && (place.field == ref.field || strings.HasPrefix(place.field, ref.field+".")):
+					// Access through the split binding itself (including descendants).
+				case exclusive && ref.kind == loanView:
 					record(2, "LOAN.0001", ref.root, live[slot])
-				case e.access == loanExclusive || ref.kind == loanExclusive:
+				case ref.kind == loanSplit:
+					record(3, "LOAN.0008", ref.root, live[slot])
+				case exclusive || ref.kind == loanExclusive || ref.kind == loanThreadWrite:
 					record(3, "LOAN.0010", ref.root, live[slot])
 				}
 			}
@@ -302,7 +328,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 		c.report(best.code, e.at, "exclusive access overlaps a live view of "+best.root, best.use)
 	case "LOAN.0007":
 		c.report(best.code, e.at, "invalidation of "+best.root+" while a derived loan is live", best.use)
-	case "LOAN.0010":
+	case "LOAN.0008", "LOAN.0010":
 		c.report(best.code, e.at, "incompatible overlapping accesses to "+best.root, best.use)
 	}
 }
@@ -448,7 +474,7 @@ func loanProject(refs loanRefs, part string) loanRefs {
 func loanPlace(refs loanRefs) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		if ref.kind == loanStorage || ref.kind == loanBorrowed || ref.kind == loanBinder {
+		if ref.kind == loanStorage || ref.kind == loanBorrowed || ref.kind == loanBinder || ref.kind == loanSplit {
 			out[ref] = struct{}{}
 		}
 	}

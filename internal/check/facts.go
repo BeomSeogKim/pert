@@ -379,6 +379,8 @@ func (b *factBuilder) stmt(stmt syntax.Stmt) {
 		b.block(s.Else)
 	case *syntax.SpawnStmt:
 		b.expr(s.Scope)
+		// H21: the worker must be reachable for policy and authority.
+		b.call(b.prog.Info.Uses[s.Fn.Segs[len(s.Fn.Segs)-1]], false, s.Fn.Sp)
 		b.args(s.Args)
 		b.block(s.Body)
 		b.block(s.Else)

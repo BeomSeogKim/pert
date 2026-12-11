@@ -23,6 +23,7 @@ type loanWalk struct {
 	locals   []Object
 	returned source.Span // the call whose value a return statement takes
 	loop     *loanLoop
+	tasks    []loanSlot
 	ds       []diag.Occurrence
 	reported map[struct {
 		code string
@@ -42,6 +43,7 @@ func (c *loanWalk) armExcluded(arm any) bool {
 
 type loanLoop struct {
 	head, depth int
+	taskDepth   int
 	breaks      []int
 }
 
@@ -98,6 +100,9 @@ func (c *loanWalk) emit(e loanEvent) int {
 		return -1
 	}
 	i := len(c.events)
+	// H9: a worker's loans are still live if the parent never reaches
+	// a normal exit (including where the parent traps).
+	e.uses = append(e.uses, c.tasks...)
 	c.events = append(c.events, e)
 	for _, prev := range c.tails {
 		c.edge(prev, i)
@@ -155,6 +160,10 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 		}
 	case *syntax.AssignStmt:
 		c.assign(s)
+	case *syntax.SplitStmt:
+		c.split(s)
+	case *syntax.SpawnStmt:
+		c.spawn(s)
 	case *syntax.ReturnStmt:
 		c.returnValue(s.Value)
 	case *syntax.DiscardStmt:
@@ -224,10 +233,12 @@ func (c *loanWalk) assign(s *syntax.AssignStmt) {
 	hold := c.reserve(at, func(loanState) loanRefs { return loanRefs{{root: obj}: {}} })
 	value := c.take(s.Value)
 	if s.Op != "=" {
-		// I4: a compound assignment updates a scalar in place; it
-		// replaces no origin, and its RHS was checked against the
-		// reservation.
+		// I4, H13: the RHS may read the old value; the final write
+		// still conflicts with a shared worker loan.
 		c.emit(loanEvent{at: at, uses: []loanSlot{value, hold}})
+		c.emit(loanEvent{at: at, access: loanExclusive,
+			places: func(loanState) loanRefs { return loanRefs{{root: obj}: {}} },
+		})
 		return
 	}
 	c.store(c.objectSlot(obj), at, value, obj, hold)
@@ -306,6 +317,7 @@ func (c *loanWalk) returnValue(e syntax.Expr) {
 			c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, result: v})
 		}
 	}
+	c.finishTasks(0, bodySpan(e))
 	c.tails = nil
 }
 
@@ -424,7 +436,7 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 		return
 	}
 	outer, depth := c.loop, len(c.locals)
-	loop := &loanLoop{head: head, depth: depth}
+	loop := &loanLoop{head: head, depth: depth, taskDepth: len(c.tasks)}
 	c.loop = loop
 	if obj, ok := c.info.Defs[s.Binding].(*Local); ok && obj.Type != nil && obj.Type != invalid {
 		c.locals = append(c.locals, obj)
@@ -460,7 +472,7 @@ func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
 		return
 	}
 	outer := c.loop
-	loop := &loanLoop{head: head, depth: len(c.locals)}
+	loop := &loanLoop{head: head, depth: len(c.locals), taskDepth: len(c.tasks)}
 	c.loop = loop
 	c.expr(s.Cond, false)
 	exit := c.tails
@@ -479,6 +491,7 @@ func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
 
 func (c *loanWalk) loopExit(at source.Span, repeat bool) {
 	if c.loop != nil {
+		c.finishTasks(c.loop.taskDepth, at)
 		c.dropLocals(c.loop.depth, at)
 		if repeat {
 			for _, tail := range c.tails {

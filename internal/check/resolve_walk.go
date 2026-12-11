@@ -113,8 +113,9 @@ func (r *resolver) stmt(stmt syntax.Stmt, scope *Scope) {
 		r.expr(s.Place, scope)
 		r.expr(s.Index, scope)
 		body := NewScope(scope)
-		r.local(body, s.A, false)
-		r.local(body, s.B, false)
+		for _, id := range []*syntax.Ident{s.A, s.B} {
+			r.bind(body, id, &Local{Ident: id, Split: true}, true)
+		}
 		r.block(s.Body, body)
 		r.block(s.Else, scope)
 	case *syntax.SpawnStmt:

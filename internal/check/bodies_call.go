@@ -27,6 +27,9 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		switch o := callee.(type) {
 		case *Builtin:
 			if o.Kind == BuiltinFunc {
+				if o.Name() == "thread::join" || o.Name() == "drop" && c.taskOperand(e.Args) != nil {
+					return c.joinTask(e, o.Name() == "drop")
+				}
 				t, result := c.intrinsic(o.Name(), nil, e.Args, want, e.Sp)
 				c.calleeType(e.Fun, t)
 				return result
@@ -95,18 +98,23 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 	case diverges:
 		return bodyNever
 	default:
-		// Y10, O19: project the signature's origin through the actual argument.
-		switch f.Origin.Kind {
-		case types.ParamOrigin:
-			origin := c.origin(e.Args[f.Origin.Param].X)
-			return mapBodyOrigins(f.Result, func(types.Origin) types.Origin { return origin })
-		case types.StaticOrigin:
-			return mapBodyOrigins(f.Result, func(types.Origin) types.Origin {
-				return types.Origin{Kind: types.StaticOrigin}
-			})
-		default:
-			return f.Result
-		}
+		return c.callResult(f, e.Args)
+	}
+}
+
+// Y10, O19, H10: project the signature's origin through the actual
+// argument, including for a worker whose result is delivered at join.
+func (c *bodyChecker) callResult(f *types.Func, args []*syntax.Arg) types.Type {
+	switch f.Origin.Kind {
+	case types.ParamOrigin:
+		origin := c.origin(args[f.Origin.Param].X)
+		return mapBodyOrigins(f.Result, func(types.Origin) types.Origin { return origin })
+	case types.StaticOrigin:
+		return mapBodyOrigins(f.Result, func(types.Origin) types.Origin {
+			return types.Origin{Kind: types.StaticOrigin}
+		})
+	default:
+		return f.Result
 	}
 }
 

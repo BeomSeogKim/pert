@@ -90,7 +90,7 @@ func (e *emitter) operation(op *ir.Op) {
 		}
 	case ir.SlotView:
 		e.slotView(op, result)
-	case ir.ViewLen:
+	case ir.ViewLen, ir.SplitLen:
 		e.length(op, result)
 	case ir.ViewIndex:
 		e.viewIndex(op, result, typ)
@@ -109,6 +109,10 @@ func (e *emitter) operation(op *ir.Op) {
 		e.fieldAddr(op, result)
 	case ir.ElemAddr:
 		e.elemAddr(op, result)
+	case ir.SplitPart:
+		e.splitPart(op, result)
+	case ir.ThreadReserve, ir.ThreadReady, ir.ThreadStart, ir.ThreadJoin:
+		e.thread(op, result)
 	default:
 		e.fail("unsupported LLVM operation %d", op.Kind)
 	}

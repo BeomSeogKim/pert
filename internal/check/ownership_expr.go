@@ -49,6 +49,10 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		}
 		c.arguments = c.arguments[:depth]
 	case *syntax.CallExpr:
+		if local := calledTask(c.info, e); local != nil {
+			c.joinTask(local, e.Sp)
+			break
+		}
 		// T18, I1: field initializers take their values in written order.
 		depth := len(c.arguments)
 		for _, init := range e.Fields {
@@ -89,17 +93,12 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		})
 	case *syntax.ArmReturn:
 		c.expr(e.Value, ownershipTake)
+		c.finishTasks(0, e.Sp)
 		c.state = nil
 	case *syntax.ArmBreak:
-		if c.loop != nil {
-			c.loop.breaks = joinOwnership(c.loop.breaks, c.state)
-		}
-		c.state = nil
+		c.transfer(true, e.Sp)
 	case *syntax.ArmContinue:
-		if c.loop != nil {
-			c.loop.continues = joinOwnership(c.loop.continues, c.state)
-		}
-		c.state = nil
+		c.transfer(false, e.Sp)
 	}
 	if c.info.Types[e] == bodyNever {
 		c.state = nil
@@ -275,7 +274,7 @@ func (c *ownershipChecker) mutable(e syntax.Expr) bool {
 	default:
 		switch obj := c.placeObject(e).(type) {
 		case *Local:
-			return obj.Var
+			return obj.Var || obj.Split
 		case *Param:
 			return obj.Mode == syntax.Write
 		}
@@ -303,7 +302,7 @@ func (c *ownershipChecker) place(e syntax.Expr, use ownershipUse) {
 		if use != ownershipMove {
 			c.report("OWN.0001", bodySpan(e), "a named value of a moving type requires an explicit move")
 		} else if _, tracked := c.state[obj]; tracked {
-			c.state[obj] = ownershipMoved
+			c.state[obj] = ownershipStatus{flags: ownershipMoved}
 		}
 	}
 }
@@ -312,7 +311,7 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.PathExpr:
 		obj := c.placeObject(e)
-		switch c.state[obj] & (ownershipInitialized | ownershipMoved) {
+		switch c.state[obj].flags & (ownershipInitialized | ownershipMoved) {
 		case ownershipMoved:
 			c.report("OWN.0002", e.Sp, obj.Name()+" was moved and has not been reinitialized")
 			return false

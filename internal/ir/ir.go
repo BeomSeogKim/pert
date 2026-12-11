@@ -102,6 +102,12 @@ const (
 	FieldAddr      // the address of the field of the RawPtr Args[0] reached by Fields
 	ElemAddr       // the address of element Args[1] of the view or array pointer Args[0]: traps index_out_of_bounds at Site
 	FuncAddr       // the named function Callee as a value (T25)
+	SplitLen       // length of the writable sequence Args[0] at the O15 split
+	SplitPart      // writable slice of Args[0] starting at Args[1], with length Args[2]
+	ThreadReserve  // create a gated native worker for Callee, yielding its context (H1)
+	ThreadReady    // whether reservation of context Args[0] succeeded
+	ThreadStart    // dispatch context Args[0] with the remaining arguments to Callee (H2)
+	ThreadJoin     // join or release context Args[0], optionally yielding the result of Callee (H3-H5)
 )
 
 // Op is one operation. Result is nil when the operation has no value.

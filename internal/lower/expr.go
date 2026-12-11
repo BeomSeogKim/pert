@@ -365,6 +365,11 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	case *check.VariantObj:
 		op = ir.Op{Kind: ir.MakeVariant, Variant: fn.Variant.Index}
 	case *check.Builtin:
+		if fn.Name() == "thread::join" || fn.Name() == "drop" {
+			if task, ok := b.task(e.Args); ok {
+				return b.emit(ir.Op{Kind: ir.ThreadJoin, Callee: task.worker, Args: []*ir.Value{task.value}}, t, e.Sp)
+			}
+		}
 		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
 	default:
 		callee := b.expr(e.Fun)

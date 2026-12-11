@@ -142,7 +142,7 @@ func TestNoallocStageZeroSites(t *testing.T) {
 		{"function value", `fn g() {} fn f() { let cb = g; cb(); }`, "unknown", "cb()"},
 		{"function value formation", `fn g() {} fn f() -> fn() { return g; }`, "verified", ""},
 		{"indirect call", `fn g() {} fn callback() -> fn() { return g; } fn f() { callback()(); }`, "unknown", "callback()()"},
-		{"spawn", `fn worker() {} fn f(t: Threads) { thread::spawn(t, worker()) as task { _ = task; } else (err) { _ = err; } }`, "unknown", "thread::spawn(t, worker()) as task { _ = task; } else (err) { _ = err; }"},
+		{"spawn", `fn worker() {} fn f(t: Threads) { thread::spawn(t, worker()) as _ {} else (_) {} }`, "may_allocate", "thread::spawn(t, worker()) as _ {} else (_) {}"},
 		{"both branches", `fn f(x: u8) { if false { drop(x); } }`, "unknown", "drop(x)"},
 	}
 	for _, tc := range cases {
@@ -158,7 +158,11 @@ func TestNoallocStageZeroSites(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Witness) != 1 || got.Witness[0].Kind != "unavailable" {
+			kind := "unavailable"
+			if tc.status == "may_allocate" {
+				kind = "allocation"
+			}
+			if len(got.Witness) != 1 || got.Witness[0].Kind != kind {
 				t.Fatalf("witness: %+v", got.Witness)
 			}
 			span := got.Witness[0].Span

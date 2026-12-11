@@ -69,9 +69,9 @@ func (b *builder) stmt(s syntax.Stmt) {
 	case *syntax.WhileStmt:
 		b.whileStmt(s)
 	case *syntax.SplitStmt:
-		b.unsupported(s.Sp, "split_write statement")
+		b.split(s)
 	case *syntax.SpawnStmt:
-		b.unsupported(s.Sp, "thread::spawn statement")
+		b.spawn(s)
 	}
 }
 
@@ -376,8 +376,9 @@ func (b *builder) sharedArm(subject *ir.Value, dispatch *ir.Switch, pats []synta
 }
 
 type loop struct {
-	step *ir.Block
-	done *ir.Block
+	taskDepth int
+	step      *ir.Block
+	done      *ir.Block
 }
 
 // I1, S14, S15: hold the evaluated view and its length through the loop;
@@ -441,7 +442,7 @@ func (b *builder) counted(s *syntax.ForStmt, start, limit *ir.Value, element fun
 	b.end(&ir.Branch{Cond: test, Then: body, Else: done})
 
 	parent := b.loop
-	current := &loop{done: done}
+	current := &loop{done: done, taskDepth: len(b.tasks)}
 	b.loop = current
 	b.current = body
 	b.bind(s.Binding, element(index), s.Binding.Sp)
@@ -473,7 +474,7 @@ func (b *builder) whileStmt(s *syntax.WhileStmt) {
 	b.end(&ir.Branch{Cond: cond, Then: body, Else: done})
 
 	parent := b.loop
-	b.loop = &loop{step: head, done: done}
+	b.loop = &loop{step: head, done: done, taskDepth: len(b.tasks)}
 	b.current = body
 	b.stmts(s.Body)
 	if b.live() {
@@ -488,6 +489,7 @@ func (b *builder) breakLoop(site source.Span) {
 		b.unsupported(site, "break outside a loop")
 		return
 	}
+	b.finishTasks(b.loop.taskDepth, site)
 	b.end(&ir.Jump{To: b.loop.done})
 }
 
@@ -499,5 +501,6 @@ func (b *builder) continueLoop(site source.Span) {
 	if b.loop.step == nil {
 		b.loop.step = b.block()
 	}
+	b.finishTasks(b.loop.taskDepth, site)
 	b.end(&ir.Jump{To: b.loop.step})
 }

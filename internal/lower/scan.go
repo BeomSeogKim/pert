@@ -56,6 +56,18 @@ func (b *builder) scan(node any) {
 		b.scan(n.Iter)
 		b.scan(n.End)
 		b.scan(n.Body)
+	case *syntax.SplitStmt:
+		b.scan(n.Place)
+		b.scan(n.Index)
+		b.scan(n.Body)
+		b.scan(n.Else)
+	case *syntax.SpawnStmt:
+		b.scan(n.Scope)
+		for _, arg := range n.Args {
+			b.scan(arg.X)
+		}
+		b.scan(n.Body)
+		b.scan(n.Else)
 	case *syntax.WhileStmt:
 		b.scan(n.Cond)
 		b.scan(n.Body)

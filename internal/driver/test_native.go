@@ -23,6 +23,7 @@ import (
 	"pert/internal/plan"
 	"pert/internal/result"
 	"pert/internal/syntax"
+	"pert/internal/types"
 )
 
 // testRun builds and runs the selected tests of one target.
@@ -61,8 +62,8 @@ func (t *testRun) execute() ([]testItem, any) {
 		switch {
 		case tc.kind == "compile_fixture":
 			items = append(items, t.unavailableItem(tc, "compile fixtures are not run in stage 0"))
-		case len(tc.fn.Params) != 0:
-			// A9, A27: test grants are not supported in stage 0.
+		case len(tc.fn.Params) != 0 && t.threadTestGrant(tc) == nil:
+			// A9, A27: the native runner supplies only Threads.
 			items = append(items, t.unavailableItem(tc, "a @test with parameters is not supported in stage 0"))
 		default:
 			cases = append(cases, tc)
@@ -233,11 +234,13 @@ func (t *testRun) build(cases []testCase) string {
 func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 	selected := make(map[*syntax.FnDecl]bool)
 	symbols := make(map[string]string)
+	grants := make(map[string]*types.Named)
 	seen := make(map[*check.Module]bool)
 	var modules []*check.Module
 	for i, tc := range cases {
 		selected[tc.fn] = true
 		symbols[tc.id] = fmt.Sprintf("__pert_test_%d", i)
+		grants[tc.id] = t.threadTestGrant(tc)
 		for _, m := range productModules(tc.module) {
 			if !seen[m] {
 				seen[m] = true
@@ -256,16 +259,22 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 			return "", "", err
 		}
 		for _, fn := range lowered.Funcs {
+			entry := fn
 			if symbol, ok := symbols[fn.Name]; ok {
-				fn.Exported = symbol
+				if grant := grants[fn.Name]; grant != nil {
+					entry = threadTestEntry(fn, symbol, grant)
+					native.Funcs = append(native.Funcs, entry)
+				} else {
+					fn.Exported = symbol
+				}
 			}
-			if fn.Exported == "" {
+			if entry.Exported == "" {
 				continue
 			}
-			if exports[fn.Exported] {
-				return "", "", fmt.Errorf("duplicate external definition %q", fn.Exported)
+			if exports[entry.Exported] {
+				return "", "", fmt.Errorf("duplicate external definition %q", entry.Exported)
 			}
-			exports[fn.Exported] = true
+			exports[entry.Exported] = true
 		}
 		native.Funcs = append(native.Funcs, lowered.Funcs...)
 	}
@@ -426,4 +435,42 @@ func llvmText(s string) string {
 		}
 	}
 	return out.String()
+}
+
+// A9, A27, H20: the runner issues a Threads grant only to a test that
+// declares it. Its native representation is an opaque empty value.
+func (t *testRun) threadTestGrant(tc testCase) *types.Named {
+	if len(tc.fn.Params) != 1 {
+		return nil
+	}
+	typ := t.program.Info.TypeOf[tc.fn.Params[0].Type]
+	if optional, ok := typ.(*types.Option); ok {
+		typ = optional.Elem
+	}
+	if named, ok := typ.(*types.Named); ok && named.Obj.Decl == nil && named.Obj.Name == "Threads" {
+		return named
+	}
+	return nil
+}
+
+func threadTestEntry(test *ir.Func, symbol string, grant *types.Named) *ir.Func {
+	value := &ir.Value{Type: grant}
+	block := &ir.Block{Ops: []*ir.Op{{Kind: ir.MakeStruct, Result: value}}, Term: &ir.Return{}}
+	entry := &ir.Func{Name: symbol, Exported: symbol, Result: types.Typ[types.Unit], Blocks: []*ir.Block{block}}
+	arg := value
+	switch typ := test.Params[0].Type.(type) {
+	case *types.RawPtr: // A27: a write parameter receives stable runner storage.
+		slot := &ir.Slot{Name: "threads", Type: grant}
+		entry.Slots = []*ir.Slot{slot}
+		arg = &ir.Value{ID: 1, Type: typ}
+		block.Ops = append(block.Ops,
+			&ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{value}},
+			&ir.Op{Kind: ir.SlotAddr, Slot: slot, Result: arg},
+		)
+	case *types.Option:
+		arg = &ir.Value{ID: 1, Type: typ}
+		block.Ops = append(block.Ops, &ir.Op{Kind: ir.MakeVariant, Variant: 1, Args: []*ir.Value{value}, Result: arg})
+	}
+	block.Ops = append(block.Ops, &ir.Op{Kind: ir.Call, Callee: test.Name, Args: []*ir.Value{arg}})
+	return entry
 }

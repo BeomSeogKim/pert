@@ -143,9 +143,11 @@ func intrinsicNoalloc(name string) noallocStatus {
 	case "assert", "assert_eq", "unreachable":
 		// E10: they only compare and trap; see the note above.
 		return noallocVerified
-	case "drop", "thread::join": // proof: implementation unavailable
+	case "drop", "thread::join": // the native adapter or cleanup cost is unproven
 		return noallocUnknown
-	case "alloc_bytes", "copy_bytes", "thread::spawn": // alloc: outside the stage-0 subset
+	case "thread::spawn": // H18: reserving a thread may allocate.
+		return noallocMayAllocate
+	case "alloc_bytes", "copy_bytes": // alloc: outside the stage-0 subset
 		return noallocUnknown
 	default:
 		return noallocUnknown

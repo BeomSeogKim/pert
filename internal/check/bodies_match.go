@@ -12,6 +12,7 @@ import (
 // S12, S16, S17: type the patterns before checking the arm bindings.
 func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	subject := c.expr(e.Subject, nil)
+	c.acceptJoinedResult(e.Subject)
 	p := newBodyPatterns(subject)
 	allEnd := len(e.Arms) != 0
 	for i, arm := range e.Arms {
@@ -26,6 +27,7 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 
 func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type) types.Type {
 	subject := c.expr(e.Subject, nil)
+	c.acceptJoinedResult(e.Subject)
 	p := newBodyPatterns(subject)
 	arms := make([]syntax.Expr, 0, len(e.Arms))
 	for i, arm := range e.Arms {

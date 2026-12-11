@@ -171,6 +171,7 @@ type builder struct {
 	bindings  map[check.Object]binding
 	addressed map[check.Object]bool
 	loop      *loop
+	tasks     []threadContext
 	err       error
 }
 
@@ -202,6 +203,9 @@ func (b *builder) block(params ...types.Type) *ir.Block {
 }
 
 func (b *builder) end(term ir.Term) {
+	if _, returning := term.(*ir.Return); returning {
+		b.finishTasks(0, b.fn.Span)
+	}
 	b.current.Term = term
 	b.current = nil
 }
