@@ -170,6 +170,125 @@ compiler keeps track of that, as the next section shows. `@noalloc` asks the
 compiler to verify that `decode` never allocates; the query in section 9
 shows the verdict.
 
+### Constants in static storage
+
+A constant of array or struct type lives in static storage for the whole
+program, so a view of it can be returned (`from static`), and `len` and an
+element selection can be used in other constants. A constant that a `match`
+tests selects its arm at compile time, so a function whose selected arm
+returns needs no return after the `match`. Checked: this block is appended
+to the end of `examples/decoder/src/frame.pert` in a copy of the example (it
+starts at line 147):
+
+```pert
+const KINDS: [u8; 3] = [1, 2, 3];
+
+const KIND_COUNT: usize = len(KINDS);
+
+const LAST_KIND: u8 = KINDS[2];
+
+fn known_kinds() -> View<Bytes> from static {
+    return KINDS[..];
+}
+
+const MODE: u8 = 2;
+
+fn mode_width() -> u8 {
+    match MODE {
+        1 => {
+            return 8;
+        },
+        2 => {
+            return 16;
+        },
+        _ => {}
+    }
+}
+
+@test
+fn the_table_lives_in_static_storage() {
+    assert_eq(KIND_COUNT, 3usize);
+    assert_eq(LAST_KIND, 3u8);
+    let v = known_kinds();
+    assert_eq(len(v), 3usize);
+    assert_eq(v[1], 2u8);
+    assert_eq(mode_width(), 16u8);
+}
+```
+
+`pert fmt --check` accepts it, and `pert check` and `pert test` end with
+`satisfied` and `passed`:
+
+```text
+result 1.1 check satisfied
+result 1.1 test passed
+```
+
+The test is `decoder::frame::the_table_lives_in_static_storage`. Change
+`MODE` to `3` and no arm of the `match` returns, so `mode_width` has a path
+without a return. `pert check` ends with `violated`, and its diagnostic is:
+
+```text
+diag	code="FLOW.0001"	targets=["aarch64-apple-darwin"]	at="decoder/src/frame.pert:169:1"	span=["decoder/src/frame.pert",3683,3684]	msg="non-unit function has a path without a return"	id=["occ:sha256:bc8e7987bd5dbd8cd45019f2297e62f84a3777f23ff040e1a4047d8527de20ce"]
+```
+
+The constant `target::os` is one of these constants, and the plan can name
+several targets. Whether a function can complete normally is decided for
+each of them. Checked: this function is appended to the end of
+`examples/ring/src/ring.pert` in a copy of the example (it starts at line
+111):
+
+```pert
+fn page_size() -> u32 {
+    if target::os == target::Os::Macos {
+        return 16384;
+    }
+}
+```
+
+With the one target of the example plan, `aarch64-apple-darwin`, `pert check`
+ends with `satisfied`: on that target the `if` always returns. Now list a
+second target in the plan, copied from the first, and write the lock again
+with `pert plan --write-lock`:
+
+```json
+  "targets": [
+    { "id": "aarch64-apple-darwin", "min_os": "13.0" },
+    { "id": "x86_64-unknown-linux-gnu", "min_os": "5.15" }
+  ],
+```
+
+On Linux the condition is false and the function ends without a value. The
+diagnostic names the target:
+
+```text
+diag	code="FLOW.0001"	targets=["x86_64-unknown-linux-gnu"]	at="ring/src/ring.pert:115:1"	span=["ring/src/ring.pert",2472,2473]	msg="non-unit function has a path without a return"	id=["occ:sha256:a3761d87ef98d23fba570d34a97d4a4394a15ac390261d677945f1e933cf1d2f"]
+```
+
+(Stage 0 checks the Linux target and does not build it.)
+
+### A slice is not a place
+
+A slice or a view is read through, not assigned to. Checked: this function
+is appended to the end of `examples/ring/src/ring.pert` in a copy of the
+example (it starts at line 111):
+
+```pert
+fn reset(r: write Ring, zeros: read Slice<u32>) {
+    r.items[..] = zeros;
+}
+```
+
+`pert check` ends with `violated`, and its only diagnostic is:
+
+```text
+diag	code="TYPE.0028"	targets=["aarch64-apple-darwin"]	at="ring/src/ring.pert:112:5"	span=["ring/src/ring.pert",2433,2444]	msg="cannot assign to a place of slice type Slice<u32>"	id=["occ:sha256:8e8195c968c21e0790388f287fa641b54c4733865c3fed8e7e9cf6ba86b2ddca"]
+```
+
+To write all the elements, call `fill(write r.items[..], 0)` and drop the
+`zeros` parameter; then `pert check` ends with `satisfied`. Assigning to one
+element, `r.items[i] = v`, is unchanged.
+
 ## 4. Ownership and loans
 
 Two rules do most of the work. A value that owns something (a `Buffer`, for
@@ -251,6 +370,54 @@ fn use_after_move(a: read Allocator) -> Result<u32, AllocError> {
 diag	code="OWN.0002"	targets=["aarch64-apple-darwin"]	at="buffer/src/text.pert:127:24"	span=["buffer/src/text.pert",3536,3537]	msg="b was moved and has not been reinitialized"	id=["occ:sha256:d9d54dbaeee5372c4ebefa0ad5162b4a4f2731b57bf7536c7981eb513378b995"]
 ```
 
+### A loop over a temporary
+
+A `for` loop can run over the array that a call returns, also when the
+elements own something. Checked: this block is appended to the end of
+`examples/buffer/src/text.pert` in a copy of the example (it starts at line
+124):
+
+```pert
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+
+fn two(a: read Allocator) -> [Buffer; 2] {
+    return [make(a, 65), make(a, 66)];
+}
+
+fn total(a: read Allocator) -> u32 {
+    var sum: u32 = 0;
+    for b in two(a) {
+        sum += checksum(b);
+    }
+    return sum;
+}
+
+@test
+fn the_loop_sums_both_buffers(a: read Allocator) {
+    assert_eq(total(a), 131u32);
+}
+```
+
+`pert check` ends with `satisfied` and `pert test` with `passed`; the new
+test is `buffer::text::the_loop_sums_both_buffers`. The array that `two`
+returns belongs to the loop, and the compiler releases it once, when the
+loop ends, however the loop is left (`break`, `return` and `?` included). The
+query from section 9 lists that release:
+
+```sh
+pert query releases buffer::text::total | grep ^row | cut -f4,6
+```
+
+```text
+span=["buffer/src/text.pert",3729,3730]	data={"implicit":true,"type":"[Buffer; 2]"}
+span=["buffer/src/text.pert",3616,3748]	data={"evidence_class":"static_estimate","implicit_release_sites":1}
+```
+
+The first row is the closing brace of the `for`, the one release site, of a
+`[Buffer; 2]`.
+
 ## 5. Result and `?`
 
 Errors are values. A function that can fail returns `Result<T, E>`, and `?`
@@ -288,6 +455,38 @@ diag	code="RESULT.0001"	targets=["aarch64-apple-darwin"]	at="decoder/src/frame.p
 (The same run also reports `NAME.0009`, a `report` that `r` is unused. Match
 the result, or discard it on purpose with `_ = ...;`, as `examples/ring`
 does with the `bool` that `push` returns.)
+
+### A Result from another thread
+
+`thread::join` returns the worker's result. When that result is a `Result`,
+the obligation to look at it travels with the value: it can be bound, passed
+on, returned, or matched later, and a path that drops it is `RESULT.0001`.
+Checked: this block is appended to the end of `examples/threads/src/split.pert`
+in a copy of the example (it starts at line 70):
+
+```pert
+fn small_sum(s: read Slice<u32>) -> Result<u32, bool> {
+    let total = sum(s);
+    if total > 100 {
+        return Err(false);
+    }
+    return Ok(total);
+}
+
+@test
+fn a_joined_result_is_matched_later(threads: read Threads) {
+    let a: [u32; 3] = [4, 5, 6];
+    thread::spawn(threads, small_sum(a[..])) as task {
+        let r = thread::join(move(task));
+        assert_eq(match move(r) { Ok(n) => n, Err(_) => 0u32 }, 15u32);
+    } else (_) {
+        assert(false);
+    }
+}
+```
+
+`pert check` ends with `satisfied` and `pert test` with `passed`, and the
+test list now includes `threads::split::a_joined_result_is_matched_later`.
 
 ## 6. Trusted code and the C boundary
 
@@ -437,8 +636,10 @@ cannot drift from the compiler.
 ## 9. Asking the compiler: `pert query`
 
 `pert query KIND SELECTOR` answers a question about the package from the
-compiler's own facts, in the same record format. Stage 0 answers ten kinds
-with rows (README, "Commands"); the selector is a declaration or module ID.
+compiler's own facts, in the same record format. Stage 0 answers fourteen of
+the sixteen kinds with rows (README, "Commands"; `std` only when the
+toolchain carries its catalog); the selector is a declaration or module ID,
+or a position.
 
 Which cleanups did the compiler put in `combined_checksum`? In an
 unmodified copy of `examples/buffer`:
@@ -481,9 +682,9 @@ id="callback::entry"	data={"unique_sites":2,"unknown_foreign_bodies":1}
 One trusted function and one foreign call inside it; the promise written in
 `@trusted(...)` is listed beside the site. [`docs/site-identity.md`](site-identity.md)
 describes these rows. The other kinds with rows are `symbol-at`, `definition`,
-`callers`, `callee-at`, `facts` and `parameter-authority`, and `test-ids`,
-which takes no selector and lists the IDs `pert test` accepts. In the
-decoder copy:
+`callers`, `callee-at`, `facts` and `parameter-authority`, the four kinds
+described below, and `test-ids`, which takes no selector and lists the IDs
+`pert test` accepts. In the decoder copy:
 
 ```sh
 pert query test-ids | grep ^row | cut -f3
@@ -514,10 +715,63 @@ result 1.1 query absent
 end	complete=false	errors=0	reports=0	omitted=0
 ```
 
-`type-at` reads the checked type at a position. `ir` and `asm` take a
-function ID and show its pre-optimization IR and native disassembly,
-respectively, when the toolchain can produce them. `std` looks up a
-qualified name in the pinned standard-library catalog, when installed.
+`type-at` reads the checked type at a position, given as a path, the
+digest of that file and a byte offset. Offset 1318 of `src/frame.pert`
+lies inside the name `payload_len` in `let n = payload_len(src, limit)?;`.
+In the decoder copy:
+
+```sh
+digest=sha256:$(shasum -a 256 src/frame.pert | cut -d' ' -f1)
+pert query type-at --path decoder/src/frame.pert --digest "$digest" --offset 1318 | grep ^row | cut -f3,6
+```
+
+```text
+id="decoder::frame::payload_len"	data={"type":"fn(read Bytes, u32) -> Result<u32, FrameError>"}
+```
+
+`ir` takes a function ID and shows its typed IR before optimization. The
+row carries the whole function as JSON; the operations of the first blocks
+of `decode` are:
+
+```sh
+pert query ir decoder::frame::decode | grep ^row | cut -f6 | grep -oE '"op":"[a-z_]+"' | head -6
+```
+
+```text
+"op":"call"
+"op":"variant_tag"
+"op":"switch"
+"op":"variant_payload"
+"op":"const"
+"op":"intrinsic"
+```
+
+`asm` takes a function ID too. It builds a private object for the selected
+configuration and disassembles the function from it, on arm64 macOS; the
+instructions are in the row, and the row names the stage and the symbol:
+
+```sh
+pert query asm decoder::frame::decode | grep ^row | cut -f6 | grep -oE '"(stage|symbol|address_space)":"[^"]*"'
+```
+
+```text
+"address_space":"object_text"
+"stage":"object_disassembly"
+"symbol":"_decoder::frame::decode"
+```
+
+`std` looks up a qualified name in the pinned standard-library catalog of
+the toolchain. The milestone toolchain has none, so the answer is
+`unavailable`:
+
+```sh
+pert query std decoder::frame::decode | head -1
+```
+
+```text
+result 1.1 query unavailable
+```
+
 The kinds are defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
 
 ## 10. Running and measuring: `pert run` and `pert bench`

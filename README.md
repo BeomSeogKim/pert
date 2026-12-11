@@ -10,9 +10,11 @@ agents write most production code. It is free and open source.
 Stage 0. A first compiler, written in Go, lives in this repository
 (`cmd/pert`, `internal/...`). It checks a package against the language
 rules and the project's own rules, formats sources, builds a static library
-for arm64 macOS, and runs a package's `@test` functions natively. It covers
-only part of the language; see [What stage 0 supports](#what-stage-0-supports)
-and [What stage 0 does not do yet](#what-stage-0-does-not-do-yet).
+for arm64 macOS, runs a package's `@test` functions natively, and runs an
+executable product and measures declared benchmarks (`pert run`,
+`pert bench`). It covers only part of the language; see
+[What stage 0 supports](#what-stage-0-supports) and
+[What stage 0 does not do yet](#what-stage-0-does-not-do-yet).
 
 The specification in [`spec/`](spec/README.md) is a draft: its chapters are
 written and checked against one another, and the points that are still open
@@ -262,20 +264,33 @@ are the evidence for each item.
   slices, views, structs (named-field construction), enums whose variants
   carry several payloads, `Option` and `Result`, `@repr(C)` structs, and the
   layout queries `sizeof`, `alignof` and `offsetof`.
+- **Constants.** A constant of array or struct type lives in static storage,
+  so a view of it, written `View<Bytes> from static`, stays valid after the
+  function that formed it returns. `len` and element selection work in
+  constant expressions, and a constant that depends on the target is
+  evaluated for the target being built.
 - **Control flow.** `if`, `match` (with shared arms such as
   `E::A(x) | E::B(x)`, and integer, `char`, `bool` and unit patterns),
   `while`, `break`, `continue`, and `for` over ranges, slices, views, and
-  arrays held in a binding, a parameter or a constant (an array reached
-  through a field or an element is not supported yet; see below). The `?`
-  operator propagates a `Result`.
+  arrays: one held in a binding, a parameter or a constant, one reached from
+  those through a field or an element, and a temporary such as a call
+  result, also when its elements do not copy or need cleanup (each element
+  is released once, whichever way the loop ends). The subject of a `match`
+  may be a named or computed constant, which selects its arm. Whether a
+  function can complete normally is decided for each target of the plan: a
+  path that a target constant excludes does not count on that target. The
+  `?` operator propagates a `Result`.
 - **Places.** Assignment and compound assignment to a local, a field, an
-  element or a projection of them.
+  element or a projection of them. A destination of slice type, such as
+  `a[..]`, is rejected with `TYPE.0028`; `fill` and element assignment are
+  the ways to write through a slice.
 - **Ownership.** Explicit moves (`move(x)`), parameter modes (`read`, `write`), views with
   origins and live loans, and implicit cleanup of cleanup-bearing values at
   the end of their scope (spec O34).
 - **Function values.** `fn` values, indirect calls and C callback pointers.
-- **Threads.** Scoped `thread::spawn` and `thread::join`, and `split_write`
-  (spec chapter 07).
+- **Threads.** Scoped `thread::spawn` and `thread::join`, with a joined
+  `Result` bound, passed, returned, propagated or matched later, and
+  `split_write`, also over a local array of views (spec chapter 07).
 - **C ABI.** `extern(C)` declarations checked against the pinned binding
   catalogs of the toolchain, `@export` functions, and `@repr(C)` structs passed
   by value and by pointer. See [`docs/target-files.md`](docs/target-files.md).
@@ -288,6 +303,14 @@ are the evidence for each item.
 - **Build and test.** A `static_library` for `aarch64-apple-darwin`, and
   `pert test` on the same target. Linux and Windows targets are checked
   and not built (spec G3).
+- **Run and measure.** `pert run` links and starts an `executable` product,
+  and `pert bench` measures the declared benchmarks, also against a second
+  package or configuration, on arm64 macOS
+  ([`examples/wordcount`](examples/wordcount/README.md)).
+- **Queries.** Besides the declaration queries, `pert query` answers
+  `type-at`, `ir` (the pre-optimization typed IR of a function), `asm` (the
+  disassembly of a function's query object) and `std` (with a pinned
+  catalog).
 - **Reference interpreter.** An executable model of the typed IR for the
   milestone subset, compared with native runs
   ([`docs/reference-interpreter.md`](docs/reference-interpreter.md)).
@@ -299,9 +322,10 @@ are the evidence for each item.
 - **Language.** The checker reports `TOOL.0015` for constructs that the
   specification defines and stage 0 does not support yet. The message names
   the construct. Known cases, each with a test in `internal/check`:
-  - iteration over an array reached through a field or an element
-    (`for x in p.a`, `for x in m[0]`), or over an array temporary whose
-    elements do not copy (`TestIterationDiagnostics`);
+  - iteration over a field or an element of a temporary whose elements
+    need cleanup or hold a `Result` (`for x in g(move(b)).a` where `.a`
+    is `[Buffer; 1]`, `TestIterationDiagnostics`); the temporary itself,
+    such as `for b in g(move(b))`, is supported;
   - a value whose `Result` obligations stage 0 cannot know, such as the
     result of a call that returns `Option<Result<..>>`, in three cases:
     projecting a field or element of a fresh temporary of that kind
@@ -311,25 +335,24 @@ are the evidence for each item.
     (`TestTryOwnership`); and a store into a field whose pending `Result`
     became unknown through a `write` borrow of that field
     (`TestOwnershipUses`);
-  - assignment to a whole-array place such as `a[..] = a[..]`;
-  - a `write` parameter whose type holds a view, and a `split_write` of
-    elements that hold views;
-  - a thread worker argument or result of type `AtomicU32`, or one that
-    nests a `Result` obligation, and a `Result` from `thread::join` that is
-    kept in a binding and matched later (returning it, matching it
-    exhaustively on the spot and `?` are supported);
+  - a `write` parameter whose type holds a view
+    (`internal/check/write_params_test.go`);
   - a function value that stands for a function with a caller obligation
-    (`@unsafe_call`), a `@test` function or a bare built-in, and a
-    `@noalloc` contract inferred for or proved through an indirect call;
+    (`@unsafe_call`) or a bare built-in, and a `@noalloc` contract
+    inferred for or proved through an indirect call
+    (`internal/check/indirect_calls_test.go`);
   - array lengths and enum discriminants that use a layout query or a
     target constant (`sizeof(u32)`, `target::os`);
+  - a constant expression that applies a scalar intrinsic such as
+    `wrapping_add`, or float arithmetic
+    (`internal/check/bodies_const_forms_test.go`);
   - intrinsics outside the supported set, such as `atomic_u32`.
 
   The list is not complete. The step that lowers a checked package to IR has
-  limits of its own: it rejects, for example, returning a view of an array
-  field or element of a by-value `read` parameter, which the checker
-  accepts (`internal/lower`, `TestReturnedViewOfByValueParameter`). Such a
-  case stops `pert build` with `build_failed` and `TARGET.0007`.
+  limits of its own: it rejects, for example, a call to an `@test` function
+  from code that is not a test, which the checker accepts
+  (`internal/lower`, `TestLowerTestCall`). Such a case stops `pert build`
+  with `build_failed` and `TARGET.0007`.
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails
   with `TARGET.0006`. The Linux and Windows signature catalogs of the example
@@ -372,10 +395,7 @@ obligations, each with the answer the specification gives. A cell where
 stage 0 differs from the specification is listed in
 `internal/check/testdata/ownership_oracle_known.txt`. That list may only
 shrink: a fixed cell is removed from it, and a new entry is never added to
-let a regression pass. Its cells are known gaps too, for example a
-constant `never` arm that is rejected with `FLOW.0001`, and a nested
-field or element store beside a sibling's pending `Result` that is
-rejected with `RESULT.0001`.
+let a regression pass. The list is empty today.
 The latency benchmark is off by default and is described in
 [`docs/latency.md`](docs/latency.md).
 
