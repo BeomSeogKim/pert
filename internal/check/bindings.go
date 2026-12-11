@@ -38,10 +38,15 @@ func Bindings(prog *Program, target plan.Target, signatures map[string]targetfil
 				binding, pinned := signatures[symbol]
 				var code, msg string
 				if pinned {
-					n := abiNormalizer{bits: d.PointerBits, active: make(map[*types.TypeName]bool)}
+					n := abiNormalizer{bits: d.PointerBits, active: make(map[*types.TypeName]bool), dependent: new(bool)}
 					params, result, normalized := n.function(fn.Type)
 					switch {
+					case !normalized && *n.dependent:
+						// D6: a @repr(C) struct of the signature has a field
+						// without a C layout, reported there as TYPE.0011.
 					case !normalized:
+						// Guard: A19 rejects every other form (ABI.0001) before
+						// G11 compares the signature.
 						code, msg = UnsupportedCode, fmt.Sprintf("cannot normalize the C signature of extern %q", symbol)
 					case binding.CallingConvention != d.CallingConvention ||
 						!slices.Equal(binding.Params, params) || binding.Result != result:
@@ -69,6 +74,9 @@ func Bindings(prog *Program, target plan.Target, signatures map[string]targetfil
 type abiNormalizer struct {
 	bits   int
 	active map[*types.TypeName]bool
+	// dependent records a failure inside a @repr(C) struct whose field has
+	// no C layout, which T16 reports as TYPE.0011 (T150).
+	dependent *bool
 }
 
 func (n abiNormalizer) function(f *types.Func) ([]string, string, bool) {
@@ -122,6 +130,9 @@ func (n abiNormalizer) typ(t types.Type, result bool) string {
 		for _, field := range t.Obj.Fields {
 			f := n.typ(field.Type, false)
 			if f == "" {
+				if n.dependent != nil {
+					*n.dependent = true
+				}
 				return ""
 			}
 			fields = append(fields, f)

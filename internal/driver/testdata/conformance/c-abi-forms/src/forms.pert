@@ -1,0 +1,185 @@
+// T150 (T133 #7), A19, A23, T16, Y11, G11: C forms beyond the c-abi
+// fixture, both ways across the C boundary of aarch64-apple-darwin:
+// extended small integers, pointer-width integers, a four-float HFA, a
+// five-float struct passed indirectly, a mixed float struct, a one-byte
+// struct, a struct holding an array of structs, a callback pointer
+// returned from C and a callback taking and returning structs.
+@repr(C)
+struct Quad {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32
+}
+
+@repr(C)
+struct Five {
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32
+}
+
+@repr(C)
+struct MixF {
+    a: f32,
+    b: f64
+}
+
+@repr(C)
+struct One {
+    a: u8
+}
+
+@repr(C)
+struct Pair {
+    a: u32,
+    b: u32
+}
+
+@repr(C)
+struct Wrap {
+    p: [Pair; 2],
+    tag: u8
+}
+
+// C calls Pert.
+@export("p_small_ints")
+fn small_ints(a: u8, b: i8, c: u16, d: i16) -> i32 {
+    return convert<i32>(a) * 1000000 + convert<i32>(b) * 10000 + convert<i32>(c) - convert<i32>(d);
+}
+
+@export("p_neg8")
+fn neg8(x: i8) -> i8 {
+    return wrapping_neg(x);
+}
+
+@export("p_inc16")
+fn inc16(x: u16) -> u16 {
+    return wrapping_add(x, 1);
+}
+
+@export("p_sizes")
+fn sizes(a: usize, b: isize) -> isize {
+    return b - 1 + convert<isize>(low_bits<u32>(a));
+}
+
+@export("p_quad")
+fn quad(q: Quad) -> Quad {
+    return Quad(a: q.d, b: q.c, c: q.b, d: q.a);
+}
+
+@export("p_five")
+fn five(f: Five) -> Five {
+    return Five(a: f.e, b: f.d, c: f.c, d: f.b, e: f.a + 0.5);
+}
+
+@export("p_mixf")
+fn mixf(m: MixF) -> MixF {
+    return MixF(a: m.a * 2.0, b: m.b + 0.25);
+}
+
+@export("p_one")
+fn one(o: One) -> One {
+    return One(a: o.a ^ 0xff);
+}
+
+@export("p_wrap")
+fn wrap(w: Wrap) -> Wrap {
+    return Wrap(p: [Pair(a: w.p[1].b, b: w.p[1].a), Pair(a: w.p[0].b, b: w.p[0].a)], tag: w.tag + 1);
+}
+
+// Pert calls C with the same forms.
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_small_ints") fn c_small_ints(a: u8, b: i8, c: u16, d: i16) -> i16;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_neg8") fn c_neg8(x: i8) -> i8;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_sizes") fn c_sizes(a: usize, b: isize) -> usize;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_quad") fn c_quad(q: Quad, m: MixF) -> MixF;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_five") fn c_five(f: Five) -> Five;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_one") fn c_one(o: One) -> One;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_wrap") fn c_wrap(w: Wrap) -> Wrap;
+
+@unsafe_call("none")
+@authority(none)
+extern(C, "c_callback") fn c_callback() -> extern(C) fn(u32) -> u32;
+
+@unsafe_call("cb is a C function of this type")
+@authority(none)
+extern(C, "c_struct_callback") fn c_struct_callback(cb: extern(C) fn(Pair, Quad) -> Five, p: Pair) -> Five;
+
+@trusted("c_small_ints has no precondition")
+@export("p_via_small_ints")
+fn via_small_ints(a: u8, b: i8, c: u16, d: i16) -> i16 {
+    return c_small_ints(a, b, c, d);
+}
+
+@trusted("c_neg8 has no precondition")
+@export("p_via_neg8")
+fn via_neg8(x: i8) -> i8 {
+    return c_neg8(x);
+}
+
+@trusted("c_sizes has no precondition")
+@export("p_via_sizes")
+fn via_sizes(a: usize, b: isize) -> usize {
+    return c_sizes(a, b);
+}
+
+@trusted("c_quad has no precondition")
+@export("p_via_quad")
+fn via_quad(q: Quad, m: MixF) -> MixF {
+    return c_quad(move(q), move(m));
+}
+
+@trusted("c_five has no precondition")
+@export("p_via_five")
+fn via_five(f: Five) -> Five {
+    return c_five(move(f));
+}
+
+@trusted("c_one has no precondition")
+@export("p_via_one")
+fn via_one(o: One) -> One {
+    return c_one(move(o));
+}
+
+@trusted("c_wrap has no precondition")
+@export("p_via_wrap")
+fn via_wrap(w: Wrap) -> Wrap {
+    return c_wrap(move(w));
+}
+
+// A callback pointer that C returns, called from Pert.
+@trusted("c_callback returns a C function of this type")
+@export("p_via_callback")
+fn via_callback(x: u32) -> u32 {
+    let cb = c_callback();
+    return cb(x) + 1;
+}
+
+// A callback taking and returning structs, which C calls.
+@trusted("cb is a C function of this type")
+@export("p_via_struct_callback")
+fn via_struct_callback(cb: extern(C) fn(Pair, Quad) -> Five, p: Pair) -> Five {
+    return c_struct_callback(cb, move(p));
+}
