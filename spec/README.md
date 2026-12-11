@@ -103,8 +103,9 @@ reproduce it; this draft contains none.
   section "Terms whose meaning the rules do not yet fix" of
   [00-terms.md](00-terms.md). Until each is settled, "a term is defined
   before a rule uses it" does not hold for it.
-- I20 names "the deterministic milestone subset" of the typed IR; no rule
-  enumerates the operations of that subset.
+- I24 enumerates the required deterministic operations for I20. The
+  declaration and binding of foreign-operation replacements in differential
+  fixtures remain open.
 - The minimum deployments of G2 are proposals. No compatibility is claimed
   before they are confirmed against real SDKs, runners at the floor and C
   fixtures.
@@ -117,7 +118,6 @@ reproduce it; this draft contains none.
 - The numeric defaults of J11 and J14 are binding as defaults; no rule claims
   that they are optimal, and nothing has been measured.
 - These need an implementation and are not part of this draft: a golden
-  corpus for the parser and the formatter, the limits within which a
-  semantic site identifier is stable, the format of a binding file (G11) and
-  of a target descriptor (G12), and machine-readable schema files for the
-  plan and the lock.
+  corpus for the parser and the formatter, the format of a binding file
+  (G11) and of a target descriptor (G12), and machine-readable schema files
+  for the plan and the lock.

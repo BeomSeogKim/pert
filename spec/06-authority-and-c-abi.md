@@ -104,6 +104,19 @@ operations and the boundary with C.
   operation and foreign call site with its kind, stable source identity,
   obligations and assumed contracts, and counts unique sites and unknown
   foreign bodies separately.
+- **A32.** The site ID is `OWNER trusted_fn` for a trusted declaration
+  with declaration ID `OWNER` and `OWNER KIND #INDEX` for a primitive
+  unchecked operation or foreign call site whose enclosing function has
+  declaration ID `OWNER`, where declaration IDs follow D23, `KIND` is
+  the P11 trust kind, and `INDEX` is the zero-based decimal index without
+  leading zeroes in the source order of the distinct sites of that owner
+  and kind classified by checking at least one declared target of the
+  resolved plan in the query configuration (D18, G9, G10, P11), counting
+  each J33 site span once within that owner and kind and ordering by
+  increasing start offset and then decreasing end offset (D3).
+- **A33.** The trusted-sites query reports the site ID as unavailable and
+  marks its collection incomplete when the checking evidence cannot
+  establish the identity of a reported site (D20, D21, P24, V24).
 
 ## C ABI and products
 

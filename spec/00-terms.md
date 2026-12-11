@@ -16,6 +16,9 @@ chapter, and assumed vocabulary.
   for truncated and oversized inputs; it requires native linking, C-harness and
   execution evidence on `aarch64-apple-darwin`, and each further native target
   earns those claims independently. (G3, B5, I20, K25)
+- **Deterministic milestone subset** — The typed operations and boundary
+  values for which I20 requires reference execution on
+  `aarch64-apple-darwin`, as enumerated by I24. (G3, I20, I24)
 
 ## Source and names
 
@@ -447,6 +450,9 @@ chapter, and assumed vocabulary.
 - **Trusted site** — A trusted site is a trusted declaration, primitive
   unchecked operation or foreign call site for which the query gives the kind,
   stable source identity, obligations and assumed contracts. (A17, D19, P11)
+- **Site ID** — The stable source identity of a trusted site is its owner
+  and kind, with an index for a primitive unchecked operation or foreign
+  call site. (A17, A32, A33)
 - **Trust assumption** — A declared basis such as `@assume_noalloc` on a
   foreign function contributes a named assumption to dependent proofs. (A15,
   C4, C8, C9, I11)
@@ -732,15 +738,13 @@ decide what the rules leave undecided.
 - **Validity of foreign value representations** — Trusted operations must
   preserve value validity, but the rules do not give a universal test for
   arbitrary foreign bit patterns as values of every type. (A19, A20, I10, I13)
-- **Stable source identity of a trusted site** — The trusted-site query
-  requires a stable identity, but the rules do not specify an individual site
-  identity across edits comparable to the specified ID of a policy witness.
-  (A17, J32, J33)
-- **Deterministic milestone subset** — The operations included in the subset
-  that the reference interpreter must execute are not enumerated. (I20)
-- **Foreign-operation test double** — I20 requires a declared replacement or an
-  unavailable result, but the differential fixture that binds a replacement and
-  the means of replaying it are unspecified. (I20)
+- **Foreign-operation test double** — I20 requires a declared
+  replacement or an unavailable result for an unsupported foreign
+  operation, and the rules leave open how a differential fixture
+  declares and binds the replacement for the reference and native
+  executions and supplies or replays its typed results, effects on
+  corresponding live regions, ordered effects and cleanup. (I20, I22,
+  I23)
 - **binding file** — The plan names such files and the lock pins them; their
   contents are not specified. (G11, J9, J16, J19)
 

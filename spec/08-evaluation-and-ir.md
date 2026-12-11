@@ -102,6 +102,39 @@ representation and what optimization may assume.
   choices; recursion has no guaranteed depth; stack exhaustion is the host
   failure of E14.
 
+## Deterministic milestone operation table
+
+- **I24.** On `aarch64-apple-darwin` the reference execution required by
+  I20 covers a fixture with boundary and block parameter values of the
+  types in this table whose execution on its explicit inputs reaches
+  only the typed operations, places and control transfers in this
+  table, including those reached through direct calls and subject to
+  the foreign-operation requirement of I20.
+  The types listed in the table have no implicit cleanup under O34, and a
+  differential fixture compares foreign cleanup observations in execution
+  order with the other effects, including when the reference interpreter
+  uses a declared replacement (I14, I20).
+- **I25.** If the reference interpreter lacks support for an operation
+  reached in a fixture, the run yields unavailable at that operation
+  and retains the observations already made (I14, I20).
+
+A byte view in the table is a `View<Bytes>` or a `View<[u8; N]>` (T10,
+T12). A borrowed `read Bytes` parameter carries the same bounded byte
+sequence. Byte reads in the table use initialized byte storage supplied
+by the fixture or constructed from an array. A fixture uses separate
+storage for pointer-valued cells and for bytes to be read.
+
+| Area | Required typed forms |
+| --- | --- |
+| Values and literals | Values of the T1 integer types, `bool`, `()`, fieldless enums, `[u8; N]`, borrowed `Bytes`, byte views, `RawPtr<u8>`, `RawPtr<usize>` and `RawPtr<RawPtr<u8>>`, and `Option` and `Result` over the listed value types, recursively. Literal operations for the T1 integer types, `bool` and `()`. |
+| Variants | Construct and test the tag of a fieldless enum, `Option` or `Result`, and access the payload of the active variant if it has one. |
+| Integer operations | Ordinary addition, subtraction, multiplication, signed negation, division and remainder (E16, E18), and equality, inequality and ordered comparisons on operands of the same T1 type. Equality and inequality also apply to `bool` and to values of the same fieldless enum type. |
+| Integer intrinsics | T5 integer `convert`, the E17 checked, wrapping and saturating forms of addition, subtraction, multiplication and signed negation, and E19 `checked_div` and `checked_rem`. |
+| Byte arrays and views | Construct byte arrays, store whole byte arrays in local array slots, form byte views of those slots, take the length of byte arrays and byte views or borrowed `Bytes`, index a byte view or borrowed `Bytes` with a `usize`, and apply `checked_slice` to a byte view or borrowed `Bytes` using two `usize` bounds (T13, B7). Apply `load_be` for the fixed-width integer types of T1 to the byte sequence accepted by B11. |
+| Trusted adapter operations | `raw_read_bytes` from a byte pointer and `usize` length, `raw_data` from a byte view, and `raw_store` of a `usize` or `RawPtr<u8>` into an aligned cell of that type, under B9 and I10. |
+| Assertions | `assert` on `bool`, and `assert_eq` on operands in the equality forms above (X6). |
+| Calls and control | Direct calls over the listed types, including direct external calls under I20, block transfers with typed arguments, Boolean branches, switches on integer or Boolean values including lowered variant tags, typed returns and explicit language traps. |
+
 ## Maintenance of this specification (informative)
 - **F16.** I14 and I15 are reopened if a matched-safety comparison with Rust
   isolates a loss beyond the preregistered equivalence margin that is caused by
