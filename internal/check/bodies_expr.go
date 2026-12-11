@@ -94,7 +94,6 @@ func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
 		operandContext = c.tryOperandContext(e.X, want, result.Err)
 	}
 	operand := c.expr(e.X, operandContext)
-	c.acceptJoinedResult(e.X)
 	if operand == invalid || c.result == invalid {
 		return invalid
 	}

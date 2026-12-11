@@ -12,7 +12,6 @@ import (
 func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	subject := c.expr(e.Subject, nil)
 	c.noteConstantBool(e.Subject)
-	c.acceptJoinedResult(e.Subject)
 	p := newBodyPatterns(subject)
 	allEnd := len(e.Arms) != 0
 	key := matchKey(c.info, e.Subject)
@@ -32,7 +31,6 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type) types.Type {
 	subject := c.expr(e.Subject, nil)
 	c.noteConstantBool(e.Subject)
-	c.acceptJoinedResult(e.Subject)
 	p := newBodyPatterns(subject)
 	arms := make([]syntax.Expr, 0, len(e.Arms))
 	for i, arm := range e.Arms {

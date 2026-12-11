@@ -242,3 +242,23 @@ func TestIntrinsicRowsOperandDomains(t *testing.T) {
 		}
 	}
 }
+
+// T124: lowering's checked_enum and equal_elements refusals are guards.
+// Every form that would reach them is rejected here, before lowering:
+// checked_enum needs a user enum with evaluated @repr discriminants (K5,
+// T21, T36) and equal_elements two sequences of one equality element
+// type (K8).
+func TestLoweringIntrinsicGuardsUnreachable(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"fn f(x: u8) -> Option<AllocError> { return checked_enum<AllocError>(x); }", "TYPE.0005"},
+		{"fn f(x: u8) -> Option<target::Os> { return checked_enum<target::Os>(x); }", "TYPE.0005"},
+		{"enum E { A, B } fn f(x: u8) -> Option<E> { return checked_enum<E>(x); }", "TYPE.0005"},
+		{"@repr(u8) enum E { A = 1u16 } fn f(x: u8) -> Option<E> { return checked_enum<E>(x); }", "TYPE.0001"},
+		{"fn f(a: u8, b: u8) -> bool { return equal_elements(a, b); }", "TYPE.0027"},
+		{"fn f(a: read [u8; 2], b: read Bytes) -> bool { return equal_elements(a, b); }", "TYPE.0009"},
+	} {
+		if got := oracleVerdict(observeOracle(t, oracleRow{source: tc.src})); got != tc.want {
+			t.Errorf("%q: got %s, want %s", tc.src, got, tc.want)
+		}
+	}
+}

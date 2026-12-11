@@ -56,6 +56,8 @@ func viewElem(t types.Type) types.Type {
 func (b *builder) equalElements(vals []*ir.Value, site source.Span) *ir.Value {
 	elem := viewElem(vals[0].Type)
 	if elem == nil {
+		// Guard: check requires two sequences (K8,
+		// TestLoweringIntrinsicGuardsUnreachable).
 		b.unsupported(site, "equal_elements on %s", vals[0].Type)
 		return nil
 	}
@@ -104,6 +106,8 @@ func (b *builder) checkedEnum(x *ir.Value, enum, t types.Type, site source.Span)
 		decl, _ = named.Obj.Decl.(*syntax.EnumDecl)
 	}
 	if decl == nil {
+		// Guard: check requires a user @repr enum (K5,
+		// TestLoweringIntrinsicGuardsUnreachable).
 		b.unsupported(site, "checked_enum to %s", enum)
 		return nil
 	}
@@ -114,6 +118,7 @@ func (b *builder) checkedEnum(x *ir.Value, enum, t types.Type, site source.Span)
 		// T21, I19: DeclTypes evaluated every discriminant.
 		n := b.info.Discriminants[v]
 		if n == nil {
+			// Guard: a discriminant that failed evaluation is a check error.
 			b.unsupported(site, "checked_enum to %s without evaluated discriminants", enum)
 			return nil
 		}

@@ -128,10 +128,11 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 			fn f(t: Threads) -> Result<u8, bool> {
 				thread::spawn(t, w()) as task { return thread::join(move(task)); } else (_) { return Err(true); }
 			}`, ""},
-		{"indirect worker result handling is unavailable", `fn w() -> Result<u8, bool> { return Ok(1); }
+		// T124, H5, E4, E5: a bound joined Result is matched like any pending Result.
+		{"indirect worker result handling", `fn w() -> Result<u8, bool> { return Ok(1); }
 			fn f(t: Threads) { thread::spawn(t, w()) as task { let pending = thread::join(move(task)); match pending {
 				Ok(_) => {}, Err(_) => {}
-			} } else (_) {} }`, "TOOL.0015"},
+			} } else (_) {} }`, ""},
 		{"worker result handling obligation", `fn w() -> Result<u8, bool> { return Ok(1); }
 			fn f(t: Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, "RESULT.0001"},
 		// T102, I5: a worker's read loan from an earlier argument is live

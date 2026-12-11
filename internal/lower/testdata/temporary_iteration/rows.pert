@@ -1,0 +1,13 @@
+// S14, O18: an array temporary whose elements do not copy is traversed in
+// place; the loop variable is its element, on every exit edge.
+struct Cell { a: [u8; 2] }
+fn mk(k: u8) -> [Cell; 3] { return [Cell(a: [k, 1u8]), Cell(a: [k + 1u8, 2u8]), Cell(a: [k + 2u8, 3u8])]; }
+fn fail(x: u8) -> Result<u8, u8> { if x > 20u8 { return Err(x); } return Ok(x); }
+
+@export("p_sum") fn sum() -> u32 { var n = 0u32; for item in mk(10u8) { n += convert<u32>(item.a[0usize]) * convert<u32>(item.a[1usize]); } return n; }
+@export("p_break") fn stop() -> u8 { var n = 0u8; for item in mk(10u8) { if item.a[1usize] == 2u8 { n = item.a[0usize]; break; } } return n; }
+@export("p_continue") fn skip() -> u8 { var n = 0u8; for item in mk(10u8) { if item.a[1usize] == 2u8 { continue; } n += item.a[0usize]; } return n; }
+@export("p_return") fn early() -> u8 { for item in mk(10u8) { if item.a[1usize] == 3u8 { return item.a[0usize]; } } return 0u8; }
+fn propagate(k: u8) -> Result<u8, u8> { var n = 0u8; for item in mk(k) { n += fail(item.a[0usize])?; } return Ok(n); }
+@export("p_propagate") fn propagated(k: u8) -> u8 { return match propagate(k) { Ok(n) => n, Err(e) => e + 100u8 }; }
+@export("p_view") fn view() -> u8 { var n = 0u8; for item in mk(1u8) { let v = item.a[..]; n += v[0usize] * v[1usize]; } return n; }

@@ -477,6 +477,8 @@ func (b *builder) construct(e *syntax.CallExpr, t types.Type) *ir.Value {
 
 func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t types.Type, site source.Span) *ir.Value {
 	if !loweredIntrinsics[name] {
+		// Guard: loweredIntrinsics lists every name check's intrinsicArity
+		// accepts (T124 compared the two lists); check rejects the rest.
 		b.unsupported(site, "intrinsic %s", name)
 		return nil
 	}

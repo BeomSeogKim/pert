@@ -207,22 +207,9 @@ func (c *bodyChecker) joinTask(e *syntax.CallExpr, drop bool) types.Type {
 	c.calleeType(e.Fun, &types.Func{Params: []types.Param{{Type: task}}, Result: result})
 	c.calleeType(e.Args[0].X, task)
 	c.calleeType(move.Place, task)
-	if _, pending := result.(*types.Result); pending {
-		if c.pendingJoins == nil {
-			c.pendingJoins = make(map[*syntax.CallExpr]bool)
-		}
-		c.pendingJoins[e] = true
-	}
+	// H5, E4, E5: the joined Result is a fresh pending Result, whose
+	// obligation the ownership walker follows like any call's.
 	return result
-}
-
-// H5, E2, E4-E5: direct return, exhaustive match and propagation
-// transfer or discharge the obligation. Indirect obligation flow needs
-// the full Result analysis.
-func (c *bodyChecker) acceptJoinedResult(e syntax.Expr) {
-	if join, ok := ungroupOwnership(e).(*syntax.CallExpr); ok {
-		delete(c.pendingJoins, join)
-	}
 }
 
 // H7-H12 classify these types, but their obligation analysis, native

@@ -395,5 +395,41 @@ func oracleSeeds() []oracleRow {
 		"fn f() -> u8 { if sizeof(usize) == 8usize { return 1u8; } }")
 	add("T122-completion-unknown", "binding", "if", "return", plain, ordinary, "G31,S11",
 		"fn f(flag: bool) -> u8 { if (target::os == target::Os::Macos) && flag { return 1u8; } }", "FLOW.0001")
+	// T124, H5, E4, E5: a joined Result is a fresh pending Result; any
+	// position that transfers or discharges it accepts, and one that
+	// abandons it is RESULT.0001.
+	const joined = "fn worker() -> Result<u8, u8> { return Ok(4u8); } fn consume(r: Result<u8, u8>) -> u8 { return match move(r) { Ok(n) => n, Err(n) => n }; } "
+	spawned := func(result, body, failed string) string {
+		return joined + "fn f(t: read Threads) -> " + result + " { thread::spawn(t, worker()) as task { " + body + " } else (_) { " + failed + " } }"
+	}
+	for _, tc := range []struct {
+		name, result, body, failed string
+		codes                      []string
+	}{
+		{"let-match", "u8", "let r = thread::join(move(task)); return match move(r) { Ok(n) => n, Err(n) => n };", "return 0u8;", nil},
+		{"argument", "u8", "return consume(thread::join(move(task)));", "return 0u8;", nil},
+		{"let-return", "Result<u8, u8>", "let r = thread::join(move(task)); return move(r);", "return Err(0u8);", nil},
+		{"let-propagate", "Result<u8, u8>", "let r = thread::join(move(task)); let n = move(r)?; return Ok(n);", "return Err(0u8);", nil},
+		{"let-abandoned", "u8", "let r = thread::join(move(task)); return 0u8;", "return 0u8;", []string{"RESULT.0001"}},
+		{"option-abandoned", "u8", "let o = Some(thread::join(move(task))); return 0u8;", "return 0u8;", []string{"RESULT.0001"}},
+	} {
+		add("T124-joined-"+tc.name, "binding", "join", "return", result, ordinary, "H3,H5,E4,E5", spawned(tc.result, tc.body, tc.failed), tc.codes...)
+	}
+	// T124, S14, O18, O21: an array temporary whose elements do not copy
+	// is traversed in place; the loop variable is a loan of its element,
+	// so a view through it may not outlive the temporary (LOAN.0007).
+	const tempCells = "struct Cell { a: [u8; 2] } fn mk() -> [Cell; 2] { return [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8])]; } fn fail(x: u8) -> Result<u8, u8> { return Err(x); } "
+	for _, tc := range []struct{ name, edge, src string }{
+		{"sum", next, "fn f() -> u8 { var n = 0u8; for item in mk() { n += item.a[1usize]; } return n; }"},
+		{"break", "break", "fn f() -> u8 { var n = 0u8; for item in mk() { n = item.a[0usize]; break; } return n; }"},
+		{"continue", "continue", "fn f() -> u8 { var n = 0u8; for item in mk() { if item.a[0usize] == 1u8 { continue; } n = item.a[0usize]; } return n; }"},
+		{"return", "return", "fn f() -> u8 { for item in mk() { if item.a[0usize] == 3u8 { return item.a[1usize]; } } return 0u8; }"},
+		{"propagate", "propagate", "fn f() -> Result<u8, u8> { var n = 0u8; for item in mk() { n = fail(item.a[0usize])?; } return Ok(n); }"},
+		{"view-inside", next, "fn f() -> u8 { var n = 0u8; for item in mk() { let v = item.a[..]; n += v[0usize]; } return n; }"},
+	} {
+		add("T124-temporary-iteration-"+tc.name, "fresh-temporary", "iteration", tc.edge, view, ordinary, "S14,O18,O21", tempCells+tc.src)
+	}
+	add("T124-temporary-iteration-view-escapes", "fresh-temporary", "iteration", "break", view, ordinary, "S14,O21",
+		tempCells+"fn f() -> u8 { let other = [9u8, 9u8]; var v = other[..]; for item in mk() { v = item.a[..]; break; } return v[0usize]; }", "LOAN.0007")
 	return rows
 }

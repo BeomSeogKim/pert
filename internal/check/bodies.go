@@ -63,7 +63,6 @@ type bodyChecker struct {
 	// expression that depends on the target (G31).
 	targetControl bool
 	trusted       bool // the body being checked is @trusted (A11)
-	pendingJoins  map[*syntax.CallExpr]bool
 	decl          bool // evaluating a declaration constant (declConst)
 }
 
@@ -95,10 +94,6 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		start := len(c.diagnostics[c.mod])
 		c.targetControl = false
 		ends := c.block(d.Body)
-		for join := range c.pendingJoins {
-			c.unsupported(join.Sp, "a joined Result outside direct return, exhaustive match or propagation")
-		}
-		clear(c.pendingJoins)
 		if !ends && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
 			sp := d.Body.Sp
 			sp.Start = sp.End - 1
@@ -238,7 +233,6 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		t := c.expr(s.Value, nil)
 		if _, ok := t.(*types.Result); ok {
 			c.report("RESULT.0001", bodySpan(s.Value), "a Result cannot be discarded")
-			c.acceptJoinedResult(s.Value)
 		}
 		return t == bodyNever
 	case *syntax.ExprStmt:
@@ -339,14 +333,16 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 		elem = t.Elem
 	case *types.Array:
 		// S14, Y23: a bare array place is traversed under a shared loan of
-		// its storage, as `a[..]` would lend it. Stage 0 lends a binding, a
-		// constant and a projection of a binding, and spills only a
-		// temporary that copies.
+		// its storage, as `a[..]` would lend it; a temporary is spilled and
+		// traversed in place, its elements lent to the loop variable.
 		switch {
 		case IterBorrows(c.info, s.Iter):
 			elem = t.Elem
-		case !bodyCopies(t.Elem):
-			c.unsupported(s.Sp, "iteration over an array temporary that does not copy")
+		case !bodyCopies(t.Elem) && (HasCleanup(t.Elem) || ownsResult(t.Elem)):
+			// A temporary whose elements need cleanup or hold a Result
+			// would need releasing at every loop exit; stage 0 lends a
+			// temporary only when its end releases nothing.
+			c.unsupported(s.Sp, "iteration over an array temporary whose elements need cleanup or hold a Result")
 		default:
 			elem = t.Elem
 		}
@@ -447,7 +443,6 @@ func (c *bodyChecker) returnValue(e syntax.Expr, sp source.Span) {
 	}
 	if e != nil {
 		c.expect(e, c.result, "TYPE.0001")
-		c.acceptJoinedResult(e)
 	} else {
 		c.require(c.result, bodyUnit, sp, "TYPE.0001")
 	}

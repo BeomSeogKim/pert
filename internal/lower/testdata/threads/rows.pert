@@ -127,3 +127,37 @@ fn split_control(reach: u8) -> u8 {
 	}
 	return buf[1];
 }
+
+// T124, H5, E4, E5: a joined Result bound, passed, returned or propagated.
+fn joined_let(t: read Threads) -> u8 {
+	thread::spawn(t, result_worker()) as task {
+		let r = thread::join(move(task));
+		return match move(r) { Ok(n) => n, Err(_) => 0u8 };
+	} else (_) { return 0u8; }
+}
+fn consume_joined(r: Result<u8, bool>) -> u8 { return match move(r) { Ok(n) => n, Err(_) => 0u8 }; }
+fn joined_argument(t: read Threads) -> u8 {
+	thread::spawn(t, result_worker()) as task {
+		return consume_joined(thread::join(move(task)));
+	} else (_) { return 0u8; }
+}
+fn joined_return(t: read Threads) -> Result<u8, bool> {
+	thread::spawn(t, result_worker()) as task {
+		let r = thread::join(move(task));
+		return move(r);
+	} else (_) { return Err(false); }
+}
+fn joined_propagate(t: read Threads) -> Result<u8, bool> {
+	thread::spawn(t, result_worker()) as task {
+		let r = thread::join(move(task));
+		let n = move(r)?;
+		return Ok(n + 1u8);
+	} else (_) { return Err(false); }
+}
+fn joined_all(t: read Threads) -> u32 {
+	let a = joined_let(t);
+	let b = joined_argument(t);
+	let c = match joined_return(t) { Ok(n) => n, Err(_) => 0u8 };
+	let d = match joined_propagate(t) { Ok(n) => n, Err(_) => 0u8 };
+	return convert<u32>(a) * 1000 + convert<u32>(b) * 100 + convert<u32>(c) * 10 + convert<u32>(d);
+}
