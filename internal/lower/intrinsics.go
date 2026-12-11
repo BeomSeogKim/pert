@@ -37,8 +37,8 @@ func atomicOperation(name string) bool {
 // constant check established for this target.
 func (b *builder) atomic(name string, args []*syntax.Arg, t types.Type, site source.Span) *ir.Value {
 	var cell *ir.Value
-	if b.cellPlace(args[0].X) {
-		cell = b.placeAddr(args[0].X, args[0].Sp)
+	if b.cellPlace(args[0].X) || conditionalArms(args[0].X) != nil {
+		cell = b.addrOf(args[0].X, args[0].Sp) // K17, O36 (T145)
 	} else if v := b.expr(args[0].X); b.live() {
 		slot := b.slot("", v, args[0].Sp)
 		cell = b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, &types.RawPtr{Elem: v.Type}, args[0].Sp)

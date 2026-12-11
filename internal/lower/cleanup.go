@@ -7,6 +7,7 @@ import (
 	"pert/internal/ir"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/types"
 )
 
 // O22, O24, I5: the checked edge lists live owners and abandoned
@@ -24,7 +25,7 @@ func (b *builder) cleanups(edge any) {
 		case site.Binding == nil && b.mixedFlags[ungroup(site.Value)] != nil:
 			// T142, O36, O37: release a conditional's value only on the
 			// paths where an owned arm made it.
-			value = b.temporaries[site.Value]
+			value = b.lentValue(site)
 			flag := b.emit(ir.Op{Kind: ir.Load, Slot: b.mixedFlags[ungroup(site.Value)]}, boolean, site.Span)
 			b.ifArms(flag, nil, func() *ir.Value {
 				b.release(value, site.Span)
@@ -32,7 +33,7 @@ func (b *builder) cleanups(edge any) {
 			}, func() *ir.Value { return nil })
 			continue
 		case site.Binding == nil:
-			value = b.temporaries[site.Value]
+			value = b.lentValue(site)
 		default:
 			local := b.bindings[b.info.Defs[site.Binding]]
 			value = local.value
@@ -83,4 +84,17 @@ func (b *builder) mixedFlag(e syntax.Expr, owned []syntax.Expr) *ir.Slot {
 func (b *builder) setFlag(slot *ir.Slot, value bool, e syntax.Expr) {
 	v := b.constant(boolean, strconv.FormatBool(value), check.ExprSpan(e))
 	b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{v}}, nil, check.ExprSpan(e))
+}
+
+// lentValue is the value a temporary cleanup releases: a conditional lent
+// by address is read through that address (T145).
+func (b *builder) lentValue(site check.Cleanup) *ir.Value {
+	value := b.temporaries[site.Value]
+	if value == nil || !b.addrArms[ungroup(site.Value)] {
+		return value
+	}
+	if _, lent := value.Type.(*types.RawPtr); !lent {
+		return value
+	}
+	return b.emit(ir.Op{Kind: ir.LoadAddr, Args: []*ir.Value{value}}, site.Type, site.Span)
 }

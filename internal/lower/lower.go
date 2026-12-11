@@ -233,11 +233,14 @@ type builder struct {
 	// of its owned arms, the slot recording that an owned arm made its
 	// value (T142).
 	mixedFlags map[syntax.Expr]*ir.Slot
-	addressed  map[check.Object]bool
-	loop       *loop
-	tasks      []threadContext
-	test       bool // the function is a @test (X1)
-	err        error
+	// addrArms holds the conditionals lent as places: their arms yield
+	// addresses (addrOf, O36, B-14, T145).
+	addrArms  map[syntax.Expr]bool
+	addressed map[check.Object]bool
+	loop      *loop
+	tasks     []threadContext
+	test      bool // the function is a @test (X1)
+	err       error
 }
 
 func (b *builder) excluded(arm any) bool {

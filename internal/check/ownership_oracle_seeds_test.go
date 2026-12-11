@@ -765,5 +765,20 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T143-function-value-"+tc.name, "function value", "indirect-call", tc.edge, view, ordinary, "T25,Y10,O19,A12,C4", fv+tc.src, tc.codes...)
 	}
+	// T145 (R13 1, 2), O36, O19, K17: a conditional of places lends the
+	// selected place; the view or cell loan it yields covers both arms.
+	const cp = "fn id(a: read [u8; 4]) -> View<Bytes> from a { return a[..]; } fn bump(c: read AtomicU32) { _ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); } "
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"view-sound", "fn f(k: bool) -> u8 { let x = [1u8, 2u8, 3u8, 4u8]; let y = [5u8, 6u8, 7u8, 8u8]; let v = id(if k { x } else { y }); return v[0usize]; }", nil},
+		{"view-write-after", "fn f(k: bool) -> u8 { var x = [1u8, 2u8, 3u8, 4u8]; let y = [5u8, 6u8, 7u8, 8u8]; let v = id(if k { x } else { y }); x[0usize] = 9u8; return v[0usize]; }", []string{"LOAN.0001"}},
+		{"view-dangling", "fn f(k: bool) -> u8 { let keep = [1u8, 2u8, 3u8, 4u8]; var v = id(keep); if k { let short = [5u8, 6u8, 7u8, 8u8]; v = id(if k { short } else { keep }); } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"cell-shared", "fn f(k: bool) -> u32 { let a = atomic_u32(0u32); let b = atomic_u32(1u32); bump(if k { a } else { b }); bump(match k { true => b, false => a }); return atomic_load(a, AtomicOrdering::SeqCst); }", nil},
+		{"cell-moved-after", "fn sink(c: AtomicU32) { _ = c; } fn f(k: bool) { let a = atomic_u32(0u32); let b = atomic_u32(1u32); bump(if k { a } else { b }); sink(move(a)); bump(b); }", nil},
+	} {
+		add("T145-conditional-place-"+tc.name, "conditional of places", "argument", next, view, ordinary, "O36,O19,K17,B-14", cp+tc.src, tc.codes...)
+	}
 	return rows
 }

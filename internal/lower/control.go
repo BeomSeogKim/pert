@@ -239,13 +239,22 @@ func (b *builder) ifExpr(e *syntax.IfExpr, t types.Type) *ir.Value {
 		return nil
 	}
 	if b.excluded(e.Then) {
-		return b.expr(e.Else)
+		return b.arm(e, e.Else)
 	}
 	if b.excluded(e.Else) {
-		return b.expr(e.Then)
+		return b.arm(e, e.Then)
 	}
-	return b.ifArms(cond, t, func() *ir.Value { return b.expr(e.Then) },
-		func() *ir.Value { return b.expr(e.Else) })
+	return b.ifArms(cond, t, func() *ir.Value { return b.arm(e, e.Then) },
+		func() *ir.Value { return b.arm(e, e.Else) })
+}
+
+// arm evaluates a value arm of the conditional e: its value, or, where e
+// is lent as a place, its address (addrOf, T145).
+func (b *builder) arm(e, value syntax.Expr) *ir.Value {
+	if b.addrArms[e] {
+		return b.addrOf(value, check.ExprSpan(value))
+	}
+	return b.expr(value)
 }
 
 // I2, I7, S12: only continuing arms connect to the join; a statement join
@@ -294,7 +303,7 @@ func (b *builder) matchExpr(e *syntax.MatchExpr, t types.Type) *ir.Value {
 		}
 		return e.Arms[i].Pats
 	}, func(i int) *ir.Value {
-		return b.expr(e.Arms[i].Value)
+		return b.arm(e, e.Arms[i].Value)
 	})
 }
 
@@ -458,7 +467,7 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 	// S14, O18, Y23: a bare array is traversed through a view of its
 	// storage: a binding's slot, the place a projection of a binding
 	// selects, or a spilled temporary; a bare slice is already a view.
-	projected := check.IterBorrows(b.info, s.Iter) && b.object(s.Iter) == nil
+	projected := (check.IterBorrows(b.info, s.Iter) || conditionalArms(s.Iter) != nil) && b.object(s.Iter) == nil
 	view := b.sequence(s.Iter, s.Sp, projected, nil)
 	if !b.live() {
 		return

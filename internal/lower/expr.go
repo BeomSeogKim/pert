@@ -31,6 +31,9 @@ func (b *builder) exprValue(e syntax.Expr) *ir.Value {
 		return nil
 	}
 	t := b.info.Types[e]
+	if b.addrArms[e] {
+		t = &types.RawPtr{Elem: t} // T145: a conditional lent as a place
+	}
 	switch e := e.(type) {
 	case *syntax.Lit:
 		return b.literal(e, t, false, e.Sp)
@@ -599,6 +602,8 @@ func (b *builder) placeAddr(e syntax.Expr, site source.Span) *ir.Value {
 	switch x := e.(type) {
 	case *syntax.ParenExpr:
 		return b.placeAddr(x.X, site)
+	case *syntax.IfExpr, *syntax.MatchExpr:
+		return b.addrOf(x, site) // O36 (T145): the selected arm's place
 	case *syntax.PathExpr:
 		slot := b.bindings[b.use(x.Path)].slot
 		if k, ok := b.use(x.Path).(*check.Const); ok && slot == nil {
@@ -714,8 +719,8 @@ func (b *builder) lentArguments(args []*syntax.Arg, f *types.Func) []*ir.Value {
 	for i, a := range args {
 		if !lentRead(f, i) {
 			vals = append(vals, b.arguments(args[i:i+1], false, nil)...)
-		} else if b.storagePlace(a.X) {
-			vals = append(vals, b.placeAddr(a.X, a.Sp))
+		} else if b.storagePlace(a.X) || conditionalArms(a.X) != nil {
+			vals = append(vals, b.addrOf(a.X, a.Sp)) // O36, I7, B-14 (T145)
 		} else {
 			v := b.expr(a.X)
 			if b.live() {
@@ -735,6 +740,8 @@ func (b *builder) lentArguments(args []*syntax.Arg, f *types.Func) []*ir.Value {
 // checked element of one.
 func (b *builder) storagePlace(e syntax.Expr) bool {
 	switch x := e.(type) {
+	case *syntax.IfExpr, *syntax.MatchExpr:
+		return true // O36 (T145): addrOf lends the selected arm's storage
 	case *syntax.ParenExpr:
 		return b.storagePlace(x.X)
 	case *syntax.PathExpr:
@@ -801,4 +808,28 @@ func (b *builder) largeRepeat(e syntax.Expr, slot *ir.Slot) *ir.Slot {
 // isFloat reports f32 or f64 (T3).
 func isFloat(t types.Type) bool {
 	return t == types.Typ[types.F32] || t == types.Typ[types.F64]
+}
+
+// addrOf is the address of the storage that lends e (O36, B-14, T145): a
+// place's own address; for a conditional, the address its selected arm
+// lends, joined across the arms; for any other value, a frame slot that
+// holds it.
+func (b *builder) addrOf(e syntax.Expr, site source.Span) *ir.Value {
+	x := ungroup(e)
+	if conditionalArms(x) != nil {
+		if b.addrArms == nil {
+			b.addrArms = make(map[syntax.Expr]bool)
+		}
+		b.addrArms[x] = true
+		return b.expr(x)
+	}
+	if b.cellPlace(x) {
+		return b.placeAddr(x, site)
+	}
+	v := b.expr(x)
+	if !b.live() {
+		return nil
+	}
+	slot := b.slot("", v, site)
+	return b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, &types.RawPtr{Elem: v.Type}, site)
 }

@@ -1,0 +1,45 @@
+// O36, K17, O19, B-14 (T145; R13 findings 1 and 2): a conditional whose
+// arms are places is lent as the address of the selected place, in every
+// context that lends one. Each cell row starts with a = 0 and b = 100,
+// adds 1 through the form and returns a * 1000 + b; each view row returns
+// a view through the form and reads it after a call that reuses the stack.
+
+struct C2 { h: AtomicU32, n: u8 }
+fn bump(c: read AtomicU32) { _ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }
+fn bumps(s: read C2) { _ = atomic_fetch_add(s.h, 1u32, AtomicOrdering::Relaxed); }
+fn ld(c: read AtomicU32) -> u64 { return convert<u64>(atomic_load(c, AtomicOrdering::Relaxed)); }
+
+@export("c_if") fn c_if(k: bool) -> u64 { let a = atomic_u32(0u32); let b = atomic_u32(100u32); _ = atomic_fetch_add(if k { a } else { b }, 1u32, AtomicOrdering::Relaxed); return ld(a) * 1000u64 + ld(b); }
+@export("c_match") fn c_match(k: u8) -> u64 { let a = atomic_u32(0u32); let b = atomic_u32(100u32); _ = atomic_fetch_add(match k { 0u8 => a, _ => b }, 1u32, AtomicOrdering::Relaxed); return ld(a) * 1000u64 + ld(b); }
+@export("c_mixed") fn c_mixed(k: bool) -> u64 { let a = atomic_u32(0u32); let r = atomic_fetch_add(if k { a } else { atomic_u32(7u32) }, 1u32, AtomicOrdering::Relaxed); return convert<u64>(r) * 1000u64 + ld(a); }
+@export("c_user") fn c_user(k: bool) -> u64 { let a = atomic_u32(0u32); let b = atomic_u32(100u32); bump(if k { a } else { b }); return ld(a) * 1000u64 + ld(b); }
+@export("c_value") fn c_value(k: bool) -> u64 { let a = atomic_u32(0u32); let b = atomic_u32(100u32); let f: fn(read AtomicU32) = bump; f(if k { a } else { b }); return ld(a) * 1000u64 + ld(b); }
+@export("c_struct") fn c_struct(k: bool) -> u64 { let a = C2(h: atomic_u32(0u32), n: 1u8); let b = C2(h: atomic_u32(100u32), n: 2u8); bumps(if k { a } else { b }); return ld(a.h) * 1000u64 + ld(b.h); }
+@export("c_field") fn c_field(k: bool) -> u64 { let a = C2(h: atomic_u32(0u32), n: 1u8); let b = atomic_u32(100u32); bump(if k { a.h } else { b }); return ld(a.h) * 1000u64 + ld(b); }
+@export("c_projected") fn c_projected(k: bool) -> u64 { let a = C2(h: atomic_u32(0u32), n: 1u8); let b = C2(h: atomic_u32(100u32), n: 2u8); bump((if k { a } else { b }).h); return ld(a.h) * 1000u64 + ld(b.h); }
+@export("c_index") fn c_index(k: bool) -> u64 { let a = [atomic_u32(0u32), atomic_u32(0u32)]; let b = [atomic_u32(100u32), atomic_u32(100u32)]; bump((if k { a } else { b })[1usize]); return ld(a[1usize]) * 1000u64 + ld(b[1usize]); }
+@export("c_iter") fn c_iter(k: bool) -> u64 { let a = [atomic_u32(0u32), atomic_u32(0u32)]; let b = [atomic_u32(100u32), atomic_u32(100u32)]; for c in if k { a } else { b } { bump(c); } return ld(a[1usize]) * 1000u64 + ld(b[1usize]); }
+@export("c_elif") fn c_elif(k: u8) -> u64 { let a = atomic_u32(0u32); let b = atomic_u32(100u32); bump(if k == 0u8 { a } else if k == 1u8 { b } else { a }); return ld(a) * 1000u64 + ld(b); }
+
+// H9: a worker reads the selected cell itself.
+fn spawned(t: read Threads, k: bool) -> u64 {
+	let a = atomic_u32(0u32);
+	let b = atomic_u32(100u32);
+	thread::spawn(t, bump(if k { a } else { b })) as task { thread::join(move(task)); } else (_) { return 0u64; }
+	return ld(a) * 1000u64 + ld(b);
+}
+
+struct P { x: [u8; 4], y: [u8; 4] }
+struct Q { x: [[u8; 4]; 2], y: [[u8; 4]; 2] }
+fn id(a: read [u8; 4]) -> View<Bytes> from a { return a[..]; }
+fn pick(k: bool, p: read P) -> View<Bytes> from p { return id(if k { p.x } else { p.y }); }
+fn pickm(k: u8, p: read P) -> View<Bytes> from p { return id(match k { 0u8 => p.x, _ => p.y }); }
+fn pickfor(k: bool, q: read Q) -> View<Bytes> from q { for r in if k { q.x } else { q.y } { return r[..]; } return q.x[0usize][..]; }
+fn slice(k: bool, p: read P) -> Option<View<Bytes>> from p { return checked_slice(if k { p.x } else { p.y }, 1usize, 3usize); }
+fn noise(n: u64) -> u64 { let z = [n, n + 1u64, n + 2u64, n + 3u64, n + 4u64, n + 5u64, n + 6u64, n + 7u64]; var t = 0u64; for e in z { t += e; } return t; }
+fn digits(v: View<Bytes>) -> u64 { var t = 0u64; for b in v { t = t * 10u64 + convert<u64>(b); } return t; }
+@export("v_if") fn v_if(k: bool) -> u64 { let p = P(x: [1u8, 2u8, 3u8, 4u8], y: [5u8, 6u8, 7u8, 8u8]); let v = pick(k, p); _ = noise(77u64); return digits(v); }
+@export("v_match") fn v_match(k: u8) -> u64 { let p = P(x: [1u8, 2u8, 3u8, 4u8], y: [5u8, 6u8, 7u8, 8u8]); let v = pickm(k, p); _ = noise(77u64); return digits(v); }
+@export("v_for") fn v_for(k: bool) -> u64 { let q = Q(x: [[1u8, 2u8, 3u8, 4u8], [5u8, 6u8, 7u8, 8u8]], y: [[9u8, 9u8, 9u8, 9u8], [8u8, 8u8, 8u8, 8u8]]); let v = pickfor(k, q); _ = noise(77u64); return digits(v); }
+@export("v_local") fn v_local(k: bool) -> u64 { let x = [1u8, 2u8, 3u8, 4u8]; let y = [5u8, 6u8, 7u8, 8u8]; let v = id(if k { x } else { y }); _ = noise(77u64); return digits(v); }
+@export("v_slice") fn v_slice(k: bool) -> u64 { let p = P(x: [1u8, 2u8, 3u8, 4u8], y: [5u8, 6u8, 7u8, 8u8]); let o = slice(k, p); _ = noise(77u64); return match o { Some(v) => digits(v), None => 0u64 }; }

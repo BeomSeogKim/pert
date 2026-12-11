@@ -14,6 +14,25 @@ func (b *builder) address(e syntax.Expr) {
 	case *check.Local, *check.Param:
 		b.addressed[obj] = true
 	}
+	for _, arm := range conditionalArms(e) {
+		b.address(arm) // O36 (T145): the selected arm's place is lent
+	}
+}
+
+// conditionalArms are the value arms of a conditional expression e, nil
+// for any other expression.
+func conditionalArms(e syntax.Expr) []syntax.Expr {
+	switch x := ungroup(e).(type) {
+	case *syntax.IfExpr:
+		return []syntax.Expr{x.Then, x.Else}
+	case *syntax.MatchExpr:
+		arms := make([]syntax.Expr, len(x.Arms))
+		for i, arm := range x.Arms {
+			arms[i] = arm.Value
+		}
+		return arms
+	}
+	return nil
 }
 
 // O18, Y23: a borrowed field or element place needs the storage of the
@@ -40,6 +59,14 @@ func (b *builder) addressRoot(e syntax.Expr) {
 			switch obj := b.use(x.Path).(type) {
 			case *check.Local, *check.Param:
 				b.addressed[obj] = true
+			}
+			return
+		case *syntax.IfExpr, *syntax.MatchExpr:
+			// O36 (T145): each arm that is a place lends its storage.
+			for _, arm := range conditionalArms(x) {
+				if arm != nil {
+					b.addressRoot(arm)
+				}
 			}
 			return
 		default:
@@ -86,7 +113,7 @@ func (b *builder) scan(node any) {
 			}
 		}
 	case *syntax.ForStmt:
-		if n.End == nil && check.IterBorrows(b.info, n.Iter) && b.object(n.Iter) == nil {
+		if n.End == nil && (check.IterBorrows(b.info, n.Iter) || conditionalArms(n.Iter) != nil) && b.object(n.Iter) == nil {
 			// S14, O18, Y23: the loop lends the storage of a projected
 			// array place.
 			b.addressRoot(n.Iter)
