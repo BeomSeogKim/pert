@@ -123,6 +123,28 @@ func TestLoansSoundness(t *testing.T) {
 			"fn f(o: Option<View<Bytes>>) -> usize { let p = move(o); return match p { Some(v) => len(v), None => 0 }; }", nil},
 		{"pass a parameter holding a view by value",
 			h + "fn g(s: H) -> usize { return len(s.v); } fn f(p: H) -> usize { return g(move(p)); }", nil},
+		// S14: iteration holds a shared loan of the traversed storage
+		// through loop exit, whichever exit the body takes.
+		{"write before break under an iteration loan",
+			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; break; } }",
+			[]string{"LOAN.0001"}},
+		{"write before return under an iteration loan",
+			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; return; } }",
+			[]string{"LOAN.0001"}},
+		{"write under the iteration loan of a writable slice",
+			"fn f(a: write Bytes) { for b in a { _ = b; a[0] = 0; } }",
+			[]string{"LOAN.0001"}},
+		{"write after the iteration loan ends",
+			"fn f(a: write Bytes) { var c: [u8; 1] = [1]; for b in c { _ = b; break; } c[0] = 2; for b in a { _ = b; } a[0] = 0; }",
+			nil},
+
+		// I6: the RHS cannot move the reserved destination.
+		{"RHS moves the reserved destination",
+			"fn identity(b: Buffer) -> Buffer { return move(b); } fn f(b: Buffer) -> Buffer { var x = move(b); x = identity(move(x)); return move(x); }",
+			[]string{"LOAN.0009"}},
+		{"RHS moves another binding into the destination",
+			"fn identity(b: Buffer) -> Buffer { return move(b); } fn f(b: Buffer, c: Buffer) -> Buffer { var x = move(b); drop(move(x)); x = identity(move(c)); return move(x); }",
+			nil},
 		{"view of a moved by-value array parameter",
 			"fn eat(b: [u8; 1]) { _ = b; } fn f(a: [u8; 1]) -> usize { let v = a[..]; eat(move(a)); return len(v); }",
 			[]string{"LOAN.0007"}},

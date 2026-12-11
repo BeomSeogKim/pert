@@ -40,6 +40,8 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 		{"missing worker argument", work + `fn f(t: Threads) { thread::spawn(t, work()) as _ {} else (_) {} }`, "THREAD.0001"},
 		{"thread confined nested field", `struct S { clock: Clock } fn w(s: S) { _ = s; }
 			fn f(t: Threads, s: S) { thread::spawn(t, w(move(s))) as _ {} else (_) {} }`, "THREAD.0004"},
+		{"confined later variant payload", `enum Message { Info(u8, Clock) } fn consume(m: Message) { _ = m; }
+			fn f(t: read Threads, c: Clock) { let m = Message::Info(1, move(c)); thread::spawn(t, consume(move(m))) as _ {} else (_) {} }`, "THREAD.0004"}, // H7, F4
 		{"failed reservation preserves an owned argument", `struct Input { n: u8 } fn w(s: Input) { _ = s; }
 			fn f(t: Threads, s: Input) { thread::spawn(t, w(move(s))) as _ {} else (_) { w(move(s)); } }`, ""},
 		{"successful dispatch moves the owned argument", `struct Input { n: u8 } fn w(s: Input) { _ = s; }

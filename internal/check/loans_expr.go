@@ -97,7 +97,7 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 			c.arm(pats, subject, arm.Sp, func() { c.copyExpr(out, arm.Value, placeOnly) })
 		})
 	case *syntax.ArmReturn:
-		c.returnValue(e.Value)
+		c.returnValue(e.Value, e.Sp)
 	case *syntax.ArmBreak:
 		c.loopExit(e.Sp, false)
 	case *syntax.ArmContinue:

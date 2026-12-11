@@ -53,7 +53,10 @@ func TestTryOwnership(t *testing.T) {
 		{"unselected arm cannot abandon live Result", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { let x = match true { true => 1u8, false => move(s)? }; match r { Ok(_) => {}, Err(_) => {} } match s { Ok(_) => {}, Err(_) => {} } return Ok(x); }`, nil},
 		{"owned named match discharges before propagation", `fn f(r: Result<u8, bool>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) => {}, Err(_) => {} } return Ok(move(s)?); }`, nil},
 		{"owned shared arm discharges before its body", `fn f(r: Result<u8, u8>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) | Err(_) => { return Ok(move(s)?); } } }`, nil},
-		{"matched outer Result can still have a nested obligation", `fn f(r: Result<Result<u8, bool>, bool>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) => {}, Err(_) => {} } return Ok(move(s)?); }`, []string{UnsupportedCode}},
+		// E5: the nested obligation is also unresolved at the normal exit.
+		{"matched outer Result can still have a nested obligation", `fn f(r: Result<Result<u8, bool>, bool>, s: Result<u8, bool>) -> Result<u8, bool> { match r { Ok(_) => {}, Err(_) => {} } return Ok(move(s)?); }`, []string{UnsupportedCode, UnsupportedCode}},
+		// E5, F4: a pending Result in a later payload is still pending.
+		{"later variant payload", `enum E { Pair(u8, Result<u8, u8>) } fn g() -> Result<u8, u8> { return Ok(1); } fn f() -> Result<E, u8> { let x = E::Pair(0, Ok(1)); _ = g()?; return Ok(move(x)); }`, []string{"RESULT.0001"}},
 		{"earlier array element", `fn g() -> Result<u8, bool> { return Ok(1); } fn f(s: Result<u8, bool>) -> Result<[Result<u8, bool>; 2], bool> { return Ok([g(), Ok(move(s)?)]); }`, []string{"RESULT.0001"}},
 		{"earlier struct field", `struct Pair { r: Result<u8, bool>, x: u8 } fn g() -> Result<u8, bool> { return Ok(1); } fn f(s: Result<u8, bool>) -> Result<Pair, bool> { return Ok(Pair(r: g(), x: move(s)?)); }`, []string{"RESULT.0001"}},
 		{"implicit cleanup on error edge", `fn f(b: Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, nil},

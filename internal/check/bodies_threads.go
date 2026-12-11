@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"strconv"
 
 	"pert/internal/syntax"
 	"pert/internal/types"
@@ -146,8 +147,13 @@ func firstThreadComponent(t types.Type, shared bool, active map[*types.TypeName]
 			}
 		}
 		for _, variant := range t.Obj.Variants {
-			if bad := firstThreadComponent(variant.Payload, shared, active); bad != "" {
-				return variant.Name + "." + bad
+			for j, payload := range variant.Payloads { // H7, F4: every payload
+				if bad := firstThreadComponent(payload, shared, active); bad != "" {
+					if len(variant.Payloads) > 1 {
+						return variant.Name + "." + strconv.Itoa(j) + "." + bad
+					}
+					return variant.Name + "." + bad
+				}
 			}
 		}
 	case nil:

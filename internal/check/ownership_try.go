@@ -154,6 +154,9 @@ func (c *ownershipChecker) argumentResult(e syntax.Expr) argumentResult {
 		for _, arm := range e.Arms {
 			if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(pat syntax.Pattern) bool { return matchPatternKey(pat, key) })) {
 				result = max(result, c.argumentResult(arm.Value))
+				if key != "" {
+					break // S16: only the first matching arm is selected.
+				}
 			}
 		}
 		return result
@@ -169,10 +172,12 @@ func (c *ownershipChecker) argumentResult(e syntax.Expr) argumentResult {
 			if _, outer := c.info.Types[e].(*types.Result); outer {
 				return pendingArgumentResult
 			}
-			if len(e.Args) != 0 {
-				return c.argumentResult(e.Args[0].X)
+			// E4, F4: fold the obligations of every payload.
+			var result argumentResult
+			for _, arg := range e.Args {
+				result = max(result, c.argumentResult(arg.X))
 			}
-			return noArgumentResult
+			return result
 		case *TypeObj:
 			var result argumentResult
 			for _, field := range e.Fields {

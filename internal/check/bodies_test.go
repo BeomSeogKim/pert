@@ -120,6 +120,7 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"result compared as a temporary", "fn f(v: Result<u8, bool>) -> bool { return Ok(1u8) == v; }", "RESULT.0001"},
 		{"result call compared", "fn g() -> Result<u8, bool> { return Ok(1); } fn f(v: Result<u8, bool>) -> bool { return v != g(); }", "RESULT.0001"},
 		{"result in an aggregate compared", "fn f(v: Option<Result<u8, bool>>) -> bool { return v == Some(Ok(1u8)); }", "RESULT.0001"},
+		{"result in a later payload compared", "enum E { Pair(u8, Result<u8, u8>) } fn f(v: read E) -> bool { return v == E::Pair(1, Ok(1)); }", "RESULT.0001"}, // E28, F4
 		{"variant without a result compared", "fn f(v: Option<Result<u8, bool>>) -> bool { return v == None; }", ""},
 		{"result moved into a comparison", "fn f(v: Result<u8, bool>, w: Result<u8, bool>) -> bool { return move(v) == w; }", "RESULT.0001"},
 		{"result assert_eq on a temporary", "fn f(v: Result<u8, bool>) { assert_eq(v, Err(true)); }", "RESULT.0001"},

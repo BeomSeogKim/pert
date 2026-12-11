@@ -123,6 +123,9 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 			arm := e.Arms[i]
 			if !c.armExcluded(arm) {
 				c.matchArm(e.Subject, arm.Pats, borrowed, arm.Sp, func() { c.expr(arm.Value, use) })
+				if matchShadowed(matchKey(c.info, e.Subject), i, func(j int) []syntax.Pattern { return e.Arms[j].Pats }) {
+					c.state = nil
+				}
 			}
 			return arm.Sp
 		})
@@ -344,6 +347,9 @@ func (c *ownershipChecker) place(e syntax.Expr, use ownershipUse) {
 		obj := c.placeObject(e)
 		if use != ownershipMove {
 			c.report("OWN.0001", bodySpan(e), "a named value of a moving type requires an explicit move")
+			// D6: the intended transfer takes the obligation with it,
+			// so the owner's exit does not report it a second time.
+			c.setResult(obj, noArgumentResult)
 		} else if _, tracked := c.state[obj]; tracked {
 			c.state[obj] = ownershipStatus{flags: ownershipMoved}
 		}

@@ -165,7 +165,7 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 	case *syntax.SpawnStmt:
 		c.spawn(s)
 	case *syntax.ReturnStmt:
-		c.returnValue(s.Value)
+		c.returnValue(s.Value, s.Sp)
 	case *syntax.DiscardStmt:
 		c.expr(s.Value, false)
 	case *syntax.ExprStmt:
@@ -201,7 +201,7 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 
 func (c *loanWalk) store(def loanSlot, at source.Span, value loanSlot, kill Object, hold loanSlot) {
 	c.emit(loanEvent{
-		at: at, uses: []loanSlot{value, hold}, def: def, kill: kill,
+		at: at, uses: []loanSlot{value, hold}, def: def, kill: kill, commit: hold,
 		value: func(in loanState) loanRefs { return loanComponents(in[value]) },
 	})
 }
@@ -323,7 +323,7 @@ func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 	}
 }
 
-func (c *loanWalk) returnValue(e syntax.Expr) {
+func (c *loanWalk) returnValue(e syntax.Expr, sp source.Span) {
 	if c.typed(e) {
 		c.returned = bodySpan(ungroupOwnership(e))
 		v := c.take(e)
@@ -332,7 +332,11 @@ func (c *loanWalk) returnValue(e syntax.Expr) {
 			c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, result: v})
 		}
 	}
-	c.finishTasks(0, bodySpan(e))
+	at := bodySpan(e)
+	if e == nil {
+		at = sp // S14: a bare return is where an iteration loan is last used.
+	}
+	c.finishTasks(0, at)
 	c.tails = nil
 }
 
@@ -433,17 +437,19 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 	}
 }
 
-// S14: keep the iteration view through each next-element access. Break
-// leaves the loop and continue re-enters through the same head. A range
-// evaluates its integer bounds once, left to right, and lends nothing.
+// S14: keep the iteration view through each next-element access and
+// every loop exit. Break leaves the loop and continue re-enters through
+// the same head. A range evaluates its integer bounds once, left to
+// right, and lends nothing.
 func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	ranged := s.End != nil && c.typed(s.Iter) && c.typed(s.End)
 	if s.End == nil && !iterable(c.info.Types[s.Iter]) || s.End != nil && !ranged {
 		return
 	}
 	var iter loanSlot
-	if IterBorrows(c.info, s.Iter) {
-		// S14, O18: a bare array binding is lent whole, as by `a[..]`.
+	if _, slice := c.info.Types[s.Iter].(*types.Slice); slice || IterBorrows(c.info, s.Iter) {
+		// S14, O18: a bare array binding or a slice is lent whole, as
+		// by `a[..]`.
 		iter = c.slot()
 		c.index(&syntax.IndexExpr{X: s.Iter, Sp: bodySpan(s.Iter)}, iter, false)
 	} else {
@@ -457,7 +463,12 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	if head < 0 {
 		return
 	}
-	outer, depth := c.loop, len(c.locals)
+	outer, depth, tasks := c.loop, len(c.locals), len(c.tasks)
+	if !ranged {
+		// S14: the shared loan is held through loop exit, so it is used
+		// by every event of the body, whichever exit the body takes.
+		c.tasks = append(c.tasks, iter)
+	}
 	loop := &loanLoop{head: head, depth: depth, taskDepth: len(c.tasks)}
 	c.loop = loop
 	if obj, ok := c.info.Defs[s.Binding].(*Local); ok && obj.Type != nil && obj.Type != invalid {
@@ -479,6 +490,7 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 		c.edge(tail, head)
 	}
 	c.locals = c.locals[:depth]
+	c.tasks = c.tasks[:tasks]
 	c.tails = append([]int{head}, loop.breaks...)
 	c.loop = outer
 }

@@ -64,6 +64,11 @@ func HasCleanup(t types.Type) bool {
 	return ownershipContains(t, IsBuffer, make(map[*types.TypeName]bool))
 }
 
+// ownsResult reports whether a by-value component of t may be a Result.
+func ownsResult(t types.Type) bool {
+	return ownershipContains(t, ownershipResultType, make(map[*types.TypeName]bool))
+}
+
 func IsBuffer(t types.Type) bool {
 	n, ok := t.(*types.Named)
 	return ok && n.Obj.Decl == nil && n.Obj.Name == "Buffer"
@@ -79,9 +84,11 @@ type cleanupOwner struct {
 	task *syntax.SpawnStmt
 }
 
+// E4, E5: an owner is tracked to its scope exit when it needs O34
+// cleanup or may hold a Result obligation; only the former is cleaned up.
 func (c *ownershipChecker) addOwner(id *syntax.Ident, t types.Type) {
 	obj := c.info.Defs[id]
-	if obj != nil && !c.borrowed[obj] && HasCleanup(t) {
+	if obj != nil && !c.borrowed[obj] && (HasCleanup(t) || ownsResult(t)) {
 		c.owners = append(c.owners, cleanupOwner{id: id, obj: obj, typ: t})
 	}
 }
@@ -146,9 +153,11 @@ func (c *ownershipChecker) checkCleanupResult(status argumentResult, at source.S
 	}
 }
 
+// E5, O34: replacing a value checks its Result obligations whether or
+// not it needs cleanup.
 func (c *ownershipChecker) replace(s *syntax.AssignStmt) {
-	if c.state != nil && s.Op == "=" && HasCleanup(c.info.Types[s.Target]) {
-		if ownershipContains(c.info.Types[s.Target], ownershipResultType, make(map[*types.TypeName]bool)) {
+	if c.state != nil && s.Op == "=" && (HasCleanup(c.info.Types[s.Target]) || ownsResult(c.info.Types[s.Target])) {
+		if ownsResult(c.info.Types[s.Target]) {
 			status := resultFromState(c.state[c.rootObject(s.Target)])
 			if c.borrowed[c.rootObject(s.Target)] {
 				status = receivedResult(c.info.Types[s.Target])
@@ -204,7 +213,7 @@ func (p CleanupPlan) IgnoredPattern(pat syntax.Pattern) []Cleanup {
 func (c *ownershipChecker) join(at, leftAt, rightAt source.Span, a, b ownershipState) ownershipState {
 	if !c.solvingLoop && a != nil && b != nil {
 		for _, owner := range c.owners {
-			if owner.task != nil {
+			if owner.task != nil || !HasCleanup(owner.typ) {
 				continue
 			}
 			left, right := a[owner.obj].flags, b[owner.obj].flags
@@ -239,7 +248,7 @@ func (c *ownershipChecker) checkLoopHead(at, body source.Span, entry, head owner
 	}
 	for _, owner := range c.owners {
 		const mask = ownershipInitialized | ownershipMoved
-		if owner.task != nil {
+		if owner.task != nil || !HasCleanup(owner.typ) {
 			continue
 		}
 		if start := entry[owner.obj].flags & mask; start != mask && head[owner.obj].flags&mask == mask {

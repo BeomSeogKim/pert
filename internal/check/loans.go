@@ -145,6 +145,7 @@ type loanEvent struct {
 	result     loanSlot
 	rawData    loanSlot
 	threadRead loanSlot
+	commit     loanSlot // I6: the reservation this event's store commits
 }
 
 // O3, O12, I2, I5: solve reachable uses backwards first, then propagate
@@ -302,6 +303,12 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 			default:
 				continue
 			}
+			// I6: only the committing store may replace a reserved
+			// destination; a move during its RHS invalidates it.
+			if e.kill != nil && ref.root == e.kill && ref.kind == loanReserved && slot != e.commit {
+				record(1, "LOAN.0009", ref.root, live[slot])
+				continue
+			}
 			if e.kill != nil && ref.root == e.kill && ref.kind != loanReserved {
 				record(1, "LOAN.0007", ref.root, live[slot])
 				continue
@@ -329,6 +336,8 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 		c.report(best.code, e.at, "exclusive access overlaps a live view of "+best.root, best.use)
 	case "LOAN.0007":
 		c.report(best.code, e.at, "invalidation of "+best.root+" while a derived loan is live", best.use)
+	case "LOAN.0009":
+		c.report(best.code, e.at, "invalidation of the reserved destination "+best.root+" before its store", best.use)
 	case "LOAN.0008", "LOAN.0010":
 		c.report(best.code, e.at, "incompatible overlapping accesses to "+best.root, best.use)
 	}

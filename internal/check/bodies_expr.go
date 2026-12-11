@@ -676,8 +676,10 @@ func holdsResult(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, v := range t.Obj.Variants {
-			if v.Payload != nil && holdsResult(v.Payload, active) {
-				return true
+			for _, payload := range v.Payloads { // F4: every payload
+				if holdsResult(payload, active) {
+					return true
+				}
 			}
 		}
 	}
