@@ -1,0 +1,10 @@
+schema 1.0;
+
+select index = Module where under(kvlog::index);
+select modules = Module;
+
+rule layers every index must not exists(imports, under(to, kvlog::store))
+    because "The index is independent of record storage";
+
+rule trust every modules must not exists(sites, true)
+    because "The in-memory log needs no trusted operations";

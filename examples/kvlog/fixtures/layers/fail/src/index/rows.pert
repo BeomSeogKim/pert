@@ -1,0 +1,4 @@
+import kvlog::store::log;
+//~ RULE.0001 rule=layers as=bad_import "import kvlog::store::log;"
+
+pub const KEY_COUNT: usize = log::KEY_COUNT;

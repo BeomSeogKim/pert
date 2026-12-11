@@ -1,0 +1,17 @@
+{
+  "schema": "1.0",
+  "package": "kvlog",
+  "source_root": "src",
+  "products": [
+    { "kind": "static_library", "name": "kvlog", "entry": "kvlog::store::log" }
+  ],
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone",
+  "policy": ["rules/log.rules"],
+  "fixtures": {
+    "layers": { "pass": "fixtures/layers/pass",
+                "fail": "fixtures/layers/fail", "witness": "bad_import" },
+    "trust": { "pass": "fixtures/trust/pass",
+               "fail": "fixtures/trust/fail", "witness": "trusted_lookup" }
+  }
+}

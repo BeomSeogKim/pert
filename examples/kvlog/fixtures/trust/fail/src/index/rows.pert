@@ -1,0 +1,5 @@
+@trusted("The policy fixture marks this function as trusted.")
+//~ RULE.0001 rule=trust as=trusted_lookup "@trusted"..
+fn row() -> usize {
+    return 0;
+}

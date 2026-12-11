@@ -1,0 +1,167 @@
+import kvlog::index::rows;
+
+const CAPACITY: usize = 4;
+
+struct Record {
+    key: usize,
+    value: Buffer
+}
+
+pub struct Log {
+    records: [Option<Record>; CAPACITY],
+    index: [usize; rows::KEY_COUNT],
+    used: usize
+}
+
+pub enum AppendError {
+    KeyOutOfRange,
+    Full,
+    Allocation(AllocError)
+}
+
+// T9, O4, O36: the fixed index returns by value and becomes part of the log.
+pub fn open() -> Log {
+    return Log(records: [None, None, None, None], index: rows::empty(), used: 0);
+}
+
+// E2, E4, E8, O27: keep the allocation error while the bytes are copied.
+fn copy_value(a: read Allocator, value: read Bytes) -> Result<Buffer, AllocError> {
+    var bytes = alloc_bytes(a, len(value), 0u8)?;
+    for i in 0usize..len(value) {
+        bytes.bytes[i] = value[i];
+    }
+    return Ok(move(bytes));
+}
+
+fn make_record(a: read Allocator, key: usize, value: read Bytes) -> Result<Record, AllocError> {
+    let bytes = copy_value(a, value)?;
+    return Ok(Record(key: key, value: move(bytes)));
+}
+
+// E3, E4, E30: translate the allocation error before changing the log.
+// O4, O23, O34: ownership moves into the active Option in the record array.
+pub fn append(log: write Log, a: read Allocator, key: usize, value: read Bytes)
+    -> Result<(), AppendError> {
+    if key >= rows::KEY_COUNT {
+        return Err(AppendError::KeyOutOfRange);
+    }
+    if log.used == CAPACITY {
+        return Err(AppendError::Full);
+    }
+    let record = match make_record(a, key, value) {
+        Ok(record) => move(record),
+        Err(error) => return Err(AppendError::Allocation(error))
+    };
+    let next = log.used;
+    log.records[next] = Some(move(record));
+    log.index[key] = next + 1;
+    log.used = next + 1;
+    return Ok(());
+}
+
+// C1, C4, C7, F1: the lookup borrows the record and reads one value byte.
+@noalloc
+pub fn lookup_byte(log: read Log, key: usize, offset: usize) -> Option<u8> {
+    let slot = match rows::latest(log.index, key) { Some(slot) => slot, None => return None };
+    return match log.records[slot] {
+        Some(record) =>
+            if offset < len(record.value) { Some(record.value.bytes[offset]) } else { None },
+        None => None
+    };
+}
+
+// E2, O10, O22, O28: each append can return early. The moved log is owned
+// here, so failure releases every record already appended to it.
+pub fn append_pair(log: Log, a: read Allocator, key: usize, first: read Bytes, second: read Bytes)
+    -> Result<Log, AppendError> {
+    var out = move(log);
+    append(write out, a, key, first)?;
+    append(write out, a, key, second)?;
+    return Ok(move(out));
+}
+
+@test
+fn records_keep_the_latest_value(a: read Allocator) {
+    let first: [u8; 2] = [65, 66];
+    let second: [u8; 1] = [90];
+    let key = rows::KEY_COUNT - 1;
+    match append_pair(open(), a, key, first[..], second[..]) {
+        Ok(log) => {
+            assert_eq(log.used, 2usize);
+            match log.records[0] {
+                Some(record) => {
+                    assert_eq(record.key, key);
+                    assert_eq(record.value.bytes[0], 65u8);
+                },
+                None => {
+                    assert(false);
+                }
+            }
+            assert_eq(lookup_byte(log, key, 0), Some(90u8));
+            assert_eq(lookup_byte(log, key, 1), None);
+            assert_eq(lookup_byte(log, 0, 0), None);
+            assert_eq(lookup_byte(log, rows::KEY_COUNT, 0), None);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn rejects_bad_keys_and_full_logs(a: read Allocator) {
+    var log = open();
+    let empty: [u8; 0] = [];
+    let value: [u8; 1] = [17];
+    match append(write log, a, rows::KEY_COUNT, value[..]) {
+        Err(error) => {
+            assert_eq(error, AppendError::KeyOutOfRange);
+        },
+        Ok(_) => {
+            assert(false);
+        }
+    }
+    assert_eq(log.used, 0usize);
+    for key in 0usize..CAPACITY {
+        let record = if key == 0 { empty[..] } else { value[..] };
+        match append(write log, a, key, record) {
+            Ok(_) => {},
+            Err(_) => {
+                assert(false);
+            }
+        }
+    }
+    match append(write log, a, 1, empty[..]) {
+        Err(error) => {
+            assert_eq(error, AppendError::Full);
+        },
+        Ok(_) => {
+            assert(false);
+        }
+    }
+    assert_eq(log.used, CAPACITY);
+    assert_eq(lookup_byte(log, 0, 0), None);
+    assert_eq(lookup_byte(log, 1, 0), Some(17u8));
+    assert_eq(lookup_byte(log, CAPACITY - 1, 0), Some(17u8));
+}
+
+@test
+fn release_on_success_or_allocation_failure(a: read Allocator) {
+    let first: [u8; 2] = [65, 66];
+    let second: [u8; 1] = [90];
+    match append_pair(open(), a, 0, first[..], second[..]) {
+        Ok(log) => {
+            assert_eq(lookup_byte(log, 0, 0), Some(90u8));
+        },
+        Err(error) => {
+            match error {
+                AppendError::Allocation(cause) => {
+                    assert_eq(cause, AllocError::Unavailable);
+                },
+                AppendError::KeyOutOfRange | AppendError::Full => {
+                    assert(false);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,22 @@
+// Zero means absent. A nonzero slot is the record index plus one.
+pub const KEY_COUNT: usize = 8193;
+
+pub fn empty() -> [usize; KEY_COUNT] {
+    return [0usize; KEY_COUNT];
+}
+
+fn slot_for_key(table: read [usize; KEY_COUNT], key: usize) -> usize {
+    if key >= KEY_COUNT {
+        return 0;
+    }
+    return table[key];
+}
+
+// C4, C6, C7, C32: the immutable function binding keeps the local callee's
+// inferred allocation summary even though the function type is ordinary.
+@noalloc
+pub fn latest(table: read [usize; KEY_COUNT], key: usize) -> Option<usize> {
+    let find: fn(read [usize; KEY_COUNT], usize) -> usize = (slot_for_key);
+    let slot = (find)(table, key);
+    return if slot == 0 { None } else { Some(slot - 1) };
+}

@@ -1,0 +1,6 @@
+{
+  "schema": "1.0",
+  "package": "kvlog",
+  "targets": [{ "id": "aarch64-apple-darwin" }],
+  "toolchain": "milestone"
+}
