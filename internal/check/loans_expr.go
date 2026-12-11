@@ -109,7 +109,7 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 			c.call(e.Sp, e.Args, &types.Func{Params: params}, b, 0, c.info.Types[e], out)
 		}
 	case *syntax.IfExpr:
-		c.branch(e.Cond, func() {
+		c.branch(e.Cond, false, func() {
 			if !c.armExcluded(e.Then) {
 				c.copyExpr(out, e.Then, placeOnly)
 			}
@@ -119,7 +119,7 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 			}
 		})
 	case *syntax.MatchExpr:
-		c.match(e.Subject, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
+		c.match(e.Subject, false, len(e.Arms), func(i int) []syntax.Pattern { return e.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
 			arm := e.Arms[i]
 			if c.armExcluded(arm) {
 				return
@@ -704,8 +704,16 @@ func (c *loanWalk) borrow(expr syntax.Expr, at source.Span, v loanSlot, mode loa
 func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, values []loanSlot) loanEvent {
 	switch name {
 	case "checked_slice":
+		// B7, K6, O36, O37, I5: the argument borrow ends at the
+		// call, but a fresh source supplies the derived view's storage
+		// through the enclosing full expression.
+		temp := loanSliceTemp{args[0].X}
+		c.sliceTemps = append(c.sliceTemps, temp)
 		e.value = func(in loanState) loanRefs {
-			backing := loanArgumentBacking(in[values[0]], args[0].X)
+			backing := loanBacking(in[values[0]])
+			if _, fresh := in[values[0]][loanRef{kind: loanTemporary}]; fresh {
+				backing[loanRef{root: temp}] = struct{}{}
+			}
 			refs := loanRetag(backing, loanView)
 			contents := c.sequenceContents(args[0].X, in[values[0]])
 			for ref := range contents {

@@ -101,6 +101,10 @@ type loanRef struct {
 	inlinePayload *Local
 }
 
+// B7, O36, I5: fresh backing storage for a checked slice, distinct
+// from the call-scoped argument borrow of the same expression.
+type loanSliceTemp struct{ source syntax.Expr }
+
 // O13, O14: two regions of one root overlap unless they select distinct
 // fields; a field overlaps every place that contains it.
 func loanFieldsOverlap(a, b string) bool {
@@ -400,9 +404,17 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 	if !c.contract.valid {
 		return
 	}
-	wrong := false
+	wrong, sliceTemp, otherOrigin := false, false, false
 	for ref := range refs {
-		if ref.kind != loanView || loanViewContents(ref.path) || ref.root == loanStatic {
+		if ref.kind != loanView || loanViewContents(ref.path) {
+			continue
+		}
+		if _, temp := ref.root.(loanSliceTemp); temp {
+			sliceTemp = true
+			continue
+		}
+		otherOrigin = true
+		if ref.root == loanStatic {
 			continue
 		}
 		if ref.root == loanInvocation {
@@ -415,7 +427,12 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 		}
 		wrong = wrong || c.contract.static || root != c.origin
 	}
-	if wrong {
+	// O19, O21, D6: report a definitely temporary return as an
+	// escape from the full expression. A mixed return still fails its
+	// single declared origin contract (including the temporary path).
+	if sliceTemp && !otherOrigin {
+		c.report("LOAN.0007", at, "returned view outlives its temporary source", at)
+	} else if wrong || sliceTemp {
 		c.report("LOAN.0006", at, "returned view does not derive from the declared origin", source.Span{})
 	}
 }

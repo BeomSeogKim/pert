@@ -648,6 +648,9 @@ func bodyCompatible(want, got types.Type) bool {
 	case *types.Array:
 		g, ok := got.(*types.Array)
 		return ok && w.Len == g.Len && bodyCompatible(w.Elem, g.Elem)
+	case *types.Slice: // T12, T31, O20: element provenance belongs to the loans.
+		g, ok := got.(*types.Slice)
+		return ok && bodyCompatible(w.Elem, g.Elem)
 	case *types.Option:
 		g, ok := got.(*types.Option)
 		return ok && bodyCompatible(w.Elem, g.Elem)

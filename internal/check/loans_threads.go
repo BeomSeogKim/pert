@@ -85,12 +85,14 @@ func (s splitSource) sequenceViews(refs loanRefs) loanRefs {
 // O15: both half-loans originate in the same place, but range identity
 // distinguishes siblings from an overlapping borrow of the original.
 func (c *loanWalk) split(s *syntax.SplitStmt) {
+	depth := len(c.sliceTemps)
 	place := s.Place
 	if wholeArrayPlace(place) {
 		place = ungroupOwnership(place).(*syntax.IndexExpr).X
 	}
 	base := c.expr(place, true)
 	c.expr(s.Index, false)
+	c.endSliceTemps(depth, bodySpan(s.Index))
 	source := c.splitSource(place)
 	if wholeArrayPlace(s.Place) {
 		root, parts, exact := c.fieldPath(place)
@@ -148,10 +150,11 @@ func (c *loanWalk) split(s *syntax.SplitStmt) {
 // H2, H9, I5: the failure edge never acquires worker loans. On success
 // keep them in one slot, killed by a join or an implicit scope exit.
 func (c *loanWalk) spawn(s *syntax.SpawnStmt) {
-	c.expr(s.Scope, false)
+	c.fullExpr(s.Scope)
 	failure := c.tails
 	worker, _ := c.info.Uses[s.Fn.Segs[len(s.Fn.Segs)-1]].(*Func)
 	if worker != nil && worker.Type != nil && len(worker.Type.Params) == len(s.Args) {
+		fullDepth := len(c.sliceTemps)
 		var held []loanSlot
 		values := make([]loanSlot, len(s.Args))
 		owner := ownershipChecker{info: c.info}
@@ -208,6 +211,7 @@ func (c *loanWalk) spawn(s *syntax.SpawnStmt) {
 		})
 		depth := len(c.tasks)
 		c.tasks = append(c.tasks, task)
+		c.endSliceTemps(fullDepth, s.Sp)
 		c.block(s.Body)
 		c.finishTasks(depth, loanEnd(s.Body.Sp))
 		c.tasks = c.tasks[:depth]

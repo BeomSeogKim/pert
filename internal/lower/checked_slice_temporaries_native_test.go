@@ -10,15 +10,15 @@ import (
 	"pert/internal/source"
 )
 
-// B7, T13, O36, O37: a checked slice borrows a fresh array for the call.
-// The tag can be observed without using or keeping the expired view.
+// B7, T13, O36, O37, I5: the checked view can read the fresh array
+// within the same full expression, including after the call returns.
 func TestCheckedSliceTemporariesNative(t *testing.T) {
 	const harness = `
 #include <stddef.h>
 #include <stdint.h>
 extern uint8_t probe(size_t, size_t);
 int main(void) {
-    return probe(0, 2) != 7 || probe(2, 2) != 7 ||
+    return probe(0, 2) != 4 || probe(1, 2) != 5 || probe(2, 2) != 7 ||
            probe(2, 1) != 9 || probe(0, 3) != 9;
 }
 `
@@ -26,13 +26,16 @@ int main(void) {
 		name, declarations, source string
 	}{
 		{"literal", "", "([4u8, 5u8])"},
-		{"call", "fn array(start: usize) -> [usize; 2] { return [start, 5usize]; }", "array(start)"},
+		{"call", "fn array(last: u8) -> [u8; 2] { return [4u8, last]; }", "array(5u8)"},
 		{"field", "struct S { a: [u8; 2] } fn make() -> S { return S(a: [4u8, 5u8]); }", "(make()).a"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			code := row.declarations + `
 @export("probe") fn probe(start: usize, end: usize) -> u8 {
-    return match checked_slice(` + row.source + `, start, end) { Some(_) => 7u8, None => 9u8 };
+    return match checked_slice(` + row.source + `, start, end) {
+        Some(s) => if len(s) == 0usize { 7u8 } else { s[0usize] },
+        None => 9u8
+    };
 }
 `
 			runStorageHarness(t, code, harness, "", "")
@@ -61,7 +64,7 @@ fn early(a: read Allocator) -> Result<usize, usize> {
     return Ok(bound(6usize));
 }
 fn conditional(a: read Allocator, take: bool) {
-    if take && (match checked_slice(make(a).bytes, bound(1usize), bound(2usize)) { Some(_) => true, None => false }) {
+    if take && (match checked_slice(make(a).bytes, bound(1usize), bound(2usize)) { Some(s) => s[0usize] == 5u8, None => false }) {
         _ = bound(3usize);
     }
 }

@@ -25,6 +25,7 @@ type loanWalk struct {
 	events      []loanEvent
 	tails       []int
 	locals      []Object
+	sliceTemps  []loanSliceTemp
 	returned    source.Span // the call whose value a return statement takes
 	loop        *loanLoop
 	tasks       []loanSlot
@@ -155,6 +156,21 @@ func (c *loanWalk) dropLocals(depth int, at source.Span) {
 	}
 }
 
+// B7, O12, O36, O37, I5: end a checked slice's fresh source at the
+// full-expression edge. Outgoing uses expose any surviving views.
+func (c *loanWalk) endSliceTemps(depth int, at source.Span) {
+	for i := len(c.sliceTemps) - 1; i >= depth; i-- {
+		c.emit(loanEvent{at: loanEnd(at), kill: c.sliceTemps[i]})
+	}
+	c.sliceTemps = c.sliceTemps[:depth]
+}
+
+func (c *loanWalk) fullExpr(e syntax.Expr) {
+	depth := len(c.sliceTemps)
+	c.expr(e, false)
+	c.endSliceTemps(depth, bodySpan(e))
+}
+
 func (c *loanWalk) stmt(s syntax.Stmt) {
 	if len(c.tails) == 0 {
 		return
@@ -165,7 +181,9 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 	case *syntax.LetStmt:
 		obj, _ := c.info.Defs[s.Name].(*Local)
 		if obj != nil && obj.Type != invalid && c.typed(s.Value) {
+			depth := len(c.sliceTemps)
 			v := c.take(s.Value)
+			c.endSliceTemps(depth, bodySpan(s.Value))
 			c.locals = append(c.locals, obj)
 			c.store(c.objectSlot(obj), bodySpan(s.Value), v, nil, 0)
 		}
@@ -178,11 +196,11 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 	case *syntax.ReturnStmt:
 		c.returnValue(s.Value, s.Sp)
 	case *syntax.DiscardStmt:
-		c.expr(s.Value, false)
+		c.fullExpr(s.Value)
 	case *syntax.ExprStmt:
-		c.expr(s.X, false)
+		c.fullExpr(s.X)
 	case *syntax.IfStmt:
-		c.branch(s.Cond, func() {
+		c.branch(s.Cond, true, func() {
 			if !c.armExcluded(s.Then) {
 				c.block(s.Then)
 			}
@@ -192,7 +210,7 @@ func (c *loanWalk) stmt(s syntax.Stmt) {
 			}
 		})
 	case *syntax.MatchStmt:
-		c.match(s.Subject, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
+		c.match(s.Subject, true, len(s.Arms), func(i int) []syntax.Pattern { return s.Arms[i].Pats }, func(i int, pats []syntax.Pattern, subject loanSlot) {
 			arm := s.Arms[i]
 			if c.armExcluded(arm) {
 				return
@@ -245,7 +263,9 @@ func (c *loanWalk) assign(s *syntax.AssignStmt) {
 	}
 	at := bodySpan(s.Target)
 	hold := c.reserve(at, func(loanState) loanRefs { return loanRefs{{root: obj}: {}} })
+	depth := len(c.sliceTemps)
 	value := c.takeReserved(s.Value, hold)
+	c.endSliceTemps(depth, bodySpan(s.Value))
 	if s.Op != "=" {
 		// I4, H13: the RHS may read the old value; the final write
 		// still conflicts with a shared worker loan.
@@ -290,9 +310,11 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		return
 	}
 	at := bodySpan(s.Target)
+	depth := len(c.sliceTemps)
 	place := c.expr(s.Target, true)
 	hold := c.reserve(at, func(in loanState) loanRefs { return loanPlace(in[place]) })
 	value := c.takeReserved(s.Value, hold)
+	c.endSliceTemps(depth, bodySpan(s.Value))
 	c.emit(loanEvent{at: at, uses: []loanSlot{value, hold}})
 	store := loanEvent{
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
@@ -356,9 +378,12 @@ func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 
 func (c *loanWalk) returnValue(e syntax.Expr, sp source.Span) {
 	if c.typed(e) {
+		depth := len(c.sliceTemps)
+		returned := c.returned
 		c.returned = bodySpan(ungroupOwnership(e))
 		v := c.take(e)
-		c.returned = source.Span{}
+		c.returned = returned
+		c.sliceTemps = c.sliceTemps[:depth] // checkResult handles the outgoing value.
 		if bodyCompatible(c.result, c.info.Types[e]) {
 			c.emit(loanEvent{at: bodySpan(e), uses: []loanSlot{v}, result: v})
 		}
@@ -371,11 +396,15 @@ func (c *loanWalk) returnValue(e syntax.Expr, sp source.Span) {
 	c.tails = nil
 }
 
-func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
+func (c *loanWalk) branch(cond syntax.Expr, full bool, yes, no func()) {
 	if t := c.info.Types[cond]; t != bodyBool && t != bodyNever {
 		return
 	}
-	c.expr(cond, false)
+	if full {
+		c.fullExpr(cond)
+	} else {
+		c.expr(cond, false)
+	}
 	if value, known := knownBool(c.info, cond); known {
 		entry := c.tails
 		if value {
@@ -395,11 +424,15 @@ func (c *loanWalk) branch(cond syntax.Expr, yes, no func()) {
 	c.tails = append(first, c.tails...)
 }
 
-func (c *loanWalk) match(e syntax.Expr, count int, patterns func(int) []syntax.Pattern, arm func(int, []syntax.Pattern, loanSlot)) {
+func (c *loanWalk) match(e syntax.Expr, full bool, count int, patterns func(int) []syntax.Pattern, arm func(int, []syntax.Pattern, loanSlot)) {
 	if !c.typed(e) {
 		return
 	}
+	depth := len(c.sliceTemps)
 	v := c.expr(e, false)
+	if full {
+		c.endSliceTemps(depth, bodySpan(e))
+	}
 	entry := c.tails
 	key := matchKey(c.info, e)
 	var joined []int
@@ -499,6 +532,7 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 		return
 	}
 	var iter loanSlot
+	fullDepth := len(c.sliceTemps)
 	at := bodySpan(s.Iter)
 	switch c.info.Types[s.Iter].(type) {
 	case *types.Slice, *types.Array:
@@ -516,9 +550,11 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	uses := []loanSlot{iter}
 	if ranged {
 		uses = append(uses, c.expr(s.End, false))
+		c.endSliceTemps(fullDepth, bodySpan(s.End))
 	}
 	head := c.emit(loanEvent{at: at, uses: uses})
 	if head < 0 {
+		c.sliceTemps = c.sliceTemps[:fullDepth]
 		return
 	}
 	outer, depth, tasks := c.loop, len(c.locals), len(c.tasks)
@@ -556,6 +592,8 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	c.tasks = c.tasks[:tasks]
 	c.tails = append([]int{head}, loop.breaks...)
 	c.loop = outer
+	// S14: the traversed source's storage is held through the loop.
+	c.endSliceTemps(fullDepth, s.Sp)
 }
 
 // S13, S15: the head precedes the condition, so continue and the back
@@ -571,7 +609,7 @@ func (c *loanWalk) whileStmt(s *syntax.WhileStmt) {
 	outer := c.loop
 	loop := &loanLoop{head: head, depth: len(c.locals), taskDepth: len(c.tasks)}
 	c.loop = loop
-	c.expr(s.Cond, false)
+	c.fullExpr(s.Cond)
 	exit := c.tails
 	if value, known := knownBool(c.info, s.Cond); known && !value {
 		// G9, G10, S16: the body is checked as unselected code and
