@@ -86,6 +86,10 @@ type ownershipLoop struct {
 
 type ownershipChecker struct {
 	info *Info
+	// mixedOK holds the conditionals, with every conditional nested in
+	// their arms, read where they end: a read call argument or a discard
+	// (T142, O36, O37). A mixed one there is released by its flag.
+	mixedOK, mixedInner map[syntax.Expr]bool
 	// fullTemps are the temporaries with cleanup that a projection read in
 	// place; each ends with its full expression (O37, E4).
 	fullTemps []syntax.Expr
@@ -176,6 +180,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		c.state = nil
 	case *syntax.DiscardStmt:
 		depth := len(c.fullTemps)
+		c.allowMixed(s.Value)
 		c.expr(s.Value, ownershipRead)
 		if t := c.info.Types[s.Value]; c.state != nil && (HasCleanup(t) || ownsResult(t)) {
 			// A bare Result discard has already been diagnosed by Bodies.

@@ -21,10 +21,18 @@ func (c *bodyChecker) split(s *syntax.SplitStmt) bool {
 		c.report("TYPE.0001", bodySpan(s.Place), "split_write requires a writable slice")
 		seq = invalid
 	}
-	if writeHoldsView(seq) && !splitViewsTracked(c.info, s) {
+	if writeHoldsView(seq) {
 		// The loan walker follows views stored through a split half into
-		// a whole local array, used only element-wise (O15, O20).
-		seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views outside element access of a local array")
+		// a whole local array, used element-wise, whole as a read
+		// argument or traversal, filled, or split again (O15, O20, T142).
+		// A split of such a half was checked with the outer split.
+		if place, ok := ungroupOwnership(s.Place).(*syntax.PathExpr); ok && c.trackedHalves[c.use(place.Path)] {
+			c.trackHalves(s)
+		} else if splitViewsTracked(c.info, s) {
+			c.trackHalves(s)
+		} else {
+			seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views outside element access of a local array")
+		}
 	}
 	c.setLocal(s.A, seq)
 	c.setLocal(s.B, seq)
@@ -291,7 +299,32 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 					return false
 				}
 			case *syntax.CallExpr:
-				if b, ok := info.Uses[lengthCallee(x)].(*Builtin); ok && b.Ident == "len" && len(x.Args) == 1 && isName(x.Args[0].X) {
+				b, _ := info.Uses[lengthCallee(x)].(*Builtin)
+				if b != nil && b.Ident == "len" && len(x.Args) == 1 && isName(x.Args[0].X) {
+					return false
+				}
+				// T142, O15, O19, O20: a half lent whole to a read
+				// parameter carries the array's views (loanWalk.path); a
+				// half filled stores into the array (fillViews).
+				fn, _ := info.Types[x.Fun].(*types.Func)
+				if f, ok := info.Uses[lengthCallee(x)].(*Func); ok && fn == nil {
+					fn = f.Type
+				}
+				lent := false
+				for i, a := range x.Args {
+					read := fn != nil && i < len(fn.Params) && fn.Params[i].Mode == syntax.Read && !a.Write
+					filled := b != nil && b.Ident == "fill" && i == 0 && a.Write
+					if isName(a.X) && (read || filled) {
+						lent = true
+						continue
+					}
+					expr(a.X)
+				}
+				if lent {
+					expr(x.Fun)
+					for _, f := range x.Fields {
+						expr(f.Value)
+					}
 					return false
 				}
 			case *syntax.PathExpr:
@@ -334,7 +367,9 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 			expr(st.Cond)
 			block(st.Body)
 		case *syntax.ForStmt:
-			expr(st.Iter)
+			if st.End != nil || !isName(st.Iter) {
+				expr(st.Iter) // T142, S14: a half traversed whole is tracked
+			}
 			expr(st.End)
 			block(st.Body)
 		case *syntax.MatchStmt:
@@ -343,7 +378,17 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 				block(arm.Body)
 			}
 		case *syntax.SplitStmt:
-			expr(st.Place)
+			if isName(st.Place) {
+				// T142, O15: a split of a half splits the same array; its
+				// halves are halves of that array too.
+				for _, id := range []*syntax.Ident{st.A, st.B} {
+					if obj := info.Defs[id]; obj != nil {
+						names[obj] = true
+					}
+				}
+			} else {
+				expr(st.Place)
+			}
 			expr(st.Index)
 			block(st.Body)
 			block(st.Else)
@@ -354,4 +399,17 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 	}
 	block(s.Body)
 	return tracked
+}
+
+// trackHalves records the halves of a split whose uses splitViewsTracked
+// has checked, so a split of one of them is tracked too (T142).
+func (c *bodyChecker) trackHalves(s *syntax.SplitStmt) {
+	if c.trackedHalves == nil {
+		c.trackedHalves = make(map[Object]bool)
+	}
+	for _, id := range []*syntax.Ident{s.A, s.B} {
+		if obj := c.info.Defs[id]; obj != nil {
+			c.trackedHalves[obj] = true
+		}
+	}
 }

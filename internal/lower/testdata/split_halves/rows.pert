@@ -1,0 +1,33 @@
+// O15, O19, O20 (T142): split halves of an array of views used whole:
+// filled, split again, traversed, passed to a read parameter, and a view
+// returned through one.
+fn total(s: read Slice<View<Bytes>>) -> u32 {
+	var t = 0u32;
+	for v in s {
+		t += convert<u32>(v[0usize]);
+	}
+	return t;
+}
+
+fn first(s: read Slice<View<Bytes>>) -> View<Bytes> from s { return s[0usize]; }
+
+@export("halves")
+fn halves() -> u32 {
+	let one = [1u8];
+	let ten = [10u8];
+	let hundred = [100u8];
+	var vs = [one[..], one[..], one[..], one[..]];
+	var got = 0u32;
+	split_write(write vs[..], 2usize) as l, r {
+		fill(write r, ten[..]);
+		split_write(write l, 1usize) as a, b {
+			b[0usize] = hundred[..];
+			got = total(a) + total(b);
+		} else {}
+		for v in r {
+			got += convert<u32>(v[0usize]) * 1000u32;
+		}
+		got += convert<u32>(first(l)[0usize]) * 100000u32;
+	} else {}
+	return got + total(vs[..]) * 1000000u32;
+}

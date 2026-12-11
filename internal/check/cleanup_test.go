@@ -21,7 +21,10 @@ func TestCleanupOwnership(t *testing.T) {
 		{"both paths move", `fn f(b: Buffer, c: bool) { if c { consume(move(b)); } else { consume(move(b)); } }`, nil},
 		{"pending Result at scope exit", `fn f(r: Result<Buffer, bool>) { _ = len_after(r); } fn len_after(r: read Result<Buffer, bool>) -> u8 { match r { Ok(_) => {}, Err(_) => {} } return 1; }`, []string{"RESULT.0001"}},
 		{"explicit release keeps handling obligation", `fn f(r: Result<Buffer, bool>) { drop(move(r)); }`, []string{"RESULT.0001"}},
-		{"read requires a uniform ownership mode", `fn f(b: Buffer, n: Buffer, c: bool) -> usize { return len(if c { b } else { move(n) }); }`, []string{UnsupportedCode, "OWN.0005"}},
+		// T142, O36, F1, O37: a read argument whose arms are a place and an
+		// owned value releases the owned value only on its path; n is still
+		// moved on one incoming edge only.
+		{"read of a place or an owned value", `fn f(b: Buffer, n: Buffer, c: bool) -> usize { return len(if c { b } else { move(n) }); }`, []string{"OWN.0005"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertOwnershipCodes(t, ownershipSource(t, sink+tc.body), tc.codes)

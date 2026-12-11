@@ -1,0 +1,81 @@
+// O36, F1, O37, E4 (T142): a conditional read where it ends whose arms
+// are a place on one path and an owned value on another releases the
+// owned value at that end only on the path that made it; the place stays
+// with its owner. The allocator prints each released Buffer's byte and
+// mark() prints '!'.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+fn two(b: read Buffer, n: u8) -> u8 { return b.bytes[0usize] + n; }
+
+// The call reads the conditional; the owned arm ends at call return.
+fn read_arg(a: read Allocator, flag: bool) {
+    let p = make(a, 65u8);
+    _ = first(if flag { p } else { make(a, 66u8) });
+    mark();
+}
+
+// A match with several place and owned arms, nested in a call operand.
+fn read_match(a: read Allocator, k: u8) {
+    let p = make(a, 67u8);
+    let q = make(a, 68u8);
+    _ = first(match k { 0 => p, 1 => make(a, 69u8), _ => q });
+    mark();
+}
+
+// Nested conditionals share the outermost one's flag.
+fn read_nested(a: read Allocator, x: bool, y: bool) {
+    let p = make(a, 70u8);
+    _ = len(if x { p } else if y { make(a, 71u8) } else { make(a, 72u8) });
+    mark();
+}
+
+// A later operand leaves the function: the owned value made so far is
+// released on that exit, the place is released as an owner.
+fn later_exit(a: read Allocator, flag: bool, out: bool) -> u8 {
+    let p = make(a, 73u8);
+    return two(if flag { p } else { make(a, 74u8) }, if out { return 0u8 } else { 1u8 });
+}
+
+// A discard ends the value at once.
+fn discard(a: read Allocator, flag: bool) {
+    let p = make(a, 75u8);
+    _ = if flag { p } else { make(a, 76u8) };
+    mark();
+}
+
+// In a loop the flag starts again on each evaluation.
+fn looped(a: read Allocator) {
+    let p = make(a, 77u8);
+    var i = 0u8;
+    while i < 3u8 {
+        _ = first(if i == 1u8 { p } else { make(a, 78u8 + i) });
+        i += 1u8;
+    }
+    mark();
+}
+
+fn mixed(a: read Allocator) {
+    read_arg(a, true);
+    read_arg(a, false);
+    read_match(a, 0u8);
+    read_match(a, 1u8);
+    read_match(a, 2u8);
+    read_nested(a, true, false);
+    read_nested(a, false, true);
+    read_nested(a, false, false);
+    _ = later_exit(a, true, true);
+    _ = later_exit(a, false, true);
+    _ = later_exit(a, false, false);
+    discard(a, true);
+    discard(a, false);
+    looped(a);
+}

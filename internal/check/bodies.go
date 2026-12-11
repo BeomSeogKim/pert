@@ -58,9 +58,12 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 type bodyChecker struct {
 	*typeChecker
 	ptrBits int
-	result  types.Type
-	loops   int
-	target  targetfile.Descriptor // G10, I19: zero until a target pins the constants
+	// trackedHalves holds split halves whose uses the loan walker tracks
+	// (splitViewsTracked, T142).
+	trackedHalves map[Object]bool
+	result        types.Type
+	loops         int
+	target        targetfile.Descriptor // G10, I19: zero until a target pins the constants
 	// targetControl records that the body being checked has a control
 	// expression that depends on the target (G31).
 	targetControl bool
@@ -620,6 +623,9 @@ func bodyPath(e syntax.Expr) *syntax.Path {
 	}
 	return nil
 }
+
+// ExprSpan is the source span of an expression.
+func ExprSpan(e syntax.Expr) source.Span { return bodySpan(e) }
 
 func bodySpan(e syntax.Expr) source.Span {
 	switch e := e.(type) {

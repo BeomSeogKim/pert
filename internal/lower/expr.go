@@ -12,7 +12,14 @@ import (
 )
 
 func (b *builder) expr(e syntax.Expr) *ir.Value {
+	if owned, mixed := b.cleanup.Mixed[e]; mixed && b.live() {
+		// T142, O36, O37: each evaluation starts with no owned value.
+		b.setFlag(b.mixedFlag(e, owned), false, e)
+	}
 	v := b.exprValue(e)
+	if slot := b.mixedFlags[e]; slot != nil && b.live() && b.cleanup.Mixed[e] == nil {
+		b.setFlag(slot, true, e) // an owned arm made the value
+	}
 	if _, tracked := b.temporaries[e]; tracked {
 		b.temporaries[e] = v
 	}

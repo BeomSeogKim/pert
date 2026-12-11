@@ -697,5 +697,55 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T139-atomic-"+tc.name, tc.carrier, tc.operand, tc.edge, tc.live, ordinary, "H9,H13,H14,H16,K17", tc.src, tc.codes...)
 	}
+	// T142 (T133 #10), O15, O20, O21: a split half of an array holding
+	// views carries the split array on its references, so views stored
+	// through it, read through it or returned from it stay tracked when
+	// the half leaves element access.
+	const halves = "fn first(s: read Slice<View<Bytes>>) -> View<Bytes> from s { return s[0usize]; } fn total(s: read Slice<View<Bytes>>) -> u8 { var t = 0u8; for v in s { t += v[0usize]; } return t; } fn f(flag: bool) -> u8 { let keep = [1u8]; var vs = [keep[..], keep[..], keep[..]]; $body }"
+	for _, tc := range []struct {
+		name, carrier, src string
+		codes              []string
+	}{
+		{"fill-dangling", "half", "if flag { let short = [3u8]; split_write(write vs[..], 1usize) as l, r { fill(write l, short[..]); _ = len(r); } else {} } return vs[0usize][0usize];", []string{"LOAN.0007"}},
+		{"fill-sound", "half", "let other = [2u8]; split_write(write vs[..], 1usize) as l, r { fill(write r, other[..]); _ = len(l); } else {} return vs[2usize][0usize];", nil},
+		{"fill-write-after", "half", "var tmp = [2u8]; split_write(write vs[..], 1usize) as l, r { fill(write r, tmp[..]); _ = len(l); } else {} tmp[0usize] = 9u8; return vs[2usize][0usize];", []string{"LOAN.0001"}},
+		{"nested-split-dangling", "half", "if flag { let short = [3u8]; split_write(write vs[..], 2usize) as l, r { split_write(write l, 1usize) as a, b { b[0usize] = short[..]; _ = len(a); } else {} _ = len(r); } else {} } return vs[1usize][0usize];", []string{"LOAN.0007"}},
+		{"nested-split-sound", "half", "let other = [2u8]; split_write(write vs[..], 2usize) as l, r { split_write(write l, 1usize) as a, b { b[0usize] = other[..]; _ = len(a); } else {} _ = len(r); } else {} return vs[1usize][0usize];", nil},
+		{"half-iterated", "half iterated", "var t = 0u8; split_write(write vs[..], 1usize) as l, r { for v in r { t += v[0usize]; } _ = len(l); } else {} return t;", nil},
+		{"half-iterated-after-store", "half iterated", "var t = 0u8; if flag { let short = [3u8]; split_write(write vs[..], 1usize) as l, r { r[0usize] = short[..]; for v in r { t += v[0usize]; } _ = len(l); } else {} } return t + vs[1usize][0usize];", []string{"LOAN.0007"}},
+		{"half-passed", "half passed", "var t = 0u8; split_write(write vs[..], 1usize) as l, r { t = total(r) + total(l); } else {} return t;", nil},
+		{"half-returned-view-dangling", "half passed", "var keepv = keep[..]; if flag { let short = [3u8]; split_write(write vs[..], 1usize) as l, r { r[0usize] = short[..]; keepv = first(r); _ = len(l); } else {} } return keepv[0usize];", []string{"LOAN.0007"}},
+		{"array-returned-view-dangling", "element", "var keepv = keep[..]; if flag { let short = [3u8]; vs[0usize] = short[..]; keepv = first(vs[..]); } return keepv[0usize];", []string{"LOAN.0007"}},
+		{"half-rebound", "half", "split_write(write vs[..], 1usize) as l, r { let m = r; _ = len(m); _ = len(l); } else {} return vs[0usize][0usize];", []string{"TOOL.0015"}},
+		{"half-returned-view-sound", "half passed", "var keepv = keep[..]; let other = [2u8]; split_write(write vs[..], 1usize) as l, r { r[0usize] = other[..]; keepv = first(r); _ = len(l); } else {} return keepv[0usize];", nil},
+	} {
+		add("T142-split-"+tc.name, tc.carrier, "split", next, view, ordinary, "O15,O19,O20,O21,K9", strings.Replace(halves, "$body", tc.src, 1), tc.codes...)
+	}
+	// T142 (T133 #11), O36, F1, O37, E4: a conditional whose arms are a
+	// place on one path and an owned value on another, read where it ends
+	// (a read argument at call return, a discard), releases the owned
+	// value only on the path that made it. Other read contexts keep the
+	// stage-0 fence.
+	const mixed = "fn make(a: read Allocator) -> Buffer { return match alloc_bytes(a, 1usize, 0u8) { Ok(b) => move(b), Err(_) => unreachable() }; } fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; } fn two(b: read Buffer, n: u8) -> u8 { return b.bytes[0usize] + n; } struct S { b: Buffer, n: u8 } fn mks(a: read Allocator) -> S { return S(b: make(a), n: 2u8); } fn worker(b: read Buffer) { _ = b; } "
+	for _, tc := range []struct {
+		name, operand, edge, src string
+		codes                    []string
+	}{
+		{"read-arg-if", "argument", next, "fn f(a: read Allocator, flag: bool) -> u8 { let p = make(a); return first(if flag { p } else { make(a) }); }", nil},
+		{"read-arg-owned-first", "argument", next, "fn f(a: read Allocator, flag: bool) -> u8 { let p = make(a); return first(if flag { make(a) } else { p }); }", nil},
+		{"read-arg-match", "argument", next, "fn f(a: read Allocator, k: u8) -> u8 { let p = make(a); let q = make(a); return first(match k { 0 => p, 1 => make(a), _ => q }); }", nil},
+		{"read-arg-nested", "argument", next, "fn f(a: read Allocator, x: bool, y: bool) -> u8 { let p = make(a); let q = make(a); return first(if x { p } else if y { make(a) } else { q }); }", nil},
+		{"read-arg-len", "argument", next, "fn f(a: read Allocator, flag: bool) -> usize { let p = make(a); return len(if flag { p } else { make(a) }); }", nil},
+		{"read-arg-later-exit", "argument", "return", "fn f(a: read Allocator, flag: bool, out: bool) -> u8 { let p = make(a); return two(if flag { p } else { make(a) }, if out { return 9u8 } else { 1u8 }); }", nil},
+		{"discard", "discard", next, "fn f(a: read Allocator, flag: bool) { let p = make(a); _ = if flag { p } else { make(a) }; }", nil},
+		{"place-used-after", "argument", next, "fn f(a: read Allocator, flag: bool) -> u8 { let p = make(a); let n = first(if flag { p } else { make(a) }); return n + first(p); }", nil},
+		{"owned-pending-result", "argument", next, "struct H { b: Buffer, r: Result<u8, u8> } fn mkh(a: read Allocator) -> H { return H(b: make(a), r: Ok(1u8)); } fn hb(h: read H) -> u8 { return h.b.bytes[0usize]; } fn f(a: read Allocator, flag: bool, h: read H) -> u8 { return hb(if flag { h } else { mkh(a) }); }", []string{"RESULT.0001"}},
+		{"match-subject-fenced", "match", next, "fn mko(a: read Allocator) -> Option<Buffer> { return Some(make(a)); } fn f(a: read Allocator, flag: bool) -> u8 { let o = mko(a); return match (if flag { o } else { mko(a) }) { Some(b) => first(b), None => 0u8 }; }", []string{"TOOL.0015"}},
+		{"projection-fenced", "projection", next, "fn f(a: read Allocator, flag: bool) -> u8 { let s = mks(a); return (if flag { s } else { mks(a) }).n; }", []string{"TOOL.0015"}},
+		{"iteration-fenced", "iteration", next, "fn f(a: read Allocator, flag: bool) -> u8 { let arr = [make(a), make(a)]; var t = 0u8; for b in (if flag { arr } else { [make(a), make(a)] }) { t += first(b); } return t; }", []string{"TOOL.0015"}},
+		{"spawn-fenced", "spawn", next, "fn f(t: read Threads, a: read Allocator, flag: bool) { let p = make(a); thread::spawn(t, worker(if flag { p } else { make(a) })) as task { thread::join(move(task)); } else (_) {} }", []string{"THREAD.0006", "TOOL.0015"}},
+	} {
+		add("T142-mixed-arm-"+tc.name, "arm place/owned", tc.operand, tc.edge, "cleanup", ordinary, "O36,F1,O37,E4", mixed+tc.src, tc.codes...)
+	}
 	return rows
 }

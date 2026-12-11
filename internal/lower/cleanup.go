@@ -1,6 +1,9 @@
 package lower
 
 import (
+	"strconv"
+
+	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/source"
 	"pert/internal/syntax"
@@ -17,6 +20,16 @@ func (b *builder) cleanups(edge any) {
 		switch {
 		case site.Task != nil:
 			b.closeTask(site.Task, site.Span)
+			continue
+		case site.Binding == nil && b.mixedFlags[ungroup(site.Value)] != nil:
+			// T142, O36, O37: release a conditional's value only on the
+			// paths where an owned arm made it.
+			value = b.temporaries[site.Value]
+			flag := b.emit(ir.Op{Kind: ir.Load, Slot: b.mixedFlags[ungroup(site.Value)]}, boolean, site.Span)
+			b.ifArms(flag, nil, func() *ir.Value {
+				b.release(value, site.Span)
+				return nil
+			}, func() *ir.Value { return nil })
 			continue
 		case site.Binding == nil:
 			value = b.temporaries[site.Value]
@@ -47,4 +60,27 @@ func (b *builder) release(value *ir.Value, site source.Span) {
 		return
 	}
 	b.emit(ir.Op{Kind: ir.Release, Args: []*ir.Value{value}}, nil, site)
+}
+
+// mixedFlag returns the flag slot of the mixed conditional e, made on its
+// first evaluation and shared with its owned arms (T142).
+func (b *builder) mixedFlag(e syntax.Expr, owned []syntax.Expr) *ir.Slot {
+	if slot := b.mixedFlags[e]; slot != nil {
+		return slot
+	}
+	if b.mixedFlags == nil {
+		b.mixedFlags = make(map[syntax.Expr]*ir.Slot)
+	}
+	slot := &ir.Slot{ID: len(b.fn.Slots), Type: boolean}
+	b.fn.Slots = append(b.fn.Slots, slot)
+	b.mixedFlags[e] = slot
+	for _, arm := range owned {
+		b.mixedFlags[arm] = slot
+	}
+	return slot
+}
+
+func (b *builder) setFlag(slot *ir.Slot, value bool, e syntax.Expr) {
+	v := b.constant(boolean, strconv.FormatBool(value), check.ExprSpan(e))
+	b.emit(ir.Op{Kind: ir.Store, Slot: slot, Args: []*ir.Value{v}}, nil, check.ExprSpan(e))
 }

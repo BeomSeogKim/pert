@@ -72,6 +72,9 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		c.expr(e.Fun, ownershipRead)
 		if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {
 			for i, p := range fn.Params {
+				if p.Mode == syntax.Read && !e.Args[i].Write {
+					c.allowMixed(e.Args[i].X) // T142: it ends at call return
+				}
 				c.argument(e.Args[i], p.Mode)
 			}
 		}
@@ -106,7 +109,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	case *syntax.IfExpr:
 		if use == ownershipRead && HasCleanup(c.info.Types[e]) && !c.excluded[e.Then] && !c.excluded[e.Else] {
 			if _, known := knownBool(c.info, e.Cond); !known {
-				c.checkCleanupArms(e.Sp, []syntax.Expr{e.Then, e.Else})
+				c.checkCleanupArms(e, e.Sp)
 			}
 		}
 		c.branch(e.Cond, bodySpan(e.Then), bodySpan(e.Else), func() {
@@ -120,14 +123,7 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 		})
 	case *syntax.MatchExpr:
 		if use == ownershipRead && HasCleanup(c.info.Types[e]) {
-			var values []syntax.Expr
-			key := matchKey(c.info, e.Subject)
-			for _, arm := range e.Arms {
-				if !c.excluded[arm] && (key == "" || slices.ContainsFunc(arm.Pats, func(p syntax.Pattern) bool { return matchPatternKey(p, key) })) {
-					values = append(values, arm.Value)
-				}
-			}
-			c.checkCleanupArms(e.Sp, values)
+			c.checkCleanupArms(e, e.Sp)
 		}
 		c.match(e.Subject, len(e.Arms), func(i int, borrowed bool) source.Span {
 			arm := e.Arms[i]
@@ -272,7 +268,7 @@ func (c *ownershipChecker) argument(a *syntax.Arg, mode syntax.Mode) {
 	case syntax.NoMode:
 		c.expr(a.X, ownershipTake)
 	}
-	if c.state != nil && (mode == syntax.NoMode || mode == syntax.Read && !c.matchBorrows(a.X)) {
+	if c.state != nil && (mode == syntax.NoMode || mode == syntax.Read && (!c.matchBorrows(a.X) || c.mixed(a.X) != nil)) {
 		c.holdTemporary(a.X)
 	}
 }

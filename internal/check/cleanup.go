@@ -30,6 +30,11 @@ type Cleanup struct {
 type CleanupPlan struct {
 	Edges map[any][]Cleanup
 	Sites []Cleanup
+	// Mixed gives, for a conditional whose selected arms are a place on
+	// some paths and an owned value on others, the owned arms: a cleanup
+	// of the conditional releases its value only after one of them made it
+	// (T142, O36, F1, O37). Keys and arms are ungrouped.
+	Mixed map[syntax.Expr][]syntax.Expr
 }
 
 func FunctionCleanup(prog *Program, target string, fn *syntax.FnDecl) CleanupPlan {
@@ -304,23 +309,92 @@ func (c *ownershipChecker) checkLoopHead(at, body source.Span, entry, head owner
 	}
 }
 
-// O36, F1, O37: the current borrowing representation needs one ownership
-// mode at the join and a named backing place for a projection.
-func (c *ownershipChecker) checkCleanupArms(at source.Span, values []syntax.Expr) {
-	var owns, borrows bool
-	for _, value := range values {
-		if !c.typed(value) || c.info.Types[value] == bodyNever {
+// O36, F1, O37: a conditional read in place whose arms are a place on some
+// paths and an owned value on others. Where it ends at a known edge (a
+// read call argument or a discard, allowMixed) its owned value is released
+// only on the paths that made it (CleanupPlan.Mixed); any other read
+// context keeps the stage-0 boundary.
+func (c *ownershipChecker) checkCleanupArms(e syntax.Expr, at source.Span) {
+	e = ungroupOwnership(e)
+	owned := c.mixedOwned(e)
+	if owned == nil {
+		return
+	}
+	if !c.mixedOK[e] {
+		c.report(UnsupportedCode, at, "borrowing an arm result that can be a place or an owned value not supported in stage 0")
+		return
+	}
+	if c.mixedInner[e] {
+		return // the outermost conditional carries the flag
+	}
+	if c.cleanup.Mixed == nil {
+		c.cleanup.Mixed = make(map[syntax.Expr][]syntax.Expr)
+	}
+	c.cleanup.Mixed[e] = owned
+}
+
+// mixedLeaves lists the value-producing leaves of a conditional's selected
+// arms, through nested conditionals, and those nested conditionals.
+func (c *ownershipChecker) mixedLeaves(e syntax.Expr) (leaves, nested []syntax.Expr) {
+	arms, ok := selectedArms(c.info, c.excluded, e)
+	if !ok {
+		return []syntax.Expr{ungroupOwnership(e)}, nil
+	}
+	for _, arm := range arms {
+		if !c.typed(arm) || c.info.Types[arm] == bodyNever {
 			continue
 		}
-		if c.matchBorrows(value) {
+		if _, conditional := selectedArms(c.info, c.excluded, arm); conditional {
+			nested = append(nested, ungroupOwnership(arm))
+		}
+		l, n := c.mixedLeaves(arm)
+		leaves, nested = append(leaves, l...), append(nested, n...)
+	}
+	return leaves, nested
+}
+
+// mixedOwned returns the owned leaves of a conditional with cleanup whose
+// leaves are both places and owned values, nil for any other expression.
+func (c *ownershipChecker) mixedOwned(e syntax.Expr) []syntax.Expr {
+	if _, ok := selectedArms(c.info, c.excluded, e); !ok || !HasCleanup(c.info.Types[e]) {
+		return nil
+	}
+	leaves, _ := c.mixedLeaves(e)
+	var owned []syntax.Expr
+	borrows := false
+	for _, leaf := range leaves {
+		if c.matchBorrows(leaf) {
 			borrows = true
 		} else {
-			owns = true
+			owned = append(owned, leaf)
 		}
 	}
-	if owns && borrows {
-		c.report(UnsupportedCode, at, "borrowing an arm result that can be a place or an owned value not supported in stage 0")
+	if !borrows || len(owned) == 0 {
+		return nil
 	}
+	return owned
+}
+
+// allowMixed admits a mixed conditional e, read where it ends, with the
+// conditionals nested in its arms (checkCleanupArms).
+func (c *ownershipChecker) allowMixed(e syntax.Expr) {
+	e = ungroupOwnership(e)
+	if c.mixedOwned(e) == nil {
+		return
+	}
+	if c.mixedOK == nil {
+		c.mixedOK, c.mixedInner = make(map[syntax.Expr]bool), make(map[syntax.Expr]bool)
+	}
+	c.mixedOK[e] = true
+	_, nested := c.mixedLeaves(e)
+	for _, n := range nested {
+		c.mixedOK[n], c.mixedInner[n] = true, true
+	}
+}
+
+// mixed returns the owned arms of a mixed conditional admitted at v.
+func (c *ownershipChecker) mixed(v syntax.Expr) []syntax.Expr {
+	return c.cleanup.Mixed[ungroupOwnership(v)]
 }
 
 // E4, E5, O36, O37: a value read where it ends (a discard, or a read
@@ -328,6 +402,17 @@ func (c *ownershipChecker) checkCleanupArms(at source.Span, values []syntax.Expr
 // place arm contributes none of its own. A mixed cleanup arm is reported
 // by checkCleanupArms, and only an owned value is cleaned up here.
 func (c *ownershipChecker) endValue(node any, v syntax.Expr, at source.Span, checkResult bool) {
+	if owned := c.mixed(v); owned != nil {
+		// T142, E4, O37: only the owned arms' values end here, each on
+		// the path that made it.
+		if checkResult {
+			for _, arm := range owned {
+				c.checkCleanupResult(c.argumentResult(arm), at)
+			}
+		}
+		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[v], Value: v})
+		return
+	}
 	borrows := c.matchBorrows(v)
 	if checkResult && (!borrows || !HasCleanup(c.info.Types[v])) {
 		c.checkCleanupResult(c.argumentResult(v), at)

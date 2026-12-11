@@ -249,6 +249,15 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 		})
 	case *Local, *Param:
 		slot := c.objectSlot(obj)
+		uses := []loanSlot{slot}
+		var rootSlot loanSlot = -1
+		if root := c.splitRoots[obj]; root != nil {
+			// O15, O20 (T142): a split half carries the views stored in
+			// the array it splits, as root[..] does, read where the half
+			// is used, so a half used whole keeps them tracked.
+			rootSlot = c.objectSlot(root)
+			uses = append(uses, rootSlot)
+		}
 		places := func(in loanState) loanRefs {
 			if borrowed := loanPlace(in[slot]); len(borrowed) != 0 {
 				return borrowed
@@ -260,10 +269,13 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 			return loanRefs{{root: obj, kind: kind}: {}}
 		}
 		event := loanEvent{
-			at: e.Sp, uses: []loanSlot{slot}, def: out, access: loanShared,
+			at: e.Sp, uses: uses, def: out, access: loanShared,
 			value: func(in loanState) loanRefs {
 				refs := loanComponents(in[slot])
 				maps.Copy(refs, places(in))
+				if rootSlot >= 0 {
+					maps.Copy(refs, loanWrap(loanComponents(in[rootSlot]), "@"))
+				}
 				return refs
 			},
 		}
@@ -589,8 +601,13 @@ func loanArgumentBacking(refs loanRefs, expr syntax.Expr) loanRefs {
 func loanResultOrigins(refs loanRefs, expr syntax.Expr, param types.Param) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		if ref.kind == loanView && !loanViewContents(ref.path) {
+		switch {
+		case ref.kind == loanView && !loanViewContents(ref.path):
 			out[ref] = struct{}{}
+		case ref.kind == loanView && param.Mode != syntax.NoMode && loanContainsSequence(param.Type, make(map[*types.TypeName]bool)):
+			// O19 (T142): a view held in a lent sequence derives from
+			// that parameter too; the result keeps its referent alive.
+			out[loanRef{root: ref.root, kind: loanView, field: ref.field, inlinePayload: ref.inlinePayload}] = struct{}{}
 		}
 	}
 	if _, view := param.Type.(*types.View); !view && param.Mode != syntax.NoMode &&
@@ -721,6 +738,14 @@ func (c *loanWalk) splitRoot(e syntax.Expr) Object {
 // depth (K9, O20): a weak update through fieldPath, as an element store.
 func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
 	place := e.Args[0].X
+	if root := c.splitRoot(place); root != nil {
+		// O15, O20 (T142): filling a split half stores into the array
+		// split, at indices the half does not fix.
+		if s, ok := c.info.Types[place].(*types.Slice); ok && loanContainsView(s.Elem) {
+			c.storeViews(e.Sp, root, "*", value)
+		}
+		return
+	}
 	if !wholeArrayPlace(place) {
 		return
 	}
@@ -739,8 +764,13 @@ func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
 	if root == nil {
 		return
 	}
-	slot, prefix := c.objectSlot(root), strings.Join(append(parts, "*"), "/")
-	c.emit(loanEvent{at: e.Sp, uses: []loanSlot{slot, value}, def: slot, value: func(in loanState) loanRefs {
+	c.storeViews(e.Sp, root, strings.Join(append(parts, "*"), "/"), value)
+}
+
+// storeViews adds value's views to root's at the path prefix (K9, O20).
+func (c *loanWalk) storeViews(at source.Span, root Object, prefix string, value loanSlot) {
+	slot := c.objectSlot(root)
+	c.emit(loanEvent{at: at, uses: []loanSlot{slot, value}, def: slot, value: func(in loanState) loanRefs {
 		refs := maps.Clone(in[slot])
 		if refs == nil {
 			refs = make(loanRefs)

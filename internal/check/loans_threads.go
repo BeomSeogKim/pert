@@ -19,6 +19,9 @@ func (c *loanWalk) split(s *syntax.SplitStmt) {
 	base := c.expr(place, true)
 	c.expr(s.Index, false)
 	if root, ok := c.object(place).(*Local); ok {
+		if outer := c.splitRoots[root]; outer != nil {
+			root = outer.(*Local) // O15 (T142): a split of a half splits its array
+		}
 		// O15, O20: a split of a whole local array; its halves' element
 		// views are the array's (assignField, index).
 		if c.splitRoots == nil {
