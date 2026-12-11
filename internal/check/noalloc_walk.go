@@ -61,14 +61,12 @@ func (w *noallocWalk) call(obj Object, span source.Span) {
 // Trapping operations are allocation-free. C1 counts trap reporting before
 // termination, and E11 and E12 fix what a trap does: it makes its kind and
 // span available and ends the process without unwinding or cleanup. The
-// backend lowers every trap site to a call of its one helper, pert.trap in
-// internal/llvm, with a pointer to a constant record linked into the build;
-// the helper performs one write of that record to file descriptor 2 and then
-// abort, so no path through a trap requests fresh dynamic storage (C27), and
-// E13 observes only that record and the termination. The checks compare
-// scalars, so checked arithmetic, shifts, negation and indexing contribute no
-// site, like the scalar built-ins of B8, and assert, assert_eq and
-// unreachable (E10) are verified.
+// backend lowers every trap site to its one helper, pert.trap in internal/llvm.
+// The record is build-linked, with bounded stack-only operand rendering for
+// assert_eq (X6). The helper writes the record to file descriptor 2, then
+// aborts. Trap reporting requests no dynamic storage (C27), and E13 observes
+// the record and the termination. Checked arithmetic, shifts, negation and
+// indexing contribute no site, like the scalar built-ins of B8.
 func intrinsicNoalloc(name string) noallocStatus {
 	if _, ok := trustedIntrinsics[name]; ok {
 		return noallocTrustDependent
@@ -83,7 +81,7 @@ func intrinsicNoalloc(name string) noallocStatus {
 		"store_be", "atomic_u32", "atomic_load", "atomic_store", "atomic_fetch_add", "split_write":
 		return noallocVerified
 	case "assert", "assert_eq", "unreachable":
-		// E10: they only compare and trap; see the note above.
+		// E10, X6: comparison and trap reporting do not allocate.
 		return noallocVerified
 	case "drop", "thread::join":
 		// H18: the native join adapter's allocation cost is unproven.

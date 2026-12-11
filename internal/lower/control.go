@@ -313,7 +313,8 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	}
 	b.end(dispatch)
 	var join *ir.Block
-	for i := 0; i < n; i++ {
+	// S16, Y24: once the default edge is set, later arms cannot match.
+	for i := 0; i < n && dispatch.Default == nil; i++ {
 		p := pats(i)
 		if len(p) == 0 {
 			continue

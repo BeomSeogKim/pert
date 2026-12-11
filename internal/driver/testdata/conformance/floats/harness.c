@@ -127,7 +127,10 @@ enum { EQ = 1, NE = 2, LT = 4, LE = 8, GT = 16, GE = 32 };
 int main(int argc, char **argv) {
 	if (argc > 1) {
 		/* E24, X6: NaN is unequal to itself, so the assertion traps. */
-		p_assert_eq(NAN, NAN);
+		const uint32_t bits = UINT32_C(0x7fc00001);
+		float nan;
+		memcpy(&nan, &bits, sizeof nan);
+		p_assert_eq(nan, nan);
 		return 0;
 	}
 	volatile double vd;

@@ -441,9 +441,8 @@ func termination(status syscall.WaitStatus, entered bool) string {
 	return "abnormally"
 }
 
-// trapEvidence reads E11's record from the last line of standard error
-// and accepts it only when the compiler emitted that exact record in this
-// build (E13).
+// trapEvidence accepts E11's final record only when the compiler emitted
+// its kind and span in this build (E13), with an X6 suffix for assert_eq.
 func (t *testRun) trapEvidence(stderr []byte) *testTrap {
 	text, ok := bytes.CutSuffix(stderr, []byte("\n"))
 	if !ok {
@@ -451,7 +450,26 @@ func (t *testRun) trapEvidence(stderr []byte) *testTrap {
 	}
 	line := text[bytes.LastIndexByte(text, '\n')+1:]
 	record, ok := bytes.CutPrefix(line, []byte("pert-trap "))
-	if !ok || !strings.Contains(t.ll, `c"`+llvmText(string(line)+"\n")+`"`) {
+	if !ok {
+		return nil
+	}
+	linked := string(line) + "\n"
+	var operands []string
+	if i := bytes.Index(line, []byte(llvm.AssertOperandsMarker)); i >= 0 {
+		end := i + len(llvm.AssertOperandsMarker)
+		linked = string(line[:end])
+		if !bytes.HasSuffix(line, []byte("]}")) ||
+			len(line)-end > 2*llvm.AssertOperandMaxBytes+len(`"",""]}`) ||
+			json.Unmarshal(line[end-1:len(line)-1], &operands) != nil || len(operands) != 2 {
+			return nil
+		}
+		for _, operand := range operands {
+			if len(operand) == 0 || len(operand) > llvm.AssertOperandMaxBytes {
+				return nil
+			}
+		}
+	}
+	if !strings.Contains(t.ll, `c"`+llvmText(linked)+`"`) {
 		return nil
 	}
 	var parsed struct {
@@ -467,7 +485,7 @@ func (t *testRun) trapEvidence(stderr []byte) *testTrap {
 		json.Unmarshal(parsed.Span[2], &span.End) != nil {
 		return nil
 	}
-	return &testTrap{Kind: parsed.Kind, Span: span, Termination: "SIGABRT"}
+	return &testTrap{Kind: parsed.Kind, Span: span, Termination: "SIGABRT", Operands: operands}
 }
 
 // llvmText escapes s as the LLVM emitter writes constant byte strings.

@@ -247,6 +247,11 @@ func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
 		return nil
 	}
 	if e.Op == "&&" || e.Op == "||" {
+		// I2, T24: if the left operand continued, a never result means
+		// the checker established that evaluating the right is mandatory.
+		if t == types.Typ[types.Never] {
+			return b.expr(e.Y)
+		}
 		rhs, join := b.block(), b.block(boolean)
 		branch := &ir.Branch{Cond: x, Then: rhs, Else: join, ElseArgs: []*ir.Value{x}}
 		if e.Op == "||" {
@@ -475,25 +480,16 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 			return b.constant(unit, "()", site) // E25: () == () is true
 		}
 		if !scalarComparison(vals[0].Type) {
-			// X6: a structural assert_eq is a failed assert when the
-			// operands differ.
+			// X6: use structural equality and keep the already evaluated
+			// operands for the evidence on failure.
 			eq := b.equal(vals[0], vals[1], site)
 			if !b.live() {
 				return nil
 			}
-			return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "assert", Args: []*ir.Value{eq}}, t, site)
+			vals = append(vals, eq)
 		}
 	case "equal_elements":
-		if viewElem(vals[0].Type) == unit {
-			// K8, E25: unit elements are equal, so only the lengths decide.
-			x := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[:1]}, size, site)
-			y := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[1:]}, size, site)
-			return b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{x, y}}, boolean, site)
-		}
-		if elem := viewElem(vals[0].Type); elem == nil || !scalarComparison(elem) {
-			b.unsupported(site, "equal_elements on %s", vals[0].Type)
-			return nil
-		}
+		return b.equalElements(vals, site)
 	case "drop": // F2: the ownership plan records the explicit release.
 		return b.constant(unit, "()", site)
 	case "copy":

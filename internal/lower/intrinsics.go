@@ -51,6 +51,49 @@ func viewElem(t types.Type) types.Type {
 	return nil
 }
 
+// K8, E25–E27: compare lengths, then compare the elements structurally in
+// index order. Unit elements are always equal, so only the lengths decide.
+func (b *builder) equalElements(vals []*ir.Value, site source.Span) *ir.Value {
+	elem := viewElem(vals[0].Type)
+	if elem == nil {
+		b.unsupported(site, "equal_elements on %s", vals[0].Type)
+		return nil
+	}
+	if scalarComparison(elem) {
+		return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "equal_elements", Args: vals}, boolean, site)
+	}
+	length := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[:1]}, size, site)
+	other := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[1:]}, size, site)
+	same := b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{length, other}}, boolean, site)
+	if elem == unit {
+		return same
+	}
+
+	head, compare, next, done := b.block(size), b.block(), b.block(), b.block(boolean)
+	zero := b.constant(size, "0", site)
+	b.end(&ir.Branch{Cond: same, Then: head, ThenArgs: []*ir.Value{zero}, Else: done, ElseArgs: []*ir.Value{same}})
+
+	b.current = head
+	index := head.Params[0]
+	inBounds := b.emit(ir.Op{Kind: ir.Lt, Args: []*ir.Value{index, length}}, boolean, site)
+	exhausted := b.constant(boolean, "true", site)
+	b.end(&ir.Branch{Cond: inBounds, Then: compare, Else: done, ElseArgs: []*ir.Value{exhausted}})
+
+	b.current = compare
+	x := b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{vals[0], index}}, elem, site)
+	y := b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{vals[1], index}}, elem, site)
+	equal := b.equal(x, y, site)
+	b.end(&ir.Branch{Cond: equal, Then: next, Else: done, ElseArgs: []*ir.Value{equal}})
+
+	b.current = next
+	one := b.constant(size, "1", site)
+	advanced := b.emit(ir.Op{Kind: ir.Add, Args: []*ir.Value{index, one}}, size, site)
+	b.end(&ir.Jump{To: head, Args: []*ir.Value{advanced}})
+
+	b.current = done
+	return done.Params[0]
+}
+
 // T21, K5: compare the mathematical value of x with each discriminant. A
 // discriminant outside the range of x's type matches no value of x, so x
 // is never truncated before the comparison.

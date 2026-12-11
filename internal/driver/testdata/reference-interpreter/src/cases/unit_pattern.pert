@@ -1,4 +1,4 @@
-// Y24: a unit pattern.
+// S16, Y24: the unit pattern takes the only value before the wildcard.
 // case unit-pattern 21 0 -> 42
 import fixture::arithmetic;
 
@@ -9,5 +9,10 @@ fn entry(x: i64, y: i64) -> i64 {
 }
 
 fn op(x: i64, y: i64) -> i64 {
-    return match () { () => x * 2 };
+    let first = match () { () => x, _ => y };
+    return first + statement(x, y);
+}
+
+fn statement(x: i64, y: i64) -> i64 {
+    match () { () => { return x; }, _ => { return y; } }
 }

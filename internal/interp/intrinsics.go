@@ -13,10 +13,14 @@ func intrinsic(op *ir.Op, args []Value, t types.Type) (Value, error) {
 	case "assert", "assert_eq":
 		passed := args[0]
 		if op.Callee == "assert_eq" {
-			var err error
-			passed, err = comparison(ir.Eq, args[0], args[1])
-			if err != nil {
-				return Value{}, err
+			if len(args) == 3 {
+				passed = args[2] // X6: lowering computed the structural equality.
+			} else {
+				var err error
+				passed, err = comparison(ir.Eq, args[0], args[1])
+				if err != nil {
+					return Value{}, err
+				}
 			}
 		}
 		if passed.Bits == 0 {

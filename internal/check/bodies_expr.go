@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"pert/internal/lit"
@@ -314,6 +315,12 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		}
 		if x == bodyNever {
 			return bodyNever
+		}
+		// I2, T24: a literal can require the never-returning right operand.
+		if y == bodyNever {
+			if value, known := ownershipBool(e.X); known && value == (e.Op == "&&") {
+				return bodyNever
+			}
 		}
 		return bodyBool
 	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
@@ -630,7 +637,7 @@ func bodyEquality(t types.Type, active map[*types.TypeName]bool) bool {
 // so a temporary holding one would leave its obligation (E4) unmet.
 func (c *bodyChecker) comparedResults(operands ...syntax.Expr) {
 	for _, e := range operands {
-		if holdsResult(c.info.Types[e], make(map[*types.TypeName]bool)) && !c.comparedPlace(e) {
+		if !c.comparedPlace(e) && c.comparedValueHoldsResult(e) {
 			c.report("RESULT.0001", bodySpan(e), "a Result compared as a temporary is never discharged")
 		}
 	}
@@ -655,35 +662,35 @@ func (c *bodyChecker) comparedPlace(e syntax.Expr) bool {
 	return false
 }
 
-// holdsResult reports a type with a Result in some part (E4).
-func holdsResult(t types.Type, active map[*types.TypeName]bool) bool {
-	switch t := t.(type) {
-	case *types.Result:
+// E4, E28, F4: check the components that a constructor actually stores. For
+// an unknown value, check all possible by-value components.
+func (c *bodyChecker) comparedValueHoldsResult(e syntax.Expr) bool {
+	t := c.info.Types[e]
+	if ownershipResultType(t) {
 		return true
-	case *types.Array:
-		return holdsResult(t.Elem, active)
-	case *types.Option:
-		return holdsResult(t.Elem, active)
-	case *types.Named:
-		if active[t.Obj] {
+	}
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.PathExpr:
+		if matchKnownVariant(c.info, e) != nil {
 			return false
 		}
-		active[t.Obj] = true
-		defer delete(active, t.Obj)
-		for _, f := range t.Obj.Fields {
-			if holdsResult(f.Type, active) {
-				return true
-			}
+	case *syntax.CallExpr:
+		if matchKnownVariant(c.info, e) != nil {
+			return slices.ContainsFunc(e.Args, func(arg *syntax.Arg) bool {
+				return c.comparedValueHoldsResult(arg.X)
+			})
 		}
-		for _, v := range t.Obj.Variants {
-			for _, payload := range v.Payloads { // F4: every payload
-				if holdsResult(payload, active) {
-					return true
-				}
-			}
+		if len(e.Fields) > 0 {
+			return slices.ContainsFunc(e.Fields, func(field *syntax.FieldInit) bool {
+				return c.comparedValueHoldsResult(field.Value)
+			})
+		}
+	case *syntax.ArrayExpr:
+		if a, ok := t.(*types.Array); ok {
+			return a.Len != 0 && slices.ContainsFunc(e.Elems, c.comparedValueHoldsResult)
 		}
 	}
-	return false
+	return ownershipContains(t, ownershipResultType, make(map[*types.TypeName]bool))
 }
 
 func sequence(t types.Type) types.Type {

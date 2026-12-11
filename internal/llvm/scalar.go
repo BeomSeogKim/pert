@@ -297,8 +297,8 @@ func viewElement(t types.Type) types.Type {
 }
 
 // K8, E26-E27: unequal lengths are unequal; otherwise compare elements in
-// ascending order until the first mismatch. Stage 0 compares scalar
-// elements, which the lowering has checked.
+// ascending order until the first mismatch. This intrinsic handles scalar
+// elements; lowering emits structural comparisons for aggregate elements.
 func (e *emitter) equalElements(op *ir.Op, result string) {
 	a, b := op.Args[0], op.Args[1]
 	length := e.temp("extractvalue %s %s, 1", viewType, valueName(a))

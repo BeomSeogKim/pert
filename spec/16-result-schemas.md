@@ -268,7 +268,8 @@ item := { "id": TEXT, "kind": "test" | "rule_fixture" | "compile_fixture",
           "outcome": "pass" | "fail" | "skipped" | "timeout" | "unavailable",
           "reason": TEXT                with skipped and unavailable
           "entered": BOOL               body entry, or the fixture check ran
-          "trap": { "kind": name, "span": U<span>, "termination": TEXT },
+          "trap": { "kind": name, "span": U<span>, "termination": TEXT,
+                    "operands": [TEXT, TEXT] only for a failed assert_eq, left then right (X6) },
           "deadline_ms": N, "stdout": U<stream>, "stderr": U<stream>,
           "occurrences": [TEXT]         the ids of its occurrences in the result
           "diagnostics": [occurrence] } a fixture's own check; `end` omits them

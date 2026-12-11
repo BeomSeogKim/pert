@@ -534,6 +534,11 @@ func (e *emitter) switchTerm(t *ir.Switch) {
 // build, so they survive optimization; E12, C1: the trap helper writes that
 // record to standard error and then aborts, without allocating.
 func (e *emitter) trap(kind string, site source.Span) {
+	name, record := e.linkTrapRecord(kind, site, "")
+	e.endTrap("@"+name, strconv.Itoa(len(record)))
+}
+
+func (e *emitter) linkTrapRecord(kind string, site source.Span, suffix string) (string, string) {
 	path := ""
 	if site.File != nil {
 		path = site.File.Path
@@ -541,6 +546,9 @@ func (e *emitter) trap(kind string, site source.Span) {
 	comment := fmt.Sprintf("%s %s:%d-%d", kind, path, site.Start, site.End)
 	comment = strings.ReplaceAll(strings.ReplaceAll(comment, "\n", `\n`), "\r", `\r`)
 	record := trapRecord(kind, path, site)
+	if suffix != "" {
+		record = strings.TrimSuffix(record, "}\n") + suffix
+	}
 	name, ok := e.traps[record]
 	if !ok {
 		name = "pert.trap." + strconv.Itoa(len(e.traps)+1)
@@ -548,7 +556,11 @@ func (e *emitter) trap(kind string, site source.Span) {
 		e.intrinsics[name] = fmt.Sprintf("@%s = private unnamed_addr constant [%d x i8] c\"%s\"\n", name, len(record), llvmBytes(record))
 	}
 	e.line("; trap %s", comment)
-	e.line("call void @pert.trap(ptr @%s, i64 %d)", name, len(record))
+	return name, record
+}
+
+func (e *emitter) endTrap(record, length string) {
+	e.line("call void @pert.trap(ptr %s, i64 %s)", record, length)
 	e.line("unreachable")
 	e.intrinsics["pert.trap"] = trapHelper
 	e.intrinsics["write"] = "declare i64 @write(i32, ptr, i64)\n"
@@ -594,10 +606,14 @@ func llvmBytes(s string) string {
 }
 
 func (e *emitter) check(failed, kind string, site source.Span) {
+	e.checkTrap(failed, func() { e.trap(kind, site) })
+}
+
+func (e *emitter) checkTrap(failed string, report func()) {
 	trap := e.freshLabel("trap")
 	next := e.freshLabel("check")
 	e.line("br i1 %s, label %%%s, label %%%s", failed, trap, next)
 	e.start(trap)
-	e.trap(kind, site)
+	report()
 	e.start(next)
 }

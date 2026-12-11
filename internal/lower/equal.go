@@ -22,35 +22,40 @@ func (b *builder) equal(x, y *ir.Value, site source.Span) *ir.Value {
 			vy := b.emit(ir.Op{Kind: ir.SlotView, Slot: b.slot("", y, site)}, view, site)
 			return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "equal_elements", Args: []*ir.Value{vx, vy}}, boolean, site)
 		}
-		return b.allEqual(x, y, int(t.Len), func(int) types.Type { return t.Elem }, site)
+		return b.fieldsEqual(x, y, int(t.Len), func(int) types.Type { return t.Elem }, site)
 	case *types.Named:
 		if t.Obj.Kind == types.StructType {
-			return b.allEqual(x, y, len(t.Obj.Fields), func(i int) types.Type { return t.Obj.Fields[i].Type }, site)
+			return b.fieldsEqual(x, y, len(t.Obj.Fields), func(i int) types.Type { return t.Obj.Fields[i].Type }, site)
 		}
-		payloads := make([]types.Type, len(t.Obj.Variants))
+		payloads := make([][]types.Type, len(t.Obj.Variants))
 		for i, v := range t.Obj.Variants {
-			payloads[i] = v.Payload
+			payloads[i] = v.Payloads
 		}
 		return b.variantsEqual(x, y, payloads, site)
 	case *types.Option:
-		return b.variantsEqual(x, y, []types.Type{nil, t.Elem}, site) // None, Some (T22)
+		return b.variantsEqual(x, y, [][]types.Type{nil, {t.Elem}}, site) // None, Some (T22)
 	case *types.Result:
-		return b.variantsEqual(x, y, []types.Type{t.Ok, t.Err}, site)
+		return b.variantsEqual(x, y, [][]types.Type{{t.Ok}, {t.Err}}, site)
 	}
 	return b.constant(boolean, "true", site) // E25: () == ()
 }
 
-// allEqual compares the n fields or elements of x and y in order and stops
-// at the first unequal pair.
-func (b *builder) allEqual(x, y *ir.Value, n int, part func(int) types.Type, site source.Span) *ir.Value {
+func (b *builder) fieldsEqual(x, y *ir.Value, n int, part func(int) types.Type, site source.Span) *ir.Value {
+	return b.allEqual(n, func(i int) *ir.Value {
+		px := b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{x}, Fields: []int{i}}, part(i), site)
+		py := b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{y}, Fields: []int{i}}, part(i), site)
+		return b.equal(px, py, site)
+	}, site)
+}
+
+// E27: compare each pair in order, stopping at the first unequal pair.
+func (b *builder) allEqual(n int, compare func(int) *ir.Value, site source.Span) *ir.Value {
 	if n == 0 {
 		return b.constant(boolean, "true", site)
 	}
 	join := b.block(boolean)
 	for i := 0; i < n; i++ {
-		px := b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{x}, Fields: []int{i}}, part(i), site)
-		py := b.emit(ir.Op{Kind: ir.Field, Args: []*ir.Value{y}, Fields: []int{i}}, part(i), site)
-		eq := b.equal(px, py, site)
+		eq := compare(i)
 		if i == n-1 {
 			b.end(&ir.Jump{To: join, Args: []*ir.Value{eq}})
 			break
@@ -63,9 +68,8 @@ func (b *builder) allEqual(x, y *ir.Value, n int, part func(int) types.Type, sit
 	return join.Params[0]
 }
 
-// variantsEqual compares the tags of x and y, then the payload of the
-// active variant; payloads[i] is nil for a variant without one.
-func (b *builder) variantsEqual(x, y *ir.Value, payloads []types.Type, site source.Span) *ir.Value {
+// E27: compare tags before the active variant's payloads.
+func (b *builder) variantsEqual(x, y *ir.Value, payloads [][]types.Type, site source.Span) *ir.Value {
 	tx := b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{x}}, size, site)
 	ty := b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{y}}, size, site)
 	same := b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{tx, ty}}, boolean, site)
@@ -75,7 +79,7 @@ func (b *builder) variantsEqual(x, y *ir.Value, payloads []types.Type, site sour
 	sw := &ir.Switch{Value: tx}
 	var cases []*ir.Block
 	for i, p := range payloads {
-		if p == nil {
+		if len(p) == 0 {
 			continue
 		}
 		sw.Values = append(sw.Values, uint64(i))
@@ -94,9 +98,13 @@ func (b *builder) variantsEqual(x, y *ir.Value, payloads []types.Type, site sour
 	for i, c := range cases {
 		b.current = c
 		variant := int(sw.Values[i])
-		px := b.emit(ir.Op{Kind: ir.VariantPayload, Args: []*ir.Value{x}, Variant: variant}, payloads[variant], site)
-		py := b.emit(ir.Op{Kind: ir.VariantPayload, Args: []*ir.Value{y}, Variant: variant}, payloads[variant], site)
-		b.end(&ir.Jump{To: join, Args: []*ir.Value{b.equal(px, py, site)}})
+		parts := payloads[variant]
+		eq := b.allEqual(len(parts), func(j int) *ir.Value {
+			px := b.emit(ir.Op{Kind: ir.VariantPayload, Args: []*ir.Value{x}, Variant: variant, Fields: []int{j}}, parts[j], site)
+			py := b.emit(ir.Op{Kind: ir.VariantPayload, Args: []*ir.Value{y}, Variant: variant, Fields: []int{j}}, parts[j], site)
+			return b.equal(px, py, site)
+		}, site)
+		b.end(&ir.Jump{To: join, Args: []*ir.Value{eq}})
 	}
 	b.current = join
 	return join.Params[0]

@@ -1,0 +1,37 @@
+// I2, T24: a forced RHS ends the path; a short-circuited RHS does not run.
+// case forced-and 0 0 -> unreachable_executed
+// case forced-or 1 0 -> unreachable_executed
+// case skipped-rhs 2 0 -> 7
+// case dynamic-rhs 2 3 -> unreachable_executed
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    if x == 0 { return forced_and(); }
+    if x == 1 { return forced_or(); }
+    _ = false && unreachable();
+    _ = true || unreachable();
+    _ = (y == 3) && unreachable();
+    return 7;
+}
+
+fn forced_and() -> i64 {
+    _ = true && unreachable();
+}
+
+fn forced_or() -> i64 {
+    _ = (false) || unreachable();
+}
+
+fn stop() -> never {
+    unreachable();
+}
+
+fn forced_call() -> never {
+    _ = true && stop();
+}

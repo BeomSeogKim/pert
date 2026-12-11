@@ -280,8 +280,16 @@ int main(int argc, char **argv) {
 	if out, err := exec.Command(exe).CombinedOutput(); err != nil {
 		t.Fatalf("passing assertions: %v\n%s", err, out)
 	}
-	for _, mode := range []string{"assert", "bool", "int", "enum"} {
-		expectTrap(t, exec.Command(exe, mode), "assert_failed", siteSpan)
+	for _, test := range []struct {
+		mode     string
+		operands []string
+	}{
+		{"assert", nil},
+		{"bool", []string{"false", "true"}},
+		{"int", []string{"42", "0"}},
+		{"enum", []string{"Flag::Red", "Flag::Blue"}},
+	} {
+		expectTrap(t, exec.Command(exe, test.mode), "assert_failed", siteSpan, test.operands...)
 	}
 }
 

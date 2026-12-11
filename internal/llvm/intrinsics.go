@@ -147,18 +147,22 @@ func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 	e.emitValue(result, "phi %s [ zeroinitializer, %%%s ]%s, [ %s, %%%s ]", typ, from, none, sliced, some)
 }
 
-// E25, X6: the milestone compares integer, float, bool, char and
-// fieldless enum values.
+// E25-E27, X6: use a precomputed predicate for structural equality and
+// preserve both original operands on the failure path.
 func (e *emitter) assertEqual(op *ir.Op) {
 	lhs, rhs := op.Args[0], op.Args[1]
-	named, isNamed := lhs.Type.(*types.Named)
-	if !types.IsInteger(lhs.Type) && !isFloat(lhs.Type) && lhs.Type != types.Typ[types.Bool] && lhs.Type != types.Typ[types.Char] &&
-		!(isNamed && named.Obj.Kind == types.EnumType) {
-		e.fail("unsupported assert_eq operand type %v", lhs.Type)
-		return
+	var failed string
+	if len(op.Args) == 3 {
+		failed = e.temp("xor i1 %s, true", valueName(op.Args[2]))
+	} else {
+		if !types.IsInteger(lhs.Type) && !isFloat(lhs.Type) && lhs.Type != types.Typ[types.Bool] &&
+			lhs.Type != types.Typ[types.Char] && !fieldlessVariant(lhs.Type) {
+			e.fail("unsupported assert_eq operand type %v", lhs.Type)
+			return
+		}
+		failed = e.temp("%s", unequal(lhs.Type, e.storageType(lhs.Type), valueName(lhs), valueName(rhs)))
 	}
-	failed := e.temp("%s", unequal(lhs.Type, e.storageType(lhs.Type), valueName(lhs), valueName(rhs)))
-	e.check(failed, "assert_failed", op.Site)
+	e.checkTrap(failed, func() { e.assertionTrap(op) })
 }
 
 // unequal is the != of E24 and E25 on two scalars of type t: true on NaN

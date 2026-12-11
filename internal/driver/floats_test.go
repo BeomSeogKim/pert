@@ -36,7 +36,8 @@ func TestConformanceFloats(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := bytes.Index(source, []byte("assert_eq(a, b)"))
-	record := fmt.Sprintf(`pert-trap {"kind":"assert_failed","span":["app/src/rows.pert",%d,%d]}`+"\n", at, at+len("assert_eq(a, b)"))
+	record := fmt.Sprintf(`pert-trap {"kind":"assert_failed","span":["app/src/rows.pert",%d,%d],"operands":["f32(0x7fc00001)","f32(0x7fc00001)"]}`+"\n",
+		at, at+len("assert_eq(a, b)"))
 
 	for _, config := range []string{"debug", "release"} {
 		t.Run(config, func(t *testing.T) {

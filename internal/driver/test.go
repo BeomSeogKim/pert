@@ -35,9 +35,10 @@ type testItem struct {
 }
 
 type testTrap struct {
-	Kind        string `json:"kind"`
-	Span        any    `json:"span"`
-	Termination string `json:"termination"`
+	Kind        string   `json:"kind"`
+	Span        any      `json:"span"`
+	Termination string   `json:"termination"`
+	Operands    []string `json:"operands,omitempty"` // X6: left then right, only for assert_eq.
 }
 
 type testStream struct {

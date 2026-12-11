@@ -44,8 +44,8 @@ func compileHarness(t *testing.T, text, harness string) string {
 
 // expectTrap runs cmd and requires the E12 termination by SIGABRT, no
 // standard output and, on standard error, exactly the trap record of kind
-// at span (E11, B10).
-func expectTrap(t *testing.T, cmd *exec.Cmd, kind, span string) {
+// at span (E11, B10), with operand renderings for assert_eq (X6).
+func expectTrap(t *testing.T, cmd *exec.Cmd, kind, span string, operands ...string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -56,7 +56,11 @@ func expectTrap(t *testing.T, cmd *exec.Cmd, kind, span string) {
 		return
 	}
 	status := exit.Sys().(syscall.WaitStatus)
-	want := `pert-trap {"kind":"` + kind + `","span":` + span + "}\n"
+	want := `pert-trap {"kind":"` + kind + `","span":` + span
+	if len(operands) == 2 {
+		want += `,"operands":["` + operands[0] + `","` + operands[1] + `"]`
+	}
+	want += "}\n"
 	if !status.Signaled() || status.Signal() != syscall.SIGABRT || stdout.Len() != 0 || stderr.String() != want {
 		t.Errorf("%v: got %v, stdout %q, stderr %q; want SIGABRT and stderr %q", cmd.Args, status, stdout.String(), stderr.String(), want)
 	}

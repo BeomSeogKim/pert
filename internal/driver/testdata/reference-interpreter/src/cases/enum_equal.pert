@@ -1,0 +1,13 @@
+// E25, I24: fieldless enum equality compares discriminants.
+// case enum-equal 1 1 -> 1
+// case enum-unequal 1 2 -> 0
+import fixture::arithmetic;
+
+enum Step { One, Two }
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let left = if x == 1 { Step::One } else { Step::Two };
+    let right = if y == 1 { Step::One } else { Step::Two };
+    return arithmetic::end(x, if left == right { 1i64 } else { 0i64 });
+}

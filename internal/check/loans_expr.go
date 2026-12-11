@@ -337,6 +337,17 @@ func (c *loanWalk) move(e *syntax.MoveExpr, out loanSlot) {
 }
 
 func (c *loanWalk) binary(e *syntax.BinaryExpr) {
+	if e.Op == "==" || e.Op == "!=" {
+		switch c.info.Types[e.X].(type) {
+		case *types.Array, *types.Named, *types.Option, *types.Result:
+			// E27, O8, O12, I1: borrow the left place before evaluating the
+			// right operand, and retain both loans until the comparison.
+			x := c.borrow(e.X, bodySpan(e.X), c.expr(e.X, true), loanShared)
+			y := c.borrow(e.Y, bodySpan(e.Y), c.expr(e.Y, true), loanShared)
+			c.emit(loanEvent{at: e.Sp, uses: []loanSlot{x, y}})
+			return
+		}
+	}
 	c.expr(e.X, false)
 	if e.Op != "&&" && e.Op != "||" {
 		c.expr(e.Y, false)
@@ -408,7 +419,7 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 			values[i] = c.take(arg.X)
 		case mode == syntax.Read && !arg.Write:
 			values[i] = c.expr(arg.X, true)
-			uses = append(uses, c.borrow(arg, values[i], loanShared))
+			uses = append(uses, c.borrow(arg.X, arg.Sp, values[i], loanShared))
 			shared = append(shared, arg.X)
 		case mode == syntax.Write && arg.Write:
 			owner := ownershipChecker{info: c.info}
@@ -419,7 +430,7 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 			}
 			values[i] = c.expr(place, true)
 			if owner.mutable(arg.X) {
-				uses = append(uses, c.borrow(arg, values[i], loanExclusive))
+				uses = append(uses, c.borrow(arg.X, arg.Sp, values[i], loanExclusive))
 			}
 		default:
 			values[i] = c.expr(arg.X, false)
@@ -540,11 +551,11 @@ func loanViewElement(refs loanRefs, part string, t types.Type) loanRefs {
 	return out
 }
 
-func (c *loanWalk) borrow(arg *syntax.Arg, v loanSlot, mode loanKind) loanSlot {
+func (c *loanWalk) borrow(expr syntax.Expr, at source.Span, v loanSlot, mode loanKind) loanSlot {
 	out := c.slot()
-	places := func(in loanState) loanRefs { return loanArgumentBacking(in[v], arg.X) }
+	places := func(in loanState) loanRefs { return loanArgumentBacking(in[v], expr) }
 	c.emit(loanEvent{
-		at: arg.Sp, uses: []loanSlot{v}, def: out, places: places, access: mode,
+		at: at, uses: []loanSlot{v}, def: out, places: places, access: mode,
 		value: func(in loanState) loanRefs { return loanRetag(places(in), mode) },
 	})
 	return out
