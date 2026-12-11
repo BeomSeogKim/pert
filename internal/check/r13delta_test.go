@@ -29,9 +29,9 @@ func TestR13Delta(t *testing.T) {
 		{"g23 conditional arm", fns + "fn f(a: read Allocator, k: bool) -> u8 { let g = grab; return run(if k { ok } else { g }, a); }", []string{"COST.0003"}},
 		{"g24 element", fns + "fn f(a: read Allocator) -> u8 { let gs = [grab, ok]; return run(gs[0usize], a); }", []string{"COST.0003"}},
 		{"g27 inside noalloc", fns + "@noalloc fn f(a: read Allocator) -> u8 { let g = grab; let h: @noalloc fn(read Allocator) -> u8 = g; return h(a); }", []string{"COST.0003"}},
-		{"verified binding", fns + "fn f(a: read Allocator) -> u8 { let g = ok; return run(g, a); }", []string{"COST.0003"}},
+		{"verified binding", fns + "fn f(a: read Allocator) -> u8 { let g = ok; return run(g, a); }", nil}, // C32 (T162)
 		{"name conversions stay decided", fns + "fn f(a: read Allocator, k: bool) -> u8 { return run(if k { ok } else { ok }, a) + run(ok, a); }", nil},
-		{"g15 ordinary indirect call", fns + "@noalloc fn f(a: read Allocator) -> u8 { let g: fn(read Allocator) -> u8 = ok; return g(a); }", []string{"COST.0002"}},
+		{"g15 ordinary indirect call", fns + "@noalloc fn f(a: read Allocator) -> u8 { let g: fn(read Allocator) -> u8 = ok; return g(a); }", nil}, // C32 (T162)
 		// 2, T25, Y10, C6: payloads and joins.
 		{"g26 payload of a verified name", fns + "fn f(a: read Allocator) -> u8 { let o: Option<@noalloc fn(read Allocator) -> u8> = Some(ok); return match o { Some(g) => run(g, a), None => 0u8 }; }", nil},
 		{"g08 payload of an allocating name", fns + "fn f(a: read Allocator) -> u8 { let o: Option<@noalloc fn(read Allocator) -> u8> = Some(grab); return match o { Some(g) => run(g, a), None => 0u8 }; }", []string{"COST.0003"}},

@@ -7,6 +7,7 @@ extern uint64_t p_replace(void);
 extern uint64_t p_params(void);
 extern uint32_t p_wide(size_t);
 extern uint8_t p_small(void);
+extern uint8_t p_equal(size_t);
 
 static int failures;
 
@@ -23,5 +24,7 @@ int main(void) {
 	expect("params", p_params(), 2ull * 1048576 + 3);
 	expect("wide", p_wide(5), 2 * 0x1234);
 	expect("small", p_small(), 4);
+	expect("equal", p_equal(9999), 7);
+	expect("equal first", p_equal(0), 7);
 	return failures != 0;
 }

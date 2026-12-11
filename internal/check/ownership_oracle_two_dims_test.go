@@ -406,8 +406,8 @@ func oracleThreadRows() []oracleRow {
 			{"parent-loads", "_ = atomic_load($P, AtomicOrdering::Acquire);", nil},
 			{"parent-stores", "atomic_store($P, 3u32, AtomicOrdering::Release);", nil},
 			{"second-worker", "thread::spawn(t, bump($P)) as g { thread::join(move(g)); } else (_) {}", nil},
-			{"parent-replaces-whole", "$W = $NEW;", []string{"LOAN.0007", "THREAD.0008"}},
-			{"parent-moves-whole", "drop(move($W));", []string{"LOAN.0007"}},
+			{"parent-replaces-whole", "$W = $NEW;", []string{"LOAN.0010", "THREAD.0008"}},
+			{"parent-moves-whole", "drop(move($W));", []string{"LOAN.0010"}},
 			{"after-join-moves", "AFTER drop(move($W));", nil},
 		} {
 			fresh := map[string]string{"binding": "atomic_u32(1u32)", "field": "Cells(c: atomic_u32(1u32), d: atomic_u32(1u32))",

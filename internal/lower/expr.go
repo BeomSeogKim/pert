@@ -274,6 +274,23 @@ var binaryOps = map[string]ir.OpKind{
 // I1, I2: the left operand is evaluated before the right operand, and a
 // short-circuit operator passes the left value straight to the join.
 func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
+	if (e.Op == "==" || e.Op == "!=") && check.LargeArray(b.info.Types[e.X]) {
+		// E26, E27, K8 (T162): a large array stays in storage; its
+		// elements compare through views of the two places, in order.
+		vx := b.sequence(e.X, e.Sp, true, nil)
+		if !b.live() {
+			return nil
+		}
+		vy := b.sequence(e.Y, e.Sp, true, nil)
+		if !b.live() {
+			return nil
+		}
+		eq := b.equalElements([]*ir.Value{vx, vy}, e.Sp)
+		if e.Op == "!=" && eq != nil {
+			return b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{eq, b.constant(boolean, "false", e.Sp)}}, t, e.Sp)
+		}
+		return eq
+	}
 	x := b.expr(e.X)
 	if !b.live() {
 		return nil

@@ -142,11 +142,14 @@ func (c *loanWalk) spawn(s *syntax.SpawnStmt) {
 
 func (c *loanWalk) threadBorrow(arg *syntax.Arg, value loanSlot, mode loanKind, borrowPlace bool) loanSlot {
 	out := c.slot()
-	places := func(in loanState) loanRefs {
-		refs := make(loanRefs)
+	backing := func(in loanState) loanRefs {
 		if borrowPlace {
-			refs = loanArgumentBacking(in[value], arg.X)
+			return loanArgumentBacking(in[value], arg.X)
 		}
+		return make(loanRefs)
+	}
+	views := func(in loanState) loanRefs {
+		refs := make(loanRefs)
 		if mode == loanThreadRead {
 			for ref := range in[value] {
 				if ref.kind == loanView {
@@ -156,10 +159,19 @@ func (c *loanWalk) threadBorrow(arg *syntax.Arg, value loanSlot, mode loanKind, 
 		}
 		return refs
 	}
+	places := func(in loanState) loanRefs {
+		refs := backing(in)
+		maps.Copy(refs, views(in))
+		return refs
+	}
 	e := loanEvent{
 		at: arg.Sp, uses: []loanSlot{value}, def: out, places: places, access: mode,
 		value: func(in loanState) loanRefs {
-			return loanRetag(places(in), mode)
+			// O21 (T162): a view the worker reads stays a view, which a
+			// write overlaps (LOAN.0001) and a move outlives (LOAN.0007).
+			refs := loanRetag(backing(in), mode)
+			maps.Copy(refs, loanRetag(views(in), loanThreadView))
+			return refs
 		},
 	}
 	if mode == loanThreadRead && borrowPlace {

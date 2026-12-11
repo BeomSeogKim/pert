@@ -20,6 +20,23 @@ type noallocWalk struct {
 	// conversions collects the functions each one forms (C6).
 	converting  *noallocConversion
 	conversions *[]*noallocConversion
+	// bound maps an immutable local initialized by a free function name
+	// to that function (C32, T162).
+	bound map[*Local]*Func
+}
+
+// boundFunc returns the function an immutable local initialized by a free
+// function name stands for, through grouping parentheses (C32).
+func (w *noallocWalk) boundFunc(e syntax.Expr) *Func {
+	p, ok := ungroupOwnership(e).(*syntax.PathExpr)
+	if !ok {
+		return nil
+	}
+	local, ok := w.path(p.Path).(*Local)
+	if !ok {
+		return nil
+	}
+	return w.bound[local]
 }
 
 // noallocConversion is one conversion of a function value to a @noalloc
@@ -53,7 +70,7 @@ func (w *noallocWalk) namedLeaves(e syntax.Expr) bool {
 		return false
 	}
 	_, named := w.path(p.Path).(*Func)
-	return named
+	return named || w.boundFunc(p) != nil
 }
 
 func (w *noallocWalk) body() {
@@ -149,6 +166,15 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 			w.call(w.path(p.Path), span)
 			return
 		}
+		f, typed := w.info.Types[p].(*types.Func)
+		if fn := w.boundFunc(p); fn != nil && (!typed || !f.Noalloc) {
+			// C32, C3 (T162): a call through the binding is a direct call
+			// to the declaration it names. At a @noalloc type the call
+			// reaches it through the conversion's evidence (C4, C6), and a
+			// failed conversion is reported once there (D6).
+			w.call(fn, span)
+			return
+		}
 	}
 	if f, ok := w.info.Types[expr].(*types.Func); ok && f.Noalloc && w.indirect != nil {
 		// C4 (T143): the type carries @noalloc; the call reaches the
@@ -176,6 +202,15 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 		w.block(s)
 	case *syntax.LetStmt:
 		w.expr(s.Value)
+		if v, ok := ungroupOwnership(s.Value).(*syntax.PathExpr); ok && !s.Var {
+			local, isLocal := w.info.Defs[s.Name].(*Local)
+			if fn, isFunc := w.path(v.Path).(*Func); isLocal && isFunc {
+				if w.bound == nil {
+					w.bound = make(map[*Local]*Func)
+				}
+				w.bound[local] = fn // C32 (T162)
+			}
+		}
 	case *syntax.ReturnStmt:
 		w.expr(s.Value)
 	case *syntax.IfStmt:
@@ -254,6 +289,14 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 				w.converting.funcs = append(w.converting.funcs, callee)
 			} else if f, ok := w.info.Types[e].(*types.Func); ok && f.Noalloc {
 				callee.callers = append(callee.callers, noallocCall{from: w.indirect, span: e.Sp})
+			}
+		case *Local:
+			// C32, C6 (T162): a conversion of the binding carries the
+			// evidence of the declaration it names.
+			if fn := w.boundFunc(e); fn != nil && w.converting != nil {
+				if callee := w.byFunc[fn]; callee != nil && w.indirect != nil {
+					w.converting.funcs = append(w.converting.funcs, callee)
+				}
 			}
 		}
 	case *syntax.BinaryExpr:

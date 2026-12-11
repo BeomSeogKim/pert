@@ -254,6 +254,15 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		}
 		return 0, false
 	}
+	if typ := establishedType(c.info, t.Len); typ != nil && typ != types.Typ[types.Usize] {
+		// T37 (T162): a length whose established type is not usize is
+		// TYPE.0001, which Bodies reports, and is not evaluated.
+		if c.info.failedLengths == nil {
+			c.info.failedLengths = make(map[*syntax.ArrayType]*lengthFailure)
+		}
+		c.info.failedLengths[t] = &lengthFailure{code: "CONST.0002", expr: t.Len}
+		return 0, false
+	}
 	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
 	if fail != nil && fail.premise {
 		c.reportArity(fail.expr) // S26, B4, D6 (T157)
@@ -565,4 +574,44 @@ func (c *typeChecker) reportArity(e syntax.Expr) {
 		_, count, _ := intrinsicArity(lengthCallee(e).Name)
 		c.report("TYPE.0007", e.Sp, fmt.Sprintf("expected %d arguments, found %d", count, len(e.Args)))
 	}
+}
+
+// establishedType returns the type a constant expression has whatever its
+// context, where its form fixes one: a comparison or logical operation is
+// bool, a suffixed literal has its suffix, a named constant its declared
+// type, and arithmetic its operands' type. Nil where the context decides,
+// as for an unsuffixed literal (T37, T162).
+func establishedType(info *Info, e syntax.Expr) types.Type {
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.Lit:
+		switch e.Kind {
+		case "bool":
+			return types.Typ[types.Bool]
+		case "int":
+			if _, suffix := lit.Int(e.Text); suffix != "" {
+				return types.ByName[suffix]
+			}
+		}
+	case *syntax.BinaryExpr:
+		switch e.Op {
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+			return types.Typ[types.Bool]
+		case "<<", ">>":
+			return establishedType(info, e.X)
+		}
+		if t := establishedType(info, e.X); t != nil {
+			return t
+		}
+		return establishedType(info, e.Y)
+	case *syntax.UnaryExpr:
+		if e.Op == "!" {
+			return types.Typ[types.Bool]
+		}
+		return establishedType(info, e.X)
+	case *syntax.PathExpr:
+		if k, ok := info.Uses[e.Path.Segs[len(e.Path.Segs)-1]].(*Const); ok && k.Type != nil && k.Type != invalid {
+			return k.Type
+		}
+	}
+	return nil
 }

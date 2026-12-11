@@ -34,7 +34,11 @@ func (c *ownershipChecker) typedSubject(e syntax.Expr) bool {
 // conditional value to each value-producing arm.
 func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	if c.state == nil || !c.typed(e) && !c.typedSubject(e) {
+		c.rejectedBorrow(e)
 		if call, ok := e.(*syntax.CallExpr); ok && c.state != nil {
+			for _, a := range call.Args {
+				c.rejectedBorrow(a.X)
+			}
 			if local := calledTask(c.info, call); local != nil {
 				// H3, D6, Q2 (T161): a rejected drop or join (THREAD.0002)
 				// still consumes the handle, so the exit does not report
@@ -221,6 +225,17 @@ func matchKnownVariant(info *Info, e syntax.Expr) *VariantObj {
 }
 
 func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
+	if e.Op == "&&" || e.Op == "||" {
+		if full, chained := c.shortChain(e); chained {
+			if c.state == nil || full == nil {
+				return
+			}
+			skip := c.state
+			c.state = full
+			c.chainRight(e, skip)
+			return
+		}
+	}
 	c.expr(e.X, ownershipRead)
 	if c.state == nil {
 		return
@@ -243,18 +258,56 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 		c.state = live
 		return
 	}
-	skip := maps.Clone(c.state)
+	c.chainRight(e, maps.Clone(c.state))
+}
+
+// chainRight evaluates the right operand of a short-circuit operator in
+// the state where the left one has run, joins it with skip, the state
+// where it does not run, and returns the state where it has run.
+func (c *ownershipChecker) chainRight(e *syntax.BinaryExpr, skip ownershipState) ownershipState {
 	c.conditional++
 	c.expr(e.Y, ownershipRead)
 	c.conditional--
+	full := maps.Clone(c.state)
 	c.state = c.join(e.Sp, bodySpan(e.X), bodySpan(e.Y), skip, c.state)
+	return full
+}
+
+// shortChain evaluates a left operand that is itself a short-circuit of
+// the same operator, `a && b && c`: the last operand runs only where every
+// earlier one ran, so it starts from that state (I2; Q36, T161 s04b). It
+// returns false, evaluating nothing, for any other left operand.
+func (c *ownershipChecker) shortChain(e *syntax.BinaryExpr) (ownershipState, bool) {
+	x, ok := ungroupOwnership(e.X).(*syntax.BinaryExpr)
+	if !ok || x.Op != e.Op || !c.typed(x) {
+		return nil, false
+	}
+	if _, known := knownBool(c.info, x.X); known {
+		return nil, false
+	}
+	if _, known := knownBool(c.info, x); known {
+		return nil, false
+	}
+	full, nested := c.shortChain(x)
+	if !nested {
+		c.expr(x.X, ownershipRead)
+		if c.state == nil {
+			return nil, true
+		}
+		full = c.chainRight(x, maps.Clone(c.state))
+	}
+	return full, true
 }
 
 // O8–O10, O35: use the parameter's recorded mode. A read argument may
 // borrow a temporary through the call (milestone scope gap 13).
 func (c *ownershipChecker) argument(a *syntax.Arg, mode syntax.Mode) {
 	if c.state == nil || !c.typed(a.X) {
+		c.rejectedBorrow(a.X)
 		return
+	}
+	if a.Write {
+		c.noteStore(c.rootObject(a.X), a) // E32 (T162)
 	}
 	if a.Write != (mode == syntax.Write) {
 		message := "a write parameter requires a write argument"
@@ -516,5 +569,14 @@ func (c *ownershipChecker) restOwnsResult(matched syntax.Expr) bool {
 		default:
 			return true
 		}
+	}
+}
+
+// rejectedBorrow evaluates the operand of a rejected whole-array borrow
+// (TYPE.0009): its temporaries still end and can abandon an obligation,
+// an independent error under D6 (E4, E31; T162, VOTE10 probe 1).
+func (c *ownershipChecker) rejectedBorrow(e syntax.Expr) {
+	if x, ok := ungroupOwnership(e).(*syntax.IndexExpr); ok && x.Index == nil && c.state != nil && c.typed(x.X) {
+		c.expr(x.X, ownershipRead)
 	}
 }

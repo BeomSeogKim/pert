@@ -530,7 +530,12 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		result = bodyUnit
 	case "copy": // O2–O3
 		x := infer(0, want, syntax.Read)
-		domain(x, duplicable(x, make(map[*types.TypeName]bool)), "copy requires a duplicable type")
+		if x != invalid && x != bodyNever && !duplicable(x, make(map[*types.TypeName]bool)) {
+			// O2, Q2 (T162): OWN.0006 is the specific row; TYPE.0027
+			// applies only absent one.
+			c.report("OWN.0006", sp, "copy would duplicate a nonduplicable component or a pending obligation")
+			bad = true
+		}
 		result = x
 	case "alloc_bytes", "copy_bytes": // O27, O30, K10, G19
 		get(0, nominalType("Allocator"), syntax.Read)

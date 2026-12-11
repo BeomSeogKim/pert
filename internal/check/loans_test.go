@@ -36,7 +36,7 @@ func TestLoans(t *testing.T) {
 		want      []string
 	}{
 		{"missing origin", "fn f(v: View<Bytes>) -> View<Bytes> { return v; }", []string{"LOAN.0005"}},
-		{"origin names callee storage", "fn f(v: [u8; 1]) -> View<Bytes> from v { return v[..]; }", []string{"LOAN.0005"}},
+		{"origin names callee storage", "fn f(v: [u8; 1]) -> View<Bytes> from v { return v[..]; }", []string{"LOAN.0007"}}, // O19, O21 (T162, VOTE10)
 		{"misplaced origin", "fn f(v: View<Bytes> from static) { _ = v; }", []string{"LOAN.0005"}},
 		{"duplicate origin", "fn f(v: View<Bytes>) -> Option<View<Bytes> from v> from v { return Some(v); }", []string{"LOAN.0005"}},
 		{"wrong origin through a local",

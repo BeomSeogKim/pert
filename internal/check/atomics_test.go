@@ -44,7 +44,7 @@ func TestAtomicBodies(t *testing.T) {
 		{"write argument", "fn w(c: write AtomicU32) { _ = c; } fn f() { var c = atomic_u32(0u32); w(write c); }", "THREAD.0008"},
 		{"write argument holding a cell", "struct S { c: AtomicU32 } fn w(s: write S) { _ = s; } fn f() { var s = S(c: atomic_u32(0u32)); w(write s); }", "THREAD.0008"},
 		{"split_write of cells", "fn f() { var cs = [atomic_u32(0u32), atomic_u32(0u32)]; split_write(write cs[..], 1usize) as l, r { _ = len(l); _ = len(r); } else {} }", "THREAD.0008"},
-		{"copy of a cell", "fn f(c: read AtomicU32) { _ = copy(c); }", "TYPE.0027"}, // O2,
+		{"copy of a cell", "fn f(c: read AtomicU32) { _ = copy(c); }", "OWN.0006"}, // H14, Q2 (T162) // O2,
 		// I19: atomic_u32 is not a constant operation (chapter 09, Const no).
 		{"constant cell", "const C: AtomicU32 = atomic_u32(0u32);", "CONST.0002"},
 		// G9: unselected code is checked too.

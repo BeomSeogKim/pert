@@ -292,6 +292,13 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 			want = c.annotation(s.Type)
 		}
 		got := c.expect(s.Value, want, "TYPE.0001")
+		if _, place := got.(*types.Slice); place && bufferBytes(c.info, s.Value) {
+			// O40, Q3, D6 (T162): a Buffer's bytes are a place for
+			// borrowing or projection, not an initializer's value.
+			c.report("TYPE.0001", bodySpan(s.Value), "a Buffer's bytes are a place, not a value; borrow them or form a view")
+			c.info.Types[s.Value] = invalid
+			got = invalid
+		}
 		c.setLocal(s.Name, bodyBindingType(got, want))
 		return got == bodyNever
 	case *syntax.ReturnStmt:
@@ -534,6 +541,9 @@ func (c *bodyChecker) returnValue(e syntax.Expr, sp source.Span) {
 func (c *bodyChecker) expect(e syntax.Expr, want types.Type, code string) types.Type {
 	got := c.expr(e, want)
 	if !c.require(want, got, bodySpan(e), code) {
+		if bufferBytes(c.info, e) {
+			c.info.Types[e] = invalid // O40, D6 (T162): nothing later checks it
+		}
 		return invalid
 	}
 	return got
@@ -562,6 +572,16 @@ func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string)
 				return true
 			}
 			code = "TYPE.0021" // T25
+			if w.Unsafe != g.Unsafe {
+				// A12, T25, Q2, Q3 (T162, VOTE10 4): TYPE.0021 names
+				// modes, result and origin; a disagreement only in the
+				// caller obligation is the generic row.
+				stripped := *g
+				stripped.Unsafe = w.Unsafe
+				if bodyCompatible(want, &stripped) {
+					code = "TYPE.0001"
+				}
+			}
 		}
 	}
 	c.report(code, sp, fmt.Sprintf("expected %s, found %s", want, got))
@@ -701,4 +721,11 @@ func projectedTemporary(info *Info, e syntax.Expr) bool {
 		return !IterBorrows(info, e)
 	}
 	return false
+}
+
+// bufferBytes reports the projection b.bytes of a Buffer, through grouping
+// parentheses (O18, O40).
+func bufferBytes(info *Info, e syntax.Expr) bool {
+	s, ok := ungroupOwnership(e).(*syntax.SelectExpr)
+	return ok && s.Name.Name == "bytes" && IsBuffer(info.Types[s.X])
 }

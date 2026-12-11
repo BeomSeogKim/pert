@@ -93,6 +93,8 @@ type ownershipChecker struct {
 	// their arms, read where they end: a read call argument or a discard
 	// (T142, O36, O37). A mixed one there is released by its flag.
 	mixedOK, mixedInner map[syntax.Expr]bool
+	// ranges are the enclosing integer-range loops (E32, T162).
+	ranges []rangeLoop
 	// matched is the match subject being evaluated; projectedAway maps
 	// the base of a matched projection to it (tempResult, T161).
 	matched       syntax.Expr
@@ -266,6 +268,7 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 		return
 	}
 	target := ungroupOwnership(s.Target)
+	c.noteStore(c.rootObject(target), s) // E32 (T162): every store, whole or part
 	if c.state != nil && !c.mutable(target) {
 		c.report("LOAN.0002", bodySpan(target), "an assignment requires mutable storage")
 		c.expr(s.Value, ownershipTake)
@@ -643,6 +646,10 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	entry := c.state
 	if entry == nil {
 		return
+	}
+	if local, ok := c.info.Defs[s.Binding].(*Local); ok && s.End != nil {
+		c.ranges = append(c.ranges, rangeLoop{binding: local, entry: entry, stores: make(map[Object]map[any]bool)})
+		defer func() { c.ranges = c.ranges[:len(c.ranges)-1] }()
 	}
 	// S14, O22, O34, E4: a traversed array temporary is an owner of the
 	// for statement: break and continue leave it to the statement's end,

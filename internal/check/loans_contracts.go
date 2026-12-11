@@ -10,6 +10,11 @@ import (
 type loanContract struct {
 	valid, static bool
 	param         int
+	// owned is the declared origin when it is a by-value parameter
+	// without views: admissible (T12, Y9, O19), but its storage ends with
+	// the invocation, so a returned view of it is LOAN.0007 (O20, O21;
+	// T162, VOTE10 probe 2). -1 otherwise.
+	owned int
 }
 
 type loanContracts struct {
@@ -28,7 +33,7 @@ func (c *loanContracts) signature(f *types.Func, names []*syntax.Ident, params [
 	for _, t := range params {
 		c.annotation(t)
 	}
-	contract := loanContract{param: -1}
+	contract := loanContract{param: -1, owned: -1}
 	var origins []*syntax.Origin
 	c.typeOrigins(result, true, &origins)
 	if loanContainsView(f.Result) {
@@ -48,13 +53,17 @@ func (c *loanContracts) signature(f *types.Func, names []*syntax.Ident, params [
 						contract.param = i
 						break
 					}
+					if f.Params[i].Type != nil && f.Params[i].Type != invalid && !loanHasInvalid(f.Params[i].Type, make(map[*types.TypeName]bool)) {
+						contract.owned = i
+						break
+					}
 					// D6: a parameter type left invalid by a failed premise
 					// may or may not hold a view.
 					unknown = unknown || loanHasInvalid(f.Params[i].Type, make(map[*types.TypeName]bool))
 				}
 			}
 			contract.valid = contract.static || contract.param >= 0
-			if !contract.valid && !unknown {
+			if !contract.valid && !unknown && contract.owned < 0 {
 				c.report(origin.Sp, "the declared origin must name caller storage or static")
 			}
 		default:

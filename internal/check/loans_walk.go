@@ -19,16 +19,18 @@ type loanWalk struct {
 	contract   loanContract
 	result     types.Type
 	origin     Object
-	objects    map[Object]loanSlot
-	nextSlot   loanSlot
-	events     []loanEvent
-	tails      []int
-	locals     []Object
-	returned   source.Span // the call whose value a return statement takes
-	loop       *loanLoop
-	tasks      []loanSlot
-	ds         []diag.Occurrence
-	reported   map[struct {
+	// ownedOrigin is the by-value parameter the contract names (T162).
+	ownedOrigin *Param
+	objects     map[Object]loanSlot
+	nextSlot    loanSlot
+	events      []loanEvent
+	tails       []int
+	locals      []Object
+	returned    source.Span // the call whose value a return statement takes
+	loop        *loanLoop
+	tasks       []loanSlot
+	ds          []diag.Occurrence
+	reported    map[struct {
 		code string
 		span source.Span
 	}]bool
@@ -73,6 +75,9 @@ func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl, excluded map[any]bo
 		}
 		if c.contract.valid && c.contract.param == i {
 			c.origin = obj
+		}
+		if c.contract.owned == i {
+			c.ownedOrigin = obj
 		}
 		c.define(c.objectSlot(obj), p.Sp, nil, func(loanState) loanRefs {
 			return loanTypedRefs(obj.Type, loanCaller{obj})

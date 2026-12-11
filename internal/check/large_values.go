@@ -67,6 +67,16 @@ func (c *bodyChecker) largeValues(body *syntax.Block) {
 			for _, a := range x.Args {
 				value(a.X)
 			}
+		case *syntax.BinaryExpr:
+			if (x.Op == "==" || x.Op == "!=") && large(x.X) {
+				// E26, E27, K8 (T162): structural equality borrows its
+				// operands; places compare in storage.
+				place(x.X)
+				place(x.Y)
+				return
+			}
+			value(x.X)
+			value(x.Y)
 		default:
 			walkConstExpr(e, func(sub syntax.Expr) bool {
 				if sub == e {

@@ -139,7 +139,8 @@ func TestNoallocStageZeroSites(t *testing.T) {
 		{"copy allocation intrinsic", `fn f(a: Allocator, src: Bytes) { _ = copy_bytes(a, src); }`, "may_allocate", "copy_bytes(a, src)"},
 		{"buffer", `fn f(b: Buffer) { _ = b; }`, "verified", ""},
 		{"wrapped buffer", `struct Buffers { value: Option<Buffer> } fn f(b: Buffers) { _ = b; }`, "verified", ""},
-		{"function value", `fn g() {} fn f() { let cb = g; cb(); }`, "unknown", "cb()"},
+		{"function value", `fn g() {} fn f() { let cb = g; cb(); }`, "verified", ""}, // C32 (T162): a direct call to g
+		{"function parameter", `fn f(cb: fn()) { cb(); }`, "unknown", "cb()"},
 		{"function value formation", `fn g() {} fn f() -> fn() { return g; }`, "verified", ""},
 		{"indirect call", `fn g() {} fn callback() -> fn() { return g; } fn f() { callback()(); }`, "unknown", "callback()()"},
 		{"spawn", `fn worker() {} fn f(t: Threads) { thread::spawn(t, worker()) as _ {} else (_) {} }`, "may_allocate", "thread::spawn(t, worker()) as _ {} else (_) {}"},

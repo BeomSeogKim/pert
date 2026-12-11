@@ -1,4 +1,4 @@
-// want: TYPE.0021
+// want: TYPE.0001
 @unsafe_call("x is small") fn uf(x: u8) -> u8 { return x + 1u8; }
 @unsafe_call("x is even") fn uf2(x: u8) -> u8 { return x + 2u8; }
 fn sf(x: u8) -> u8 { return x; }

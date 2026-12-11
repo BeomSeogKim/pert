@@ -23,9 +23,9 @@ func TestFunctionValueContracts(t *testing.T) {
 		{"obligation call untrusted", unsafeG + `fn f() -> u8 { let cb = g; return cb(1u8); }`, "AUTH.0008"},
 		{"obligation call trusted", unsafeG + `@trusted("establishes the precondition") fn f() -> u8 { let cb = g; return cb(1u8); }`, ""},
 		{"obligation kept through a binding", unsafeG + `@trusted("establishes the precondition") fn f(flag: bool) -> u8 { let cb = g; let other = cb; if flag { return other(2u8); } return 0u8; }`, ""},
-		{"obligation not forgotten", unsafeG + `fn f() { let cb: fn(u8) -> u8 = g; _ = cb; }`, "TYPE.0021"},
-		{"obligation not forgotten as an argument", unsafeG + `fn use(cb: fn(u8) -> u8) -> u8 { return cb(1u8); } fn f() -> u8 { return use(g); }`, "TYPE.0021"},
-		{"obligation not joined with a safe value", unsafeG + `fn h(x: u8) -> u8 { return x; } fn f(flag: bool) { let cb = if flag { g } else { h }; _ = cb; }`, "TYPE.0021"},
+		{"obligation not forgotten", unsafeG + `fn f() { let cb: fn(u8) -> u8 = g; _ = cb; }`, "TYPE.0001"}, // A12, Q3 (T162)
+		{"obligation not forgotten as an argument", unsafeG + `fn use(cb: fn(u8) -> u8) -> u8 { return cb(1u8); } fn f() -> u8 { return use(g); }`, "TYPE.0001"},
+		{"obligation not joined with a safe value", unsafeG + `fn h(x: u8) -> u8 { return x; } fn f(flag: bool) { let cb = if flag { g } else { h }; _ = cb; }`, "TYPE.0001"},
 		{"obligation with a C callback", unsafeG + `@trusted("fixture") fn f() { let cb: extern(C) fn(u8) -> u8 = g; _ = cb; }`, "ABI.0002"},
 		// A36 (T147): a foreign declaration's name supplies no value.
 		{"foreign declaration value", `@unsafe_call("fixture") @authority(none) extern(C, "ext") fn ext(x: u8) -> u8; fn f() { let cb = ext; _ = cb; }`, "NAME.0001"},

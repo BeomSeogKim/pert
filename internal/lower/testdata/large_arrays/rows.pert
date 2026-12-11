@@ -31,3 +31,18 @@ fn clear(b: write [u8; 1048576], v: u8) { fill(write b[..], v); }
 	return convert<u32>(w[i]) + convert<u32>(w[69999usize]);
 }
 @export("p_small") fn small() -> u8 { let s = [4u8; 16]; return s[15usize]; }
+// E26, E27, K8 (T162): == and != on large array places compare in storage.
+@export("p_equal") fn equal(i: usize) -> u8 {
+	let g = [1u8; 10000];
+	var h = [1u8; 10000];
+	var n = 0u8;
+	if g == h { n += 1u8; }
+	h[i] = 2u8;
+	if g != h { n += 2u8; }
+	let p = [7u16; 9000];
+	var q = [7u16; 9000];
+	if p == q { n += 4u8; }
+	q[8999usize] = 3u16;
+	if p == q { n += 8u8; }
+	return n;
+}

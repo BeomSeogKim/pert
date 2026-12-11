@@ -55,7 +55,7 @@ func TestNoallocFailedPremise(t *testing.T) {
 		"app::a": `
 @noalloc pub fn failed() -> u8 { return false; }
 @noalloc fn via() -> u8 { return failed(); }
-@noalloc fn independent() -> u8 { let cb: fn() -> u8 = via; _ = cb(); return failed(); }
+@noalloc fn independent(cb: fn() -> u8) -> u8 { _ = cb(); return failed(); }
 `,
 		"app::b": `import app::a;
 @noalloc fn cross() -> u8 { return a::failed(); }

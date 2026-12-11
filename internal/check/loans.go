@@ -80,6 +80,7 @@ const (
 	loanSplit    // O15: an exclusive split binding, which may be reborrowed
 	loanThreadRead
 	loanThreadWrite
+	loanThreadView   // a view a worker reads, retagged from loanView (T162)
 	loanThreadResult // H10: carried view origin, usable after joining
 )
 
@@ -292,7 +293,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	for slot, refs := range in {
 		for ref := range refs {
 			switch ref.kind {
-			case loanView, loanBinder, loanShared, loanExclusive, loanReserved, loanSplit, loanThreadRead, loanThreadWrite:
+			case loanView, loanBinder, loanShared, loanExclusive, loanReserved, loanSplit, loanThreadRead, loanThreadWrite, loanThreadView:
 			default:
 				continue
 			}
@@ -300,6 +301,13 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 			// destination; a move during its RHS invalidates it.
 			if e.kill != nil && ref.root == e.kill && ref.kind == loanReserved && slot != e.commit {
 				record(2, "LOAN.0009", ref.root, live[slot]) // Q33: below LOAN.0007
+				continue
+			}
+			if e.kill != nil && ref.root == e.kill && (ref.kind == loanThreadRead || ref.kind == loanThreadWrite) {
+				// H4, H9, O13, Q2, Q4 (T162, VOTE10 2): a worker's own
+				// loan of the binding is no view or derived loan; moving
+				// or replacing the binding is an incompatible access.
+				record(5, "LOAN.0010", ref.root, live[slot])
 				continue
 			}
 			if e.kill != nil && ref.root == e.kill && ref.kind != loanReserved {
@@ -314,7 +322,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				switch {
 				case ref.kind == loanSplit && (place.field == ref.field || strings.HasPrefix(place.field, ref.field+".")):
 					// Access through the split binding itself (including descendants).
-				case exclusive && ref.kind == loanView:
+				case exclusive && (ref.kind == loanView || ref.kind == loanThreadView):
 					record(3, "LOAN.0001", ref.root, live[slot])
 				case ref.kind == loanSplit:
 					record(4, "LOAN.0008", ref.root, live[slot])
@@ -339,6 +347,16 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 }
 
 func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
+	if c.ownedOrigin != nil {
+		// O19, O20, O21 (T162): the by-value origin's storage ends with
+		// the invocation; a view into it outlives it.
+		for ref := range refs {
+			if ref.kind == loanView && !loanViewContents(ref.path) && ref.root == c.ownedOrigin {
+				c.report("LOAN.0007", at, "returned view outlives the storage of by-value parameter "+c.ownedOrigin.Name(), at)
+				return
+			}
+		}
+	}
 	if !c.contract.valid {
 		return
 	}

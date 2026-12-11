@@ -117,7 +117,7 @@ func TestIntrinsicRowsDiagnostics(t *testing.T) {
 		{"fill value", "fn f(s: write Bytes) { fill(write s, true); }", "TYPE.0001"},
 		{"fill element", "fn f(s: write Slice<Option<u8>>) { fill(write s, None); }", "TYPE.0027"},
 		{"fill view value", "fn f() { var a: [u8; 2] = [0; 2]; var v = a[..]; fill(write v, 0); }", "TYPE.0027"},
-		{"copy result", "fn f(r: Result<u8, bool>) { match copy(r) { Ok(_) => {}, Err(_) => {} } }", "TYPE.0027"},
+		{"copy result", "fn f(r: Result<u8, bool>) { match copy(r) { Ok(_) => {}, Err(_) => {} } }", "OWN.0006"}, // O2, Q2 (T162)
 		{"unreachable arguments", "fn f() { unreachable(1); }", "TYPE.0007"},
 		{"to_float destination", "fn f(x: u8) { _ = to_float<u16>(x); }", "TYPE.0005"},
 		{"to_float source", "fn f(x: bool) { _ = to_float<f32>(x); }", "TYPE.0005"},

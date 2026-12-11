@@ -18,12 +18,8 @@ TestOwnershipOracleTwo/probe/r10/c12/t04_temp_iter_result_fenced wrong-diagnosti
 # probes, mixed-arms
 # probes, other
 # probes, results
-TestOwnershipOracleTwo/probe/r07/b2/r14_copy_pending wrong-diagnostic
 # probes, split
 TestOwnershipOracleTwo/probe/r13/c42/o05 rejects-valid
 # probes, threads
-TestOwnershipOracleTwo/probe/r07/b3/t01_parent_writes_while_worker_reads wrong-diagnostic
-TestOwnershipOracleTwo/probe/r07/b3/t10_worker_view_arg_then_write_in_parent wrong-diagnostic
 TestOwnershipOracleTwo/probe/r07/t2/a2_spawn_result_arg_valid rejects-valid
 # probes, views
-TestOwnershipOracleTwo/probe/r12/c23/g09 rejects-valid
