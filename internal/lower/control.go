@@ -504,6 +504,7 @@ func (b *builder) rangeFor(s *syntax.ForStmt) {
 		return
 	}
 	hi := b.expr(s.End)
+	b.cleanups(check.FullExpression{Node: s.End}) // O37 (R12-2): the bounds' temporaries
 	if !b.live() {
 		return
 	}

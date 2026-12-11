@@ -16,6 +16,7 @@ func (b *builder) split(s *syntax.SplitStmt) {
 		return
 	}
 	at := b.expr(s.Index)
+	b.cleanups(check.FullExpression{Node: s.Index}) // O37 (R12-2): before the split body
 	if !b.live() {
 		return
 	}
@@ -69,6 +70,7 @@ func (b *builder) task(args []*syntax.Arg) (threadContext, bool) {
 // reached dispatch.
 func (b *builder) spawn(s *syntax.SpawnStmt) {
 	b.expr(s.Scope)
+	b.cleanups(check.FullExpression{Node: s.Scope}) // O37 (T137): before the reservation
 	if !b.live() {
 		return
 	}

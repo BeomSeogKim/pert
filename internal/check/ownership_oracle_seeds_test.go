@@ -645,5 +645,32 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T136-possible-result-"+tc.name, "binding", "possible-result", tc.edge, result, ordinary, "E31,E4,E5", maybe+tc.src, tc.codes...)
 	}
+	// T137, R12-1, F1, O36: matching a projection of a fresh temporary owns
+	// the subject, so binding a non-copy payload moves a component out of
+	// the temporary (OWN.0004); copy payloads and wildcards are reads.
+	const tempT = "fn make(a: read Allocator) -> Buffer { return match alloc_bytes(a, 1usize, 0u8) { Ok(b) => move(b), Err(_) => unreachable() }; } fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; } struct T { b: Buffer, o: Option<Buffer>, n: u8, r: Result<u8, u8> } fn mt(a: read Allocator) -> T { return T(b: make(a), o: Some(make(a)), n: 3u8, r: Ok(1u8)); } struct U { b: Buffer, n: u8 } fn mu(a: read Allocator) -> U { return U(b: make(a), n: 3u8); } struct V { o: Option<Buffer>, n: u8 } fn mv(a: read Allocator) -> V { return V(o: Some(make(a)), n: 3u8); } "
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"match-stmt-payload", "fn f(a: read Allocator) -> u8 { match mv(a).o { Some(b) => { return first(b); }, None => {} } return 0u8; }", []string{"OWN.0004"}},
+		{"match-expr-payload", "fn f(a: read Allocator) -> u8 { return match mv(a).o { Some(b) => first(b), None => 0u8 }; }", []string{"OWN.0004"}},
+		{"match-stmt-copy", "fn f(a: read Allocator) -> u8 { match mu(a).n { 3 => { return 1u8; }, _ => {} } return 0u8; }", nil},
+		{"match-stmt-wildcard", "fn f(a: read Allocator) -> u8 { match mv(a).o { Some(_) => { return 1u8; }, None => {} } return 0u8; }", nil},
+		// T137, R12-2, O22, E4: a range bound and a split index end their
+		// full expression before the loop or the split body.
+		{"range-start", "fn f(a: read Allocator) -> u8 { var k = 0u8; for i in mu(a).n..5u8 { k += i; } return k; }", nil},
+		{"range-end", "fn f(a: read Allocator) -> u8 { var k = 0u8; for i in 0u8..mu(a).n { k += i; } return k; }", nil},
+		{"split-index", "fn f(a: read Allocator) -> u8 { var g = [1u8, 2u8, 3u8]; split_write(write g[..], convert<usize>(mu(a).n) - 2usize) as l, r { l[0usize] = 9u8; _ = len(r); } else {} return g[0usize]; }", nil},
+		{"range-result", "fn f(a: read Allocator) { for i in 0u8..mt(a).n { _ = i; } }", []string{"RESULT.0001"}},
+		{"range-start-result", "fn f(a: read Allocator) { for i in mt(a).n..3u8 { _ = i; } }", []string{"RESULT.0001"}},
+		// H2, O37: a spawn argument is evaluated after the reservation, on
+		// one path only; reading a temporary in place there is fenced.
+		{"spawn-argument", "fn work(n: u8) { _ = n; } fn f(t: read Threads, a: read Allocator) { thread::spawn(t, work(mu(a).n)) as _ {} else (_) {} }", []string{"TOOL.0015"}},
+		{"spawn-argument-plain", "fn work(n: u8) { _ = n; } fn f(t: read Threads) { thread::spawn(t, work(1u8)) as _ {} else (_) {} }", nil},
+		{"split-index-result", "fn f(a: read Allocator) { var g = [1u8, 2u8, 3u8, 4u8]; split_write(write g[..], convert<usize>(mt(a).n)) as l, r { _ = len(l); _ = len(r); } else {} }", []string{"RESULT.0001"}},
+	} {
+		add("T137-projected-temporary-"+tc.name, "projected-temporary", "projection", next, "cleanup", ordinary, "F1,O36,O22,O37,E4", tempT+tc.src, tc.codes...)
+	}
 	return rows
 }

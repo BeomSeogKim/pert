@@ -1,0 +1,34 @@
+// O22, O37 (T137, R12-2): a temporary that a range bound or a split_write
+// index reads in place ends before the loop or the split body; a match
+// statement on a copy projection releases before its arms. The allocator
+// prints each released Buffer's byte and mark() prints '!'.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+struct S { b: Buffer, n: u8, arr: [Buffer; 2] }
+fn mk(a: read Allocator, base: u8) -> S {
+    return S(b: make(a, base), n: base, arr: [make(a, base + 1u8), make(a, base + 2u8)]);
+}
+
+fn range_start(a: read Allocator) { for _ in convert<usize>(mk(a, 65u8).n) - 64usize..3usize { mark(); } mark(); }
+fn range_end(a: read Allocator) { for _ in 0usize..len(mk(a, 68u8).arr) { mark(); } mark(); }
+fn split_index(a: read Allocator) {
+    var g = [1u8, 2u8, 3u8];
+    split_write(write g[..], convert<usize>(mk(a, 72u8).n) - 71usize) as l, r { mark(); _ = len(l); _ = len(r); } else {}
+    mark();
+}
+fn match_copy(a: read Allocator) { match mk(a, 75u8).n { 75 => { mark(); }, _ => {} } }
+
+fn contexts(a: read Allocator) {
+    range_start(a);
+    range_end(a);
+    split_index(a);
+    match_copy(a);
+}

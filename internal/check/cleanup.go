@@ -352,7 +352,7 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 		if c.conditional > 0 {
 			// The temporary exists on some paths of its full expression
 			// only; ending it there needs a per-path cleanup.
-			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand not supported in stage 0")
+			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand or spawn operand not supported in stage 0")
 			return
 		}
 		if !slices.Contains(c.fullTemps, base) {

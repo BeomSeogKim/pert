@@ -36,8 +36,10 @@ func (c *ownershipChecker) joinTask(local *Local, at source.Span) {
 
 // O15, O35: only the success arm initializes the exclusive bindings.
 func (c *ownershipChecker) split(s *syntax.SplitStmt) {
+	fullDepth := len(c.fullTemps)
 	c.argument(&syntax.Arg{X: s.Place, Sp: bodySpan(s.Place), Write: true}, syntax.Write)
 	c.expr(s.Index, ownershipRead)
+	c.endFull(s.Index, fullDepth) // O22, O37 (R12-2): before the split body
 	if c.state == nil {
 		return
 	}
@@ -55,7 +57,9 @@ func (c *ownershipChecker) split(s *syntax.SplitStmt) {
 
 // H2: reservation failure precedes every argument evaluation and transfer.
 func (c *ownershipChecker) spawn(s *syntax.SpawnStmt) {
+	fullDepth := len(c.fullTemps)
 	c.expr(s.Scope, ownershipRead)
+	c.endFull(s.Scope, fullDepth) // O22, O37 (T137): before the reservation
 	if c.state == nil {
 		return
 	}
@@ -72,9 +76,14 @@ func (c *ownershipChecker) spawn(s *syntax.SpawnStmt) {
 	c.owners = append(c.owners, cleanupOwner{id: s.Handle, typ: taskType, task: s})
 	if worker != nil && worker.Type != nil && len(worker.Type.Params) == len(s.Args) {
 		depth := len(c.arguments)
+		// H2, O37 (T137): the arguments are evaluated only after a
+		// successful reservation; a temporary read in place there exists
+		// on that path only and is fenced (endProjectedTemporary).
+		c.conditional++
 		for i, arg := range s.Args {
 			c.argument(arg, worker.Type.Params[i].Mode)
 		}
+		c.conditional--
 		c.arguments = c.arguments[:depth]
 	}
 	if c.state != nil {

@@ -461,6 +461,18 @@ func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 }
 
 func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
+	if borrowed && c.projectsFreshCleanup(subject) {
+		// F1, O36 (R12-1): matching a projection of a fresh temporary owns
+		// the subject; a non-copy payload binding moves a component out of
+		// the temporary, which ends with its full expression.
+		if pat, ok := pats[0].(*syntax.VariantPat); ok {
+			for _, id := range pat.Bindings {
+				if local, ok := c.info.Defs[id].(*Local); ok && local.Type != nil && !bodyCopies(local.Type) {
+					c.report("OWN.0004", id.Sp, "cannot move a payload out of a component of a temporary")
+				}
+			}
+		}
+	}
 	c.dischargeResult(subject, pats)
 	if t := c.info.Types[subject]; !borrowed && (len(pats) > 1 || HasCleanup(t) || ownsResult(t)) {
 		c.checkIgnoredMatchPayloads(subject, pats)
@@ -591,6 +603,9 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	c.expr(s.Iter, ownershipRead)
 	if s.End != nil {
 		c.expr(s.End, ownershipRead)
+		// O22, O37 (R12-2): the bounds are values evaluated once; their
+		// temporaries end before the loop.
+		c.endFull(s.End, fullDepth)
 	}
 	entry := c.state
 	if entry == nil {
@@ -690,4 +705,24 @@ func (c *ownershipChecker) forIteration(s *syntax.ForStmt, head ownershipState) 
 	c.state = maps.Clone(head)
 	c.bind(s.Binding, true)
 	c.block(s.Body)
+}
+
+// projectsFreshCleanup reports a field or element projection whose root is
+// a fresh temporary with cleanup (O36): not a place, so not borrowed.
+func (c *ownershipChecker) projectsFreshCleanup(e syntax.Expr) bool {
+	projected := false
+	for {
+		switch x := ungroupOwnership(e).(type) {
+		case *syntax.SelectExpr:
+			e, projected = x.X, true
+			continue
+		case *syntax.IndexExpr:
+			if x.Index == nil {
+				return false
+			}
+			e, projected = x.X, true
+			continue
+		}
+		return projected && !c.matchBorrows(e) && HasCleanup(c.info.Types[e])
+	}
 }
