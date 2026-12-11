@@ -130,6 +130,25 @@ func TestGrantLayoutInRequiredConstants(t *testing.T) {
 	}
 }
 
+// D6, T9, T17: an array length in a body has one diagnostic per failed query.
+func TestLocalArrayLengthLayoutDiagnostics(t *testing.T) {
+	tests := []struct{ name, src, want string }{
+		{"unsized query", `fn f() { let x: [u8; sizeof(Bytes)] = [0u8]; }`, "TYPE.0012@sizeof(Bytes)"},
+		{"unsized element", `fn f() { let x: [u8; sizeof([Bytes; 2])] = [0u8]; }`, "TYPE.0012@sizeof([Bytes; 2])"},
+		{"independent queries", `fn f() { let x: [u8; sizeof(Bytes) + alignof(Bytes)] = [0u8]; }`, "TYPE.0012@sizeof(Bytes) TYPE.0012@alignof(Bytes)"},
+		{"unselected arm", `fn f() { let x: [u8; if true { 1usize } else { sizeof(Bytes) }] = [0u8]; }`, "TYPE.0012@sizeof(Bytes)"},
+		{"nested type argument", `fn f() { _ = sizeof(Option<[u8; sizeof(Bytes)]>); }`, "TYPE.0012@sizeof(Bytes)"},
+		{"valid length", `fn f() { let x: [u8; sizeof(u8)] = [0u8]; }`, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": test.src}, "aarch64-apple-darwin"); got != test.want {
+				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 // T9, T17, T21, I19: a required layout query can size a declaration
 // or provide an enum discriminant on the selected target.
 func TestBuiltinEnumLayoutInDeclarations(t *testing.T) {

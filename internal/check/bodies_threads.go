@@ -342,6 +342,20 @@ func (c *bodyChecker) splitViewsTracked(s *syntax.SplitStmt) bool {
 			expr(st.Index)
 			block(st.Body)
 			block(st.Else)
+		case *syntax.SpawnStmt:
+			expr(st.Scope)
+			worker, _ := c.use(st.Fn).(*Func)
+			for i, arg := range st.Args {
+				// H9, O15: threadBorrow keeps the half's place and its
+				// element views live through the worker's join.
+				if worker != nil && worker.Type != nil && i < len(worker.Type.Params) &&
+					worker.Type.Params[i].Mode == syntax.Read && !arg.Write && isName(arg.X) {
+					continue
+				}
+				expr(arg.X)
+			}
+			block(st.Body)
+			block(st.Else)
 		case nil, *syntax.BreakStmt, *syntax.ContinueStmt:
 		default:
 			tracked = false // a statement this walk does not read

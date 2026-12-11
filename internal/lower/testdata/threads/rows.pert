@@ -67,6 +67,34 @@ fn split_run(t: read Threads, at: usize) -> u32 {
 	return buf[0] + buf[1] * 10 + buf[2] * 100;
 }
 
+// H2, H3, H9, O13, O15: the parent can read the worker's half and
+// write the sibling, then the join releases the reborrow.
+fn read_half(src: read Slice<View<Bytes>>) -> u64 {
+	let first = src[0usize];
+	let last = src[len(src) - 1usize];
+	return convert<u64>(first[0usize]) * 100 + convert<u64>(last[0usize]) * 10 + convert<u64>(len(src));
+}
+
+fn split_read_run(t: read Threads, at: usize) -> u64 {
+	let head = [1u8];
+	let first = [2u8];
+	let last = [3u8];
+	let changed = [4u8];
+	var views = [head[..], first[..], last[..]];
+	split_write(write views[..], at) as left, right {
+		thread::spawn(t, read_half(right)) as task {
+			let observed = right[0usize][0usize];
+			left[0usize] = changed[..];
+			let result = thread::join(move(task));
+			right[0usize] = changed[..];
+			return result * 1000 + convert<u64>(observed) * 100 + convert<u64>(left[0usize][0usize]) * 10 + convert<u64>(right[0usize][0usize]);
+		} else (_) {
+			right[0usize] = changed[..];
+			return convert<u64>(right[0usize][0usize]);
+		}
+	} else { return 0u64; }
+}
+
 fn fill_bytes(buf: write Bytes) { fill(write buf, 6); }
 
 fn leave_early(t: read Threads, buf: write Bytes) {

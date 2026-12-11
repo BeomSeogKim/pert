@@ -104,6 +104,10 @@ define i32 @split_fixture(i64 %at) {
   %v = call i32 @"app::threads::split_run"({} zeroinitializer, i64 %at)
   ret i32 %v
 }
+define i64 @split_read_fixture(i64 %at) {
+  %v = call i64 @"app::threads::split_read_run"({} zeroinitializer, i64 %at)
+  ret i64 %v
+}
 define i8 @leave_fixture() {
   %storage = alloca [2 x i8]
   store [2 x i8] zeroinitializer, ptr %storage

@@ -6,6 +6,67 @@ import (
 	"pert/internal/diag"
 )
 
+// H2, H4, H7-H10, O13, O15, S35: the worker reborrows the selected
+// half and reads the views it holds. The sibling is a distinct loan.
+func TestSpawnReadSplitHalf(t *testing.T) {
+	const helpers = `fn work(xs: read Slice<View<Bytes>>) { _ = xs[0usize][0usize]; }
+		fn inspect(xs: read Slice<View<Bytes>>) { _ = len(xs); }
+		fn inspect_bytes(xs: read Bytes) { _ = len(xs); }
+		fn with_value(xs: read Slice<View<Bytes>>, value: u8) { _ = value; _ = len(xs); }
+		fn peek(xs: read Slice<View<Bytes>>) -> View<Bytes> from xs { return xs[0usize]; } `
+	const setup = `var bytes = [1u8]; let other = [2u8]; var views = [bytes[..], other[..]];
+		split_write(write views[..], 1usize) as l, r { `
+	const fork = `thread::spawn(t, work((l))) as h { `
+	const join = `thread::join(move(h)); `
+	cases := []struct{ name, body, want string }{
+		{"sibling, then joined half", fork + `r[0usize] = other[..]; ` + join + `l[0usize] = other[..]; } else (_) { l[0usize] = other[..]; }`, "accept"},
+		{"implicit join", `thread::spawn(t, work(l)) as _ { _ = len(r); } else (_) {} l[0usize] = other[..];`, "accept"},
+		{"same half len", fork + `_ = len(l); ` + join + `} else (_) {}`, "accept"},
+		{"same half index", fork + `_ = l[0usize]; ` + join + `} else (_) {}`, "accept"},
+		{"same half indexed view", fork + `_ = l[0usize][0usize]; ` + join + `} else (_) {}`, "accept"},
+		{"same half write", fork + `l[0usize] = other[..]; ` + join + `} else (_) {}`, "LOAN.0008"},
+		{"same half write argument", fork + `fill(write l, other[..]); ` + join + `} else (_) {}`, "LOAN.0008"},
+		{"move original place", fork + `drop(move(views)); ` + join + `} else (_) {}`, "LOAN.0008"},
+		{"parent shares half with worker", fork + `inspect(l); ` + join + `} else (_) {}`, "accept"},
+		{"same half view argument", fork + `inspect_bytes(l[0usize]); ` + join + `} else (_) {}`, "accept"},
+		{"preexisting shared view", `let saved = l[0usize]; ` + fork + `inspect_bytes(saved); ` + join + `} else (_) {}`, "accept"},
+		{"same half traversal", fork + `for v in l { _ = len(v); } ` + join + `} else (_) {}`, "accept"},
+		{"original place read", fork + `_ = views[0usize]; ` + join + `} else (_) {}`, "accept"},
+		{"same half second worker", fork + `thread::spawn(t, work(l)) as _ {} else (_) {} ` + join + `} else (_) {}`, "accept"},
+		{"same half view to second worker", fork + `thread::spawn(t, inspect_bytes(l[0usize])) as _ {} else (_) {} ` + join + `} else (_) {}`, "accept"},
+		{"sibling second worker", fork + `thread::spawn(t, work(r)) as _ {} else (_) {} ` + join + `} else (_) {}`, "accept"},
+		{"later operand shares half", `thread::spawn(t, with_value(l, l[0usize][0usize])) as _ {} else (_) {}`, "accept"},
+		{"later operand disjoint", `thread::spawn(t, with_value(l, r[0usize][0usize])) as _ {} else (_) {}`, "accept"},
+		{"referent write", fork + `bytes[0usize] = 3u8; ` + join + `} else (_) {}`, "LOAN.0001"},
+		{"referent write after join", fork + join + `bytes[0usize] = 3u8; } else (_) {}`, "accept"},
+		{"nested split", `split_write(write l, 1usize) as inner, _ {
+			thread::spawn(t, work(inner)) as _ {} else (_) {}
+		} else {}`, "accept"},
+		{"joined view keeps referent", `thread::spawn(t, peek(l)) as h {
+			let view = thread::join(move(h)); bytes[0usize] = 3u8; _ = view[0usize];
+		} else (_) {}`, "LOAN.0001"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := helpers + `fn f(t: read Threads) { ` + setup + tc.body + ` } else {} }`
+			if got := oracleVerdict(observeOracle(t, oracleRow{source: src})); got != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+	t.Run("nonshareable component", func(t *testing.T) {
+		src := `struct Cell { v: View<Bytes>, net: Network }
+			fn confined(xs: read Slice<Cell>) { _ = len(xs); }
+			fn f(t: read Threads, net: Network) { let bytes = [0u8];
+			var cells = [Cell(v: bytes[..], net: move(net))]; split_write(write cells[..], 1usize) as l, _ {
+				thread::spawn(t, confined(l)) as _ {} else (_) {}
+			} else {} }`
+		if got := oracleVerdict(observeOracle(t, oracleRow{source: src})); got != "THREAD.0005" {
+			t.Errorf("got %s, want THREAD.0005", got)
+		}
+	})
+}
+
 // O12, O13, O15, O18, O20, O21, B7: both the array place and
 // the views stored in its elements remain tracked across a split.
 func TestProjectedSplitViews(t *testing.T) {

@@ -71,12 +71,13 @@ func TestCLIConformance(t *testing.T) {
 		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n", "")
 	}
 	const unsupportedSource = `
-fn worker(xs: read Slice<View<Bytes>>) { _ = len(xs); }
-fn b(t: read Threads) {
+fn reader(xs: read Slice<View<Bytes>>) { _ = len(xs); }
+fn b() {
+    let call_reader = reader;
     let bytes = [0u8];
     var views = [bytes[..]];
-    split_write(write views[..], 0usize) as left, _ {
-        thread::spawn(t, worker(left)) as h { thread::join(move(h)); } else (_) {}
+    split_write(write views[..], 1usize) as left, _ {
+        call_reader(left);
     } else {}
 }
 `

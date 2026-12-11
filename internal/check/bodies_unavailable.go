@@ -145,7 +145,7 @@ func (c *bodyChecker) annotation(t syntax.Type) types.Type {
 func (c *bodyChecker) annotationLengths(t syntax.Type) {
 	switch t := t.(type) {
 	case *syntax.ArrayType:
-		c.expect(t.Len, bodySize, "TYPE.0001")
+		c.checkRequiredLength(t)
 		c.annotationLengths(t.Elem)
 	case *syntax.NamedType:
 		for _, arg := range t.Args {

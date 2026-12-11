@@ -321,10 +321,17 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 			default:
 				continue
 			}
+			// H9, O13, O15 (VOTE12): a worker's shared reborrow of a
+			// split range conflicts with exclusive access through its parent.
+			sharedSplitRead := ref.kind == loanThreadRead && strings.Contains(ref.field, "@")
 			// I6: only the committing store may replace a reserved
 			// destination; a move during its RHS invalidates it.
 			if e.kill != nil && ref.root == e.kill && ref.kind == loanReserved && slot != e.commit {
 				record(2, "LOAN.0009", ref.root, live[slot]) // Q33: below LOAN.0007
+				continue
+			}
+			if e.kill != nil && ref.root == e.kill && sharedSplitRead {
+				record(5, "LOAN.0008", ref.root, live[slot])
 				continue
 			}
 			if e.kill != nil && ref.root == e.kill && (ref.kind == loanTraversal || ref.kind == loanThreadRead || ref.kind == loanThreadWrite) {
@@ -352,7 +359,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 					// S14, O13, O33, Q4 (VOTE12): identify the live
 					// traversal even if its split parent is also live.
 					record(traversalReborrowPriority, "LOAN.0008", ref.root, c.traversalSources[slot])
-				case ref.kind == loanSplit:
+				case ref.kind == loanSplit || exclusive && sharedSplitRead:
 					record(5, "LOAN.0008", ref.root, live[slot])
 				case exclusive || ref.kind == loanExclusive || ref.kind == loanThreadWrite:
 					// Q4: LOAN.0010 applies only absent the more specific

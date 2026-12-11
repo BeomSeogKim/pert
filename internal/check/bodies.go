@@ -64,10 +64,11 @@ type bodyChecker struct {
 	ptrBits int
 	// trackedHalves holds split halves whose uses the loan walker tracks
 	// (splitViewsTracked, T142).
-	trackedHalves map[Object]bool
-	result        types.Type
-	loops         int
-	target        targetfile.Descriptor // G10, I19: zero until a target pins the constants
+	trackedHalves  map[Object]bool
+	checkedLengths map[*syntax.ArrayType]bool
+	result         types.Type
+	loops          int
+	target         targetfile.Descriptor // G10, I19: zero until a target pins the constants
 	// targetControl records that the body being checked has a control
 	// expression that depends on the target (G31).
 	targetControl bool
@@ -156,12 +157,25 @@ func (c *bodyChecker) requiredLengths() {
 	c.declConstant = true
 	defer func() { c.declConstant = false }()
 	for _, a := range lengths {
-		start := len(c.diagnostics[c.mod])
-		c.expect(a.Len, bodySize, "TYPE.0001")
-		c.finishBodyTypes(a.Len)
-		if fail := c.info.failedLengths[a]; fail != nil && len(c.diagnostics[c.mod]) == start {
-			c.reportDeclConst(fail, a.Len, "cannot evaluate required array length as a constant usize")
-		}
+		c.checkRequiredLength(a)
+	}
+}
+
+// D6: type each length once and report an evaluation failure only when
+// typing supplied no diagnostic for it.
+func (c *bodyChecker) checkRequiredLength(a *syntax.ArrayType) {
+	if c.checkedLengths[a] {
+		return
+	}
+	if c.checkedLengths == nil {
+		c.checkedLengths = make(map[*syntax.ArrayType]bool)
+	}
+	c.checkedLengths[a] = true
+	start := len(c.diagnostics[c.mod])
+	c.expect(a.Len, bodySize, "TYPE.0001")
+	c.finishBodyTypes(a.Len)
+	if fail := c.info.failedLengths[a]; fail != nil && len(c.diagnostics[c.mod]) == start {
+		c.reportDeclConst(fail, a.Len, "cannot evaluate required array length as a constant usize")
 	}
 }
 

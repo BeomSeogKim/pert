@@ -323,7 +323,10 @@ are the evidence for each item.
   `Result` bound, passed, returned, propagated or matched later, and
   `split_write`, also over local arrays and array projections whose elements
   contain views. The halves may be indexed, iterated, passed to read
-  parameters or `checked_slice`, filled or split again (spec chapter 07).
+  parameters of named functions, including scoped workers, or
+  `checked_slice`, filled or split again (spec chapter 07). A worker's
+  read loan permits shared reads of the half and blocks overlapping
+  exclusive access until join. The sibling remains available.
   A spawn argument may read a temporary in place, such as
   `thread::spawn(t, work(make(a).n))`; the temporary ends after dispatch.
   Binding a split half to another name by value (`let m = r;`) is
@@ -360,8 +363,8 @@ are the evidence for each item.
 ### What stage 0 does not do yet
 
 - **Language.** Stage 0 reports `TOOL.0015` for some whole-half uses of
-  `split_write` over elements containing views, such as passing a half to a
-  worker's `read` parameter in `thread::spawn`.
+  `split_write` over elements containing views, such as passing a half to
+  a `read` parameter through a function value.
 
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails

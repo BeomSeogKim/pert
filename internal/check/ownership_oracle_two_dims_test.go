@@ -365,7 +365,7 @@ func oracleThreadRows() []oracleRow {
 		{"write-left-parent-writes-left", "thread::spawn(t, wh(write l)) as h { l[0usize] = 1u8; thread::join(move(h)); } else (_) {}", conflict},
 		{"write-left-parent-reads-left", "thread::spawn(t, wh(write l)) as h { rh(l); thread::join(move(h)); } else (_) {}", conflict},
 		{"read-left-parent-reads-left", "thread::spawn(t, rh(l)) as h { rh(l); thread::join(move(h)); } else (_) {}", nil},
-		{"read-left-parent-writes-left", "thread::spawn(t, rh(l)) as h { l[0usize] = 1u8; thread::join(move(h)); } else (_) {}", conflict},
+		{"read-left-parent-writes-left", "thread::spawn(t, rh(l)) as h { l[0usize] = 1u8; thread::join(move(h)); } else (_) {}", []string{"LOAN.0008"}},
 		{"both-halves-to-workers", "thread::spawn(t, wh(write l)) as h { thread::spawn(t, wh(write r)) as g { thread::join(move(g)); } else (_) {} thread::join(move(h)); } else (_) {}", nil},
 		{"same-half-to-workers", "thread::spawn(t, wh(write l)) as h { thread::spawn(t, wh(write l)) as g { thread::join(move(g)); } else (_) {} thread::join(move(h)); } else (_) {}", conflict},
 		{"write-after-join", "thread::spawn(t, wh(write l)) as h { thread::join(move(h)); } else (_) {} l[0usize] = 1u8;", nil},

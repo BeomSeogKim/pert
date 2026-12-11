@@ -9,13 +9,14 @@ import (
 	"pert/internal/types"
 )
 
-// H9, O15: stage 0 cannot pass a whole view-bearing half to a worker.
-const unsupportedViewWorker = "fn worker(xs: read Slice<View<Bytes>>) { _ = len(xs); } "
+// O15, T25: stage 0 cannot lend a whole view-bearing half to an indirect call.
+const unsupportedViewReader = "fn reader(xs: read Slice<View<Bytes>>) { _ = len(xs); } "
 const unsupportedViewSplit = `
+	let call_reader = reader;
 	let bytes = [0u8];
 	var views = [bytes[..]];
-	split_write(write views[..], 0usize) as left, _ {
-		thread::spawn(t, worker(left)) as h { thread::join(move(h)); } else (_) {}
+	split_write(write views[..], 1usize) as left, _ {
+		call_reader(left);
 	} else {}
 `
 
@@ -154,8 +155,8 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"constant overflow", "const a: u8 = 200; const b: u8 = a + 100;", "CONST.0003"},
 		{"constant overflow in another constant", "const a: i8 = -100 - 100; const b: i8 = a;", "CONST.0003"},
 		{"return in a constant", "const a: u8 = match true { _ => return 1 };", "CONST.0002"},
-		{"out-of-subset statement", unsupportedViewWorker + "fn f(t: read Threads) {" + unsupportedViewSplit + "}", "TOOL.0015"},
-		{"uncertain unsupported completion", unsupportedViewWorker + "fn f(t: read Threads) -> u8 {" + unsupportedViewSplit + "}", "TOOL.0015"},
+		{"out-of-subset statement", unsupportedViewReader + "fn f() {" + unsupportedViewSplit + "}", "TOOL.0015"},
+		{"uncertain unsupported completion", unsupportedViewReader + "fn f() -> u8 {" + unsupportedViewSplit + "}", "TOOL.0015"},
 		// H14 (T139): the atomic rows are checked; TestAtomicBodies.
 		{"atomic intrinsic", "fn f() { _ = atomic_u32(0u32); }", ""},
 		// T9, T15, O1, O2, O8: large whole values are checked in
