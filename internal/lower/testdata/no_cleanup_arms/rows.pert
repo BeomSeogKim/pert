@@ -1,0 +1,46 @@
+// O13, O21, O36, O37, S14 (T156; R14-delta 1): a conditional whose owned
+// arm has no cleanup, iterated. Its place path's view may be returned or
+// kept; its owned path's view is used in the loop body only (returning it
+// is LOAN.0006 now). Each value is read after a call that reuses the stack.
+fn noise(n: u64) -> u64 { let z = [n, n + 1u64, n + 2u64, n + 3u64, n + 4u64, n + 5u64, n + 6u64, n + 7u64]; var t = 0u64; for e in z { t += e; } return t; }
+fn digits(v: View<Bytes>) -> u64 { var t = 0u64; for b in v { t = t * 10u64 + convert<u64>(b); } return t; }
+fn mka() -> [[u8; 2]; 2] { return [[5u8, 6u8], [7u8, 8u8]]; }
+
+// R14-delta's shape on its place path: the returned view is the caller's.
+fn ret(arr: read [[u8; 2]; 2]) -> View<Bytes> from arr {
+	for x in (if true { arr } else { mka() }) { return x[..]; }
+	return arr[0usize][..];
+}
+@export("returned")
+fn returned() -> u64 {
+	let arr = [[1u8, 2u8], [3u8, 4u8]];
+	let v = ret(arr);
+	_ = noise(9u64);
+	return digits(v);
+}
+
+// The owned path: the view is used in the body, after a call that reuses
+// the stack.
+@export("in_body")
+fn in_body(k: bool) -> u64 {
+	let arr = [[1u8, 2u8], [3u8, 4u8]];
+	var t = 0u64;
+	for x in (if k { arr } else { mka() }) {
+		let v = x[..];
+		_ = noise(3u64);
+		t = t * 100u64 + digits(v);
+	}
+	return t;
+}
+
+// A conditional of places: the view is kept past the loop.
+@export("places")
+fn places(k: bool) -> u64 {
+	let arr = [[1u8, 2u8], [3u8, 4u8]];
+	let other = [[9u8, 8u8], [7u8, 6u8]];
+	let base = [0u8];
+	var v = base[..];
+	for x in (if k { arr } else { other }) { v = x[..]; }
+	_ = noise(5u64);
+	return digits(v);
+}

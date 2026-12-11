@@ -356,7 +356,18 @@ func (c *ownershipChecker) mixedLeaves(e syntax.Expr) (leaves, nested []syntax.E
 // mixedOwned returns the owned leaves of a conditional with cleanup whose
 // leaves are both places and owned values, nil for any other expression.
 func (c *ownershipChecker) mixedOwned(e syntax.Expr) []syntax.Expr {
-	if _, ok := selectedArms(c.info, c.excluded, e); !ok || !HasCleanup(c.info.Types[e]) {
+	if !HasCleanup(c.info.Types[e]) {
+		return nil
+	}
+	return c.placeOrOwned(e)
+}
+
+// placeOrOwned returns the owned leaves of a conditional whose leaves are
+// both places and owned values, whatever its type: the owned path's
+// storage ends where the conditional's value ends, with or without
+// cleanup (O37, S14; T156). Nil for any other expression.
+func (c *ownershipChecker) placeOrOwned(e syntax.Expr) []syntax.Expr {
+	if _, ok := selectedArms(c.info, c.excluded, e); !ok {
 		return nil
 	}
 	leaves, _ := c.mixedLeaves(e)

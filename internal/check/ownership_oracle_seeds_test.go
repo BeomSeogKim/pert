@@ -844,5 +844,25 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T154-mixed-view-"+tc.name, "arm place/owned", tc.operand, next, view, ordinary, "O13,O21,O36,O37", mv+tc.src, tc.codes...)
 	}
+	// T156 (R14-delta 1), O37, S14, O36: the owned path's storage ends at
+	// the same point whether or not it needs cleanup; a view of it ends
+	// there too, in every context of T153 and T154.
+	const nc = "fn mka() -> [[u8; 2]; 2] { return [[5u8, 6u8], [7u8, 8u8]]; } fn mko() -> Option<[u8; 2]> { return Some([5u8, 6u8]); } "
+	for _, tc := range []struct {
+		name, operand, src string
+		codes              []string
+	}{
+		{"source-literal-kept", "iteration", "fn f(k: bool) -> u8 { let arr = [[1u8, 2u8], [3u8, 4u8]]; let base = [0u8]; var v = base[..]; for x in (if k { arr } else { [[5u8, 6u8], [7u8, 8u8]] }) { v = x[..]; } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"source-call-kept", "iteration", "fn f(k: bool) -> u8 { let arr = [[1u8, 2u8], [3u8, 4u8]]; let base = [0u8]; var v = base[..]; for x in (if k { arr } else { mka() }) { v = x[..]; } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"source-match-kept", "iteration", "fn f(k: bool) -> u8 { let arr = [[1u8, 2u8], [3u8, 4u8]]; let base = [0u8]; var v = base[..]; for x in match k { true => arr, false => mka() } { v = x[..]; } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"source-returned", "iteration", "fn f(k: bool, arr: read [[u8; 2]; 2]) -> View<Bytes> from arr { for x in (if k { arr } else { mka() }) { return x[..]; } return arr[0usize][..]; }", []string{"LOAN.0006"}},
+		{"source-in-body", "iteration", "fn f(k: bool) -> usize { let arr = [[1u8, 2u8], [3u8, 4u8]]; var n = 0usize; for x in (if k { arr } else { mka() }) { n += len(x[..]); } return n; }", nil},
+		{"source-places-kept", "iteration", "fn f(k: bool) -> u8 { let arr = [[1u8, 2u8], [3u8, 4u8]]; let other = [[9u8, 9u8], [9u8, 9u8]]; let base = [0u8]; var v = base[..]; for x in (if k { arr } else { other }) { v = x[..]; } return v[0usize]; }", nil},
+		{"subject-kept", "match", "fn f(k: bool) -> u8 { let o = mko(); let base = [0u8]; var v = base[..]; match (if k { o } else { mko() }) { Some(x) => { v = x[..]; }, None => {} } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"projection-returned", "projection", "struct P { a: [u8; 2] } fn mkp() -> P { return P(a: [1u8, 2u8]); } fn f(k: bool, p: read P) -> Option<View<Bytes>> from p { return checked_slice((if k { p } else { mkp() }).a, 0usize, 1usize); }", []string{"LOAN.0006"}},
+		{"spawn-argument", "spawn", "fn worker(x: read [u8; 2]) { _ = x; } fn f(t: read Threads, k: bool) { let p = [1u8, 2u8]; thread::spawn(t, worker(if k { p } else { [3u8, 4u8] })) as h { thread::join(move(h)); } else (_) {} }", []string{"THREAD.0006"}},
+	} {
+		add("T156-no-cleanup-"+tc.name, "arm place/owned", tc.operand, next, view, ordinary, "O13,O21,O36,O37,S14", nc+tc.src, tc.codes...)
+	}
 	return rows
 }

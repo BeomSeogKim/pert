@@ -482,7 +482,7 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 // right, and lends nothing.
 func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	owner := ownershipChecker{info: c.info, excluded: c.excluded}
-	mixed := s.End == nil && owner.mixedOwned(ungroupOwnership(s.Iter)) != nil
+	mixed := s.End == nil && owner.placeOrOwned(ungroupOwnership(s.Iter)) != nil
 	ranged := s.End != nil && c.typed(s.Iter) && c.typed(s.End)
 	if s.End == nil && !iterable(c.info.Types[s.Iter]) || s.End != nil && !ranged {
 		return
