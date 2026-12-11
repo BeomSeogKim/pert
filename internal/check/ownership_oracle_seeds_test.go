@@ -77,10 +77,10 @@ func oracleSeeds() []oracleRow {
 		"fn f(x: read [u8; if 0.0f32 < 1.0f32 { 1 } else { 2 }]) -> usize { return len(x); }")
 	add("R04-11-constant-call", "binding", "const-init", next, plain, ordinary, "T29,I19",
 		"fn one() -> u8 { return 1; } const N: u8 = one(); fn f() -> u8 { return N; }", "CONST.0002")
+	// T36 (VOTE6 F5): report the type mismatch at the discriminant.
 	for _, repr := range []struct{ name, value string }{{"direct", "1u16"}, {"grouped", "(1u16)"}} {
-		add("R04-12-discriminant-"+repr.name, "variant", "const-init", next, plain, ordinary, "T2,T21,I19,Q3",
-			"@repr(u8) enum E { A = "+repr.value+" }")
-		rows[len(rows)-1].vote = "T21: must a discriminant already have the backing type or only be representable by it?"
+		add("R04-12-discriminant-"+repr.name, "variant", "const-init", next, plain, ordinary, "T2,T21,T36,I19,Q3",
+			"@repr(u8) enum E { A = "+repr.value+" }", "TYPE.0001")
 	}
 	add("R04-13-later-clock", "variant", "spawn", next, "transfer", ordinary, "H7,H8,H11",
 		"enum Message { Info(u8, Clock) } fn consume(m: Message) { _ = m; } fn f(t: read Threads, c: Clock) { let m = Message::Info(1, move(c)); thread::spawn(t, consume(move(m))) as _ {} else (_) {} }", "THREAD.0004")
@@ -108,9 +108,9 @@ func oracleSeeds() []oracleRow {
 		"@export(\"provided\") @unsafe_call(\"Host obligation.\") fn provided(x: u32) -> u32 { return x; } @trusted(\"Fixture.\") fn adapt() { let f: extern(C) fn(u32) -> u32 = provided; _ = f; }", "ABI.0002")
 	add("R04-21-thread-facts-source", "binding", "spawn", "return", plain, ordinary, "H3,H21",
 		"fn worker() -> u8 { return 1; } fn f(t: read Threads) -> u8 { thread::spawn(t, worker()) as task { return thread::join(move(task)); } else (_) { return 2; } }")
-	add("R04-22-cycle-root", "binding", "const-init", next, plain, ordinary, "T29,I19,D2",
-		"const A: u8 = B; const B: u8 = C; const C: u8 = B;", "CONST.0001")
-	rows[len(rows)-1].vote = "D2/T29: choose primary sites and count for the B/C cycle and its dependent A"
+	// Q34 (VOTE6 F6): report each constant on the cycle at its initializer.
+	add("R04-22-cycle-root", "binding", "const-init", next, plain, ordinary, "T29,I19,D2,Q34",
+		"const A: u8 = B; const B: u8 = C; const C: u8 = B;", "CONST.0001", "CONST.0001")
 	add("R04-23-constant-cascade", "binding", "const-length", next, plain, ordinary, "D6,T29,I19", "", "CONST.0003")
 	rows[len(rows)-1].modules = map[string]string{
 		"app::z":    "pub const N: usize = 1 / 0;",
@@ -163,13 +163,9 @@ func oracleSeeds() []oracleRow {
 		temporaryField+observe+"fn f() { observe(H(a: Some(Ok(1))).a); }", "RESULT.0001")
 	add("R06-05-projected-discard", "projected-temporary", "discard", next, result, ordinary, "E4,E5,O36",
 		temporaryField+"fn f() { _ = H(a: Some(Ok(1))).a; }", "RESULT.0001")
-	add("R06-05-indexed-discard", "projected-temporary", "discard", next, result, ordinary, "E4,E5,O36",
-		"fn mk() -> Option<Result<u8,u8>> { return Some(Ok(1)); } fn f() { _ = [mk(), mk()][1usize]; }")
-	// Stage-0 fence (T104): TOOL.0015 instead of accepting is allowed until
-	// projected temporaries with unknown obligations are fixed; remove
-	// "TOOL.0015" then. The spec's answer stays RESULT.0001.
-	rows[len(rows)-1].errors = []string{"RESULT.0001", "TOOL.0015"}
-	rows[len(rows)-1].vote = "E4/E5/D2: count of RESULT.0001 occurrences for two abandoned components of one temporary"
+	// Q38 (VOTE13 Q1): report one RESULT.0001 for the owning temporary.
+	add("R06-05-indexed-discard", "projected-temporary", "discard", next, result, ordinary, "E4,E5,E31,O36,Q38",
+		"fn mk() -> Option<Result<u8,u8>> { return Some(Ok(1)); } fn f() { _ = [mk(), mk()][1usize]; }", "RESULT.0001")
 	add("R06-06-unselected-move", "binding", "match", next, flow, "constant-pruned", "G9,G10,O4",
 		sink+"fn f() { let p = Pair(x: 0u8); match 1u8 { 0 => { sink(move(p)); _ = p.x; }, 1 => {}, _ => {} } }", "OWN.0002")
 	const overlap = "fn pair(a: read u8, b: write u8) { _ = a; b = 1u8; } "
@@ -258,18 +254,15 @@ func oracleSeeds() []oracleRow {
 		add("R07-01-while-false-"+edge+"-stays", "binding", "while-body", edge, flow, "constant-pruned", "G10,S13,S16,O6",
 			uses+"fn f() { let p = Pair(x: 1u8); while false { sink(move(p));"+exit+" } see(p); }")
 	}
-	// R07-2: does a loan live after unselected code stay live inside it?
-	// The isolated reading (T104) accepts; the literal one rejects.
+	// G30 (VOTE5 E1): unselected code is checked in isolation.
 	for _, tc := range []struct{ name, src string }{
 		{"if", "fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; if false { a[0usize] = 9u8; } return v[0usize]; }"},
 		{"short-circuit", "fn wr(a: write [u8; 2]) -> bool { a[0usize] = 1u8; return true; } fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; _ = false && wr(write a); return v[0usize]; }"},
 	} {
-		add("R07-02-live-into-unselected-"+tc.name, "element", tc.name, next, view, "constant-pruned", "G10,O21,I2", tc.src)
-		rows[len(rows)-1].vote = "G10: is a loan that is live after unselected code live inside it (literal reading: LOAN.0001; isolated reading: accept)?"
+		add("R07-02-live-into-unselected-"+tc.name, "element", tc.name, next, view, "constant-pruned", "G10,G30,O21,I2", tc.src)
 	}
-	add("R07-02-unselected-continuation", "binding", "short-circuit", next, flow, "constant-pruned", "G10,O4,I2",
+	add("R07-02-unselected-continuation", "binding", "short-circuit", next, flow, "constant-pruned", "G10,G30,O4,I2",
 		uses+"fn tk(p: Pair) -> bool { _ = p.x; return true; } fn f() -> bool { let p = Pair(x: 1u8); return false && tk(move(p)) && tk(move(p)); }")
-	rows[len(rows)-1].vote = "G10: does the end of an unselected operand reach the code a true value would reach (literal reading: OWN.0002; isolated reading: accept)?"
 	// T113, T34: every operand and arm of a required constant uses T29
 	// forms, also one I2 skips (R07-3 k10, k11); evaluation errors only
 	// where evaluation reaches. Q32: one CONST.0003 per failing operation.
@@ -318,9 +311,9 @@ func oracleSeeds() []oracleRow {
 		cells+"fn f(s: write S) -> u8 { var v = s.cells[1usize].a[..]; for item in s.cells { v = item.a[..]; break; } s.cells[0usize].a[0usize] = 1u8; return v[0usize]; }", "LOAN.0001")
 	add("T115-element-view-ends", "element", "iteration", "break", view, ordinary, "S14,O21",
 		cells+"fn f(s: write S) -> u8 { var v = s.cells[1usize].a[..]; for item in s.cells { v = item.a[..]; break; } let n = v[0usize]; s.cells[0usize].a[0usize] = 1u8; return n; }")
+	// S14 (VOTE13 Q2): a non-Copy array temporary can be traversed.
 	add("T115-non-copy-temporary", "fresh-temporary", "iteration", next, plain, ordinary, "S14,Y23",
 		"struct Cell { a: [u8; 1] } fn mk() -> [Cell; 1] { return [Cell(a: [1u8])]; } fn f() -> u8 { var n = 0u8; for item in mk() { n = item.a[0usize]; } return n; }")
-	rows[len(rows)-1].vote = "S14: may a non-copy array temporary be traversed (spilled for the loop) or is it unsupported in stage 0?"
 	// T116, R09-3, G30, I19: a condition that constant evaluation
 	// establishes selects as a literal does, in the ownership and loan
 	// walkers too; the unselected part is still checked.
