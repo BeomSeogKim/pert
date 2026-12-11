@@ -198,6 +198,7 @@ func prepareBench(dir, config string, ids, args []string) *benchBuild {
 	var ok bool
 	b.target, ok = hostTarget(b.plan)
 	if ok {
+		b.program = b.programFor(b.target.ID)
 		b.record = b.buildTarget(b.target.ID, "", "stage_not_reached")
 		b.record.Product = unavailable("not_requested")
 	}

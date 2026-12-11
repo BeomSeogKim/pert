@@ -15,7 +15,7 @@ import (
 func (q *queryRun) functionArtifact(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
 	last := strings.LastIndex(q.sel.id, "::")
 	modulePath, name := q.sel.id[:last], q.sel.id[last+2:]
-	prog := q.c.program
+	prog := q.program()
 	module := moduleByPath(prog, modulePath)
 	if module == nil {
 		return "absent", []queryRow{}, true, findings

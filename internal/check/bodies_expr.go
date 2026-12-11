@@ -478,6 +478,8 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 			return o.Type
 		case *Const:
 			return c.constType(o)
+		case *TargetConst:
+			return o.Type
 		case *Func:
 			if o.Type != nil && o.Fn != nil {
 				return c.funcValueType(o) // T148: joins see the value's type

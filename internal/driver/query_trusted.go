@@ -158,7 +158,7 @@ func (q *queryRun) siteIDs() func(facts.Trust) any {
 		}
 		set := q.set
 		if t != q.target {
-			set = check.Facts(q.c.program, t)
+			set = check.Facts(q.c.programFor(t), t)
 		}
 		for _, tr := range set.Trusts {
 			g := group{tr.Owner, tr.Kind}
@@ -166,7 +166,7 @@ func (q *queryRun) siteIDs() func(facts.Trust) any {
 				spans[g] = append(spans[g], keyOf(tr.Site))
 			}
 		}
-		for owner, from := range check.SitesUncertainFrom(q.c.program, t) {
+		for owner, from := range check.SitesUncertainFrom(q.c.programFor(t), t) {
 			if prev, ok := uncertain[owner]; !ok || from < prev {
 				uncertain[owner] = from
 			}
@@ -206,7 +206,7 @@ func (q *queryRun) siteIDs() func(facts.Trust) any {
 // the package to its attributes.
 func (q *queryRun) declAttrs() map[string][]*syntax.Attr {
 	attrs := make(map[string][]*syntax.Attr)
-	for _, m := range q.c.program.Packages[0].Modules {
+	for _, m := range q.program().Packages[0].Modules {
 		for _, decl := range m.File.Decls {
 			switch d := decl.(type) {
 			case *syntax.FnDecl:

@@ -111,7 +111,7 @@ func (c *checkRun) linkExecutable(target plan.Target, config, instrumentation, e
 	if config == "release" {
 		opt = "-O2"
 	}
-	cpu := "-mcpu=" + c.program.TargetDescriptor(target.ID).CPUBaseline
+	cpu := "-mcpu=" + c.programFor(target.ID).TargetDescriptor(target.ID).CPUBaseline
 	entryFlag := "-DPERT_ENTRY=" + entrySymbol
 	flags := []string{"-target", "arm64-apple-macosx" + target.MinOS, opt,
 		cpu, "-isysroot", sdk, "-ffile-prefix-map=" + work + "=."}

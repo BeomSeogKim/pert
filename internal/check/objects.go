@@ -17,6 +17,8 @@ type Program struct {
 	Packages []*Package
 	Info     *Info
 	Targets  map[string]targetfile.Descriptor
+	// G9, I19: the target used to elaborate declaration types.
+	declarationTarget targetfile.Descriptor
 
 	// G11, P26: the declarations whose ABI basis the checker relied on.
 	abiAssumptions map[string]map[*syntax.ExternDecl]bool

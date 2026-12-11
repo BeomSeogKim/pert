@@ -261,7 +261,8 @@ func (prog *Program) targetConstFindings(target string) []diag.Occurrence {
 					continue
 				}
 				k, ok := prog.Info.Defs[cd.Name].(*Const)
-				if !ok || k.Type == nil || k.Type == invalid || k.Value != nil || !c.targetDependent(cd.Value, make(map[*Const]bool)) {
+				if !ok || k.Type == nil || k.Type == invalid || k.Value != nil ||
+					prog.declFailed(target, cd) || !c.targetDependent(cd.Value, make(map[*Const]bool)) {
 					continue
 				}
 				v, fail := c.evalLength(cd.Value, k.Type, map[*Const]bool{k: true})

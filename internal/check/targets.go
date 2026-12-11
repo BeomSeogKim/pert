@@ -51,12 +51,26 @@ func (prog *Program) TargetElseExcluded(target string, stmt *syntax.IfStmt) bool
 // TARGET.0002 report without a target for every parsed arm that none of
 // targets checked (F13).
 func (prog *Program) SelectTargetArms(targets []string) []diag.Occurrence {
+	return prog.SelectTargetPrograms(nil, targets)
+}
+
+// SelectTargetPrograms records G10 exclusions on the program elaborated
+// for each target and combines their coverage for F13. The programs share
+// parsed nodes. A missing entry uses the receiver's target-neutral types.
+func (prog *Program) SelectTargetPrograms(programs map[string]*Program, targets []string) []diag.Occurrence {
 	prog.excludedArms = make(map[string]targetArms)
 	all := prog.walkArms("")
 	checked := make(map[any]bool)
 	for _, target := range targets {
-		w := prog.walkArms(target)
-		prog.excludedArms[target] = w.excluded
+		p := programs[target]
+		if p == nil {
+			p = prog
+		}
+		w := p.walkArms(target)
+		if p.excludedArms == nil {
+			p.excludedArms = make(map[string]targetArms)
+		}
+		p.excludedArms[target] = w.excluded
 		for _, arm := range w.arms {
 			if !w.excluded.nodes[arm.node] {
 				checked[arm.node] = true
@@ -155,14 +169,53 @@ func (prog *Program) walkArms(target string) *armWalk {
 			for _, decl := range mod.File.Decls {
 				switch d := decl.(type) {
 				case *syntax.FnDecl:
+					w.signature(d.Params, d.Result)
 					w.block(d.Body)
+				case *syntax.ExternDecl:
+					w.signature(d.Params, d.Result)
 				case *syntax.ConstDecl:
+					w.typ(d.Type)
 					w.expr(d.Value)
+				case *syntax.StructDecl:
+					for _, f := range d.Fields {
+						w.typ(f.Type)
+					}
+				case *syntax.EnumDecl:
+					for _, v := range d.Variants {
+						for _, p := range v.Payload {
+							w.typ(p)
+						}
+						w.expr(v.Discr)
+					}
 				}
 			}
 		}
 	}
 	return w
+}
+
+func (w *armWalk) signature(params []*syntax.Param, result syntax.Type) {
+	for _, p := range params {
+		w.typ(p.Type)
+	}
+	w.typ(result)
+}
+
+func (w *armWalk) typ(t syntax.Type) {
+	switch t := t.(type) {
+	case *syntax.ArrayType:
+		w.typ(t.Elem)
+		w.expr(t.Len)
+	case *syntax.NamedType:
+		for _, arg := range t.Args {
+			w.typ(arg)
+		}
+	case *syntax.FnType:
+		for _, p := range t.Params {
+			w.typ(p.Type)
+		}
+		w.typ(t.Result)
+	}
 }
 
 // arm records the arm node with span, its whole parsed extent for F13,
@@ -253,17 +306,25 @@ func (w *armWalk) constant(e syntax.Expr, seen map[*Const]bool) bool {
 		return all(e.X)
 	case *syntax.BinaryExpr:
 		return all(e.X, e.Y)
+	case *syntax.ArrayExpr:
+		return all(e.Elems...) && all(e.Repeat) // T35
+	case *syntax.IndexExpr:
+		return e.Index != nil && all(e.X, e.Index) // T35
+	case *syntax.SelectExpr:
+		return all(e.X) // T35
 	case *syntax.TypedCallExpr:
-		_, builtin := w.c.info.Uses[e.Head].(*Builtin)
-		return builtin && args(e.Args)
+		b, builtin := w.c.info.Uses[e.Head].(*Builtin)
+		return builtin && constantBuiltin(b.Ident) && args(e.Args)
 	case *syntax.CallExpr:
 		// T29: a named aggregate constructor.
 		path := bodyPath(e.Fun)
 		if path == nil {
 			return false
 		}
-		switch w.c.use(path).(type) {
+		switch o := w.c.use(path).(type) {
 		case *TypeObj, *VariantObj:
+		case *Builtin:
+			return constantBuiltin(o.Ident) && args(e.Args)
 		default:
 			return false
 		}
@@ -386,6 +447,7 @@ func (w *armWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.Block:
 		w.block(s)
 	case *syntax.LetStmt:
+		w.typ(s.Type)
 		w.expr(s.Value)
 	case *syntax.ReturnStmt:
 		w.expr(s.Value)
@@ -479,7 +541,12 @@ func (w *armWalk) expr(expr syntax.Expr) {
 		}
 		w.expr(e.Repeat)
 	case *syntax.TypedCallExpr:
+		for _, t := range e.TArgs {
+			w.typ(t)
+		}
 		w.args(e.Args)
+	case *syntax.LayoutExpr:
+		w.typ(e.Type)
 	case *syntax.MoveExpr:
 		w.expr(e.Place)
 	case *syntax.IfExpr:

@@ -10,8 +10,16 @@ import (
 	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 	"pert/internal/types"
 )
+
+// DeclTypesTarget elaborates a fresh program's declarations for target
+// (G9, T9, I19). Bodies must use the same target and program.
+func DeclTypesTarget(prog *Program, target string) []diag.Occurrence {
+	prog.declarationTarget = prog.TargetDescriptor(target)
+	return DeclTypes(prog)
+}
 
 // DeclTypes computes the types of every declaration of prog after Collect
 // and Resolve: Func.Type, Const.Type, struct Fields and enum Variant
@@ -19,6 +27,7 @@ import (
 // It reports in module order then offset order.
 func DeclTypes(prog *Program) []diag.Occurrence {
 	c := newTypeChecker(prog)
+	c.shapes = make(map[*types.TypeName]bool)
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
 			c.mod = mod
@@ -43,10 +52,12 @@ func DeclTypes(prog *Program) []diag.Occurrence {
 // typeChecker turns syntax types into types.Type. The body checker reuses
 // one value of it, setting mod to the module whose declaration it visits.
 type typeChecker struct {
-	info        *Info
-	mod         *Module
-	visiting    map[*Const]bool
-	diagnostics map[*Module][]diag.Occurrence
+	info              *Info
+	mod               *Module
+	visiting          map[*Const]bool
+	diagnostics       map[*Module][]diag.Occurrence
+	declarationTarget targetfile.Descriptor
+	shapes            map[*types.TypeName]bool // false while a declaration's fields or payloads are being typed
 }
 
 func newTypeChecker(prog *Program) *typeChecker {
@@ -60,9 +71,10 @@ func newTypeChecker(prog *Program) *typeChecker {
 		prog.Info.Discriminants = make(map[*syntax.Variant]*big.Int)
 	}
 	return &typeChecker{
-		info:        prog.Info,
-		visiting:    make(map[*Const]bool),
-		diagnostics: make(map[*Module][]diag.Occurrence),
+		info:              prog.Info,
+		visiting:          make(map[*Const]bool),
+		diagnostics:       make(map[*Module][]diag.Occurrence),
+		declarationTarget: prog.declarationTarget,
 	}
 }
 
@@ -100,6 +112,9 @@ func (c *typeChecker) builtinModule(path *syntax.Path) bool {
 // typeOf resolves one syntax type in the scope of module c.mod and records
 // it in Info.TypeOf. A type that cannot be formed is types.Typ[Invalid].
 func (c *typeChecker) typeOf(t syntax.Type) types.Type {
+	if typ := c.info.TypeOf[t]; typ != nil && c.declarationTarget.ID != "" {
+		return typ
+	}
 	var typ types.Type = invalid
 	switch t := t.(type) {
 	case *syntax.NamedType:
@@ -233,7 +248,7 @@ func (c *typeChecker) function(t *syntax.FnType) types.Type {
 	return f
 }
 
-// array resolves [T; N] under the stage-0 restriction on N (T9).
+// array resolves [T; N] (T9).
 func (c *typeChecker) array(t *syntax.ArrayType) types.Type {
 	elem := c.typeOf(t.Elem)
 	n, ok := c.length(t)
@@ -263,7 +278,7 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		c.info.failedLengths[t] = &lengthFailure{code: "CONST.0002", expr: t.Len}
 		return 0, false
 	}
-	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
+	value, fail := c.declConst(t.Len, types.Typ[types.Usize], c.declarationTarget)
 	if fail != nil && fail.premise {
 		c.reportArity(fail.expr) // S26, B4, D6 (T157)
 		return 0, false
@@ -344,15 +359,12 @@ func (c *typeChecker) decl(decl syntax.Decl) {
 		}
 	case *syntax.StructDecl:
 		if o, ok := c.info.Defs[d.Name].(*TypeObj); ok {
-			o.Named.Obj.Fields = nil
-			for _, field := range d.Fields {
-				o.Named.Obj.Fields = append(o.Named.Obj.Fields,
-					&types.Field{Name: field.Name.Name, Type: c.typeOf(field.Type), Vis: field.Vis})
-			}
+			c.shape(o)
 		}
 	case *syntax.EnumDecl:
 		if o, ok := c.info.Defs[d.Name].(*TypeObj); ok {
-			c.enum(d, o.Named.Obj)
+			c.shape(o)
+			c.enum(d)
 		}
 	}
 }
@@ -415,20 +427,43 @@ func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
 	return nil
 }
 
-// enum types the payloads (T20, T22) and checks the discriminants (T21).
-func (c *typeChecker) enum(d *syntax.EnumDecl, enum *types.TypeName) {
-	for i, variant := range d.Variants {
-		enum.Variants[i].Payload = nil
-		enum.Variants[i].Payloads = nil
-		for j, payload := range variant.Payload {
-			typ := c.typeOf(payload)
-			if j == 0 {
-				enum.Variants[i].Payload = typ
+// shape elaborates a nominal type on first use, including a layout query
+// that refers to a later declaration (T15, T17, T20, T32).
+func (c *typeChecker) shape(o *TypeObj) bool {
+	obj := o.Named.Obj
+	if done, seen := c.shapes[obj]; seen {
+		return done
+	}
+	c.shapes[obj] = false
+	saved := c.mod
+	c.mod = o.Module
+	switch d := obj.Decl.(type) {
+	case *syntax.StructDecl:
+		obj.Fields = nil
+		for _, field := range d.Fields {
+			obj.Fields = append(obj.Fields,
+				&types.Field{Name: field.Name.Name, Type: c.typeOf(field.Type), Vis: field.Vis})
+		}
+	case *syntax.EnumDecl:
+		for i, variant := range d.Variants {
+			v := obj.Variants[i]
+			v.Payload, v.Payloads = nil, nil
+			for j, payload := range variant.Payload {
+				typ := c.typeOf(payload)
+				if j == 0 {
+					v.Payload = typ
+				}
+				v.Payloads = append(v.Payloads, typ)
 			}
-			enum.Variants[i].Payloads = append(enum.Variants[i].Payloads, typ)
 		}
 	}
+	c.mod = saved
+	c.shapes[obj] = true
+	return true
+}
 
+// enum checks the discriminants (T21, T36).
+func (c *typeChecker) enum(d *syntax.EnumDecl) {
 	backing, repr := "", attr(d.Attrs, "repr")
 	if repr != nil {
 		backing = unsignedRepr(repr)
@@ -502,7 +537,9 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			value = new(big.Int).Neg(value)
 		}
 	} else {
-		v, fail := c.declConst(variant.Discr, types.ByName[backing])
+		// T21, T36: explicit discriminants still use the target-neutral
+		// pass until they receive the full required-expression typing.
+		v, fail := c.declConst(variant.Discr, types.ByName[backing], targetfile.Descriptor{})
 		if fail != nil && fail.premise {
 			c.reportArity(fail.expr) // S26, B4, D6 (T157)
 			return

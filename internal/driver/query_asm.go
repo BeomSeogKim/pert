@@ -20,7 +20,7 @@ import (
 // C15, G3, G20: disassemble a private query object for the module's
 // import closure, using the target and configuration of this lookup.
 func (q *queryRun) assembly(module *check.Module, at diag.Span, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
-	descriptor := q.c.program.TargetDescriptor(q.target)
+	descriptor := q.program().TargetDescriptor(q.target)
 	missingMapping := func(reason string) (string, []queryRow, bool, []diag.Occurrence) {
 		row := q.row(q.sel.id, at, map[string]any{
 			"stage": "object_disassembly", "reason": reason, "assembly": unavailable("not_observable"),
@@ -44,7 +44,7 @@ func (q *queryRun) assembly(module *check.Module, at diag.Span, findings []diag.
 	unit := &ir.Module{Path: module.Path, Target: q.target}
 	var selected *ir.Func
 	for _, m := range productModules(module) {
-		lowered, err := lower.Module(q.c.program, m, q.target)
+		lowered, err := lower.Module(q.program(), m, q.target)
 		if err != nil {
 			return missingMapping("lowering_unavailable")
 		}

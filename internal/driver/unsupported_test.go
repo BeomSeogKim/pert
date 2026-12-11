@@ -13,7 +13,7 @@ import (
 // V4, X14, TOOL.0015: an unsupported construct selects `unsupported`
 // (exit 2) ahead of `violated`, and after `missing_prerequisite`.
 func TestUnsupportedOutcome(t *testing.T) {
-	const src = "fn a() -> u8 {\n    return missing();\n}\n\nfn b(x: read [u8; sizeof(u32)]) {}\n"
+	const src = "fn a() -> u8 {\n    return missing();\n}\n\nfn b() -> usize { return sizeof(Threads); }\n"
 	withSource := func(name, content string) string {
 		if name == "src/a.pert" {
 			return src

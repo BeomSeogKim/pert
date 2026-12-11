@@ -78,12 +78,13 @@ func evaluatorGap(e syntax.Expr) *lengthFailure {
 }
 
 // declConst evaluates a constant that a declaration requires: an array
-// length in a type or an enum discriminant (T9, T21, T29, I19). A
-// declaration is typed once for every target, so a layout query or a pinned
-// target constant, whose value is per target, fails with UnsupportedCode;
-// every v0 target has a 64-bit usize (G1).
-func (c *typeChecker) declConst(e syntax.Expr, want types.Type) (lengthValue, *lengthFailure) {
-	b := &bodyChecker{typeChecker: c, ptrBits: 64, decl: true}
+// length in a type or an enum discriminant (T9, T21, T29, I19).
+func (c *typeChecker) declConst(e syntax.Expr, want types.Type, target targetfile.Descriptor) (lengthValue, *lengthFailure) {
+	ptrBits := target.PointerBits
+	if ptrBits == 0 {
+		ptrBits = 64 // G1: the target-neutral pass has no pinned constants.
+	}
+	b := &bodyChecker{typeChecker: c, ptrBits: ptrBits, target: target, decl: true}
 	return b.evalLength(e, want, make(map[*Const]bool))
 }
 
@@ -318,7 +319,11 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 				return lengthValue{}, &lengthFailure{code: "CONST.0001", expr: e, cycle: o}
 			}
 			active[o] = true
-			v, failure := c.evalLength(o.Decl.Value, c.constType(o), active)
+			typ := c.constType(o)
+			saved := c.mod
+			c.mod = o.Module
+			v, failure := c.evalLength(o.Decl.Value, typ, active)
+			c.mod = saved
 			delete(active, o)
 			return v, failure
 		case *VariantObj:
@@ -337,7 +342,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 		case *TargetConst:
 			// I19, G27: only a declared target pins the constant's value.
-			if c.decl {
+			if c.decl && c.target.ID == "" {
 				return lengthValue{}, &lengthFailure{code: UnsupportedCode, expr: e}
 			}
 			if c.target.ID != "" {
@@ -392,10 +397,20 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		return c.evalLengthBinary(e, want, active)
 	case *syntax.LayoutExpr:
 		// T29: a layout query is a constant of the target (T17).
-		if c.decl {
+		if c.decl && c.target.ID == "" {
 			return lengthValue{}, &lengthFailure{code: UnsupportedCode, expr: e}
 		}
-		if t := c.typeOf(e.Type); layoutDefined(t, e, c.ptrBits) {
+		t := c.typeOf(e.Type)
+		if c.shapes != nil && !c.prepareLayout(t, make(map[*types.TypeName]bool)) {
+			return lengthValue{}, c.layoutCycle(e)
+		}
+		if layoutDefined(t, e, c.ptrBits) {
+			if e.Op == "offsetof" {
+				n := t.(*types.Named)
+				if !c.fieldAccessible(c.structModule(n), structField(n, e.Field.Name)) {
+					break // T17: required-expression typing reports the inaccessible field.
+				}
+			}
 			n := new(big.Int).SetUint64(LayoutValue(c.info, e, c.ptrBits))
 			return c.lengthRange(e, n, bodySize, false)
 		}
@@ -476,6 +491,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		case *TypeObj:
 			// T29, T35: a named struct constructor of constant fields.
 			if n, ok := o.Named.Obj, o.Named != nil; ok && n.Kind == types.StructType && len(e.Args) == 0 {
+				if c.shapes != nil && c.target.ID != "" && !c.shape(o) {
+					return lengthValue{}, c.layoutCycle(e)
+				}
 				fields := make(map[string]lengthValue, len(e.Fields))
 				for _, init := range e.Fields {
 					var want types.Type
@@ -569,6 +587,12 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		}
 	}
 	return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
+}
+
+// I19, Q5: a query can re-enter the shape whose length requires it.
+func (c *typeChecker) layoutCycle(e syntax.Expr) *lengthFailure {
+	c.report("CONST.0001", bodySpan(e), "constant evaluation depends cyclically on a declaration type")
+	return &lengthFailure{code: "CONST.0001", expr: e}
 }
 
 // T29, I19: a call of a function and a read of a local or parameter are
@@ -744,8 +768,9 @@ func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 		return ownConstFailure(fail, e)
 	case fail.code == "CONST.0001":
 		// D6: a cycle among constants is reported at each of them; e
-		// reports only a cycle closed inside it, through a type.
-		return within(fail.expr, e)
+		// reports only one closed inside it through a constant's type.
+		// Layout cycles have already been reported in layoutCycle.
+		return fail.cycle != nil && within(fail.expr, e)
 	case fail.gap:
 		// A gap inside a constant that e names is that constant's.
 		return within(fail.expr, e)

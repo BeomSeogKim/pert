@@ -144,6 +144,7 @@ type checkRun struct {
 	plan          *plan.Plan
 	planFile      *source.File
 	program       *check.Program
+	programs      map[string]*check.Program
 	fixtures      []ruleFixture
 	items         []result.CheckFixture
 	complete      bool

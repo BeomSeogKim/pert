@@ -70,8 +70,9 @@ func TestCLIConformance(t *testing.T) {
 	violated := func(t *testing.T) {
 		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n", "")
 	}
+	const unsupportedSource = "fn b() -> usize { return sizeof(Threads); }\n"
 	unsupported := func(t *testing.T) {
-		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\nfn b(x: read [u8; sizeof(u32)]) {}\n", "")
+		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n"+unsupportedSource, "")
 	}
 	locked := func(t *testing.T) {
 		simple(t)
@@ -220,7 +221,7 @@ esac
 			}
 		}},
 		{"run/unsupported", []string{"run"}, "unsupported", 2, func(t *testing.T) {
-			runPackage(t, runZero+"fn b(x: read [u8; sizeof(u32)]) {}\n")
+			runPackage(t, runZero+unsupportedSource)
 		}},
 		{"run/violated", []string{"run"}, "violated", 1, func(t *testing.T) {
 			runPackage(t, "fn main() -> u8 { return missing(); }\n")
@@ -292,7 +293,7 @@ fn main() -> u8 { stop(); return 0; }
 			}
 		}},
 		{"bench/unsupported", []string{"bench"}, "unsupported", 2, func(t *testing.T) {
-			benchPackage(t, benchBody+"fn b(x: read [u8; sizeof(u32)]) {}\n", "97", "")
+			benchPackage(t, benchBody+unsupportedSource, "97", "")
 		}},
 		{"bench/violated", []string{"bench"}, "violated", 1, func(t *testing.T) {
 			benchPackage(t, benchBody+"fn a() -> u8 { return missing(); }\n", "97", "")

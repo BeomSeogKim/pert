@@ -8,8 +8,6 @@
 # cleanup/temporary
 # cleanup/temporary-view
 # probes, constants
-TestOwnershipOracleTwo/probe/r07/k1/k01_sizeof_len rejects-valid
-TestOwnershipOracleTwo/probe/r07/k1/k06_len_alignof_offsetof rejects-valid
 TestOwnershipOracleTwo/probe/r07/k1/k08_const_checked wrong-diagnostic
 # probes, loans
 TestOwnershipOracleTwo/probe/r09/c8/i06_replace_root_inside_loop wrong-diagnostic

@@ -64,7 +64,7 @@ func Build(dir string, args []string) *result.Result {
 					t.Build = unavailable("not_requested")
 					t.Stages.Emit, t.Stages.Link, t.Stages.Exec = notRequested, notRequested, notRequested
 				} else if outcome == "satisfied" {
-					record, d := c.buildProduct(c.program, target, product, config, &t.Stages)
+					record, d := c.buildProduct(c.programFor(target.ID), target, product, config, &t.Stages)
 					if record != nil {
 						evidence.Products = append(evidence.Products, *record)
 					}

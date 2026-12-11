@@ -17,54 +17,78 @@ import (
 
 func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies []*policy.File) []diag.Occurrence {
 	done := c.measure("check")
-	ds := check.Collect(prog)
-	ds = append(ds, check.Resolve(prog)...)
-	for _, m := range prog.Packages[0].Modules {
-		ds = append(ds, check.Attributes(m.File)...)
-	}
-	ds = append(ds, check.DeclTypes(prog)...)
-	ds = append(ds, check.Authority(prog)...)
 	prog.Targets = make(map[string]targetfile.Descriptor)
 	for _, id := range targets {
 		if in, ok := c.targetInputs[id]; ok {
 			prog.Targets[id] = in.Descriptor
 		}
 	}
-	// All G1 targets share the same pointer layout for the target-neutral pass.
-	ds = append(ds, check.Bodies(prog, prog.TargetDescriptor(targets[0]).PointerBits)...)
-	// G9, G10, F13: each target checks the arms its constants select, and
-	// a finding inside an arm a target excludes is not that target's.
-	unchecked := prog.SelectTargetArms(targets)
-	if len(c.targetInputs) != 0 {
-		prog.RecordCheckFailures(ds) // D6: binding comparisons require valid declaration types.
+	// G9, T29, I19: share parsed source and give each target its own
+	// bindings, declaration types and body facts.
+	c.programs = make(map[string]*check.Program, len(targets))
+	c.programs[targets[0]] = prog
+	for _, target := range targets[1:] {
+		c.programs[target] = parsedProgram(prog)
 	}
-	var scoped []diag.Occurrence
+	findings := make(map[string][]diag.Occurrence, len(targets))
 	for _, target := range targets {
-		own := prog.TargetFindings(ds, target)
+		p := c.programs[target]
+		ds := check.Collect(p)
+		ds = append(ds, check.Resolve(p)...)
+		for _, m := range p.Packages[0].Modules {
+			ds = append(ds, check.Attributes(m.File)...)
+		}
+		ds = append(ds, check.DeclTypesTarget(p, target)...)
+		ds = append(ds, check.Authority(p)...)
+		findings[target] = append(ds, check.Bodies(p, p.TargetDescriptor(target).PointerBits)...)
+	}
+	unchecked := prog.SelectTargetPrograms(c.programs, targets)
+	var ds []diag.Occurrence
+	for _, target := range targets {
+		p := c.programs[target]
+		own := p.TargetFindings(findings[target], target)
+		p.RecordCheckFailures(own) // D6, G11: record failed premises before consuming types.
 		if in, ok := c.targetInputs[target]; ok {
 			for _, deployment := range c.plan.Targets {
 				if deployment.ID == target {
-					own = append(own, check.Bindings(prog, deployment, in.Signatures)...)
+					own = append(own, check.Bindings(p, deployment, in.Signatures)...)
 					break
 				}
 			}
 		}
-		own = append(own, check.OwnershipTarget(prog, target)...)
-		own = append(own, check.LoansTarget(prog, target)...)
-		scoped = append(scoped, check.Cascades(own)...) // D6, Q2: report each problem once.
-	}
-	ds = scoped
-	// D6, D21, P24: carry failed premises into allocation and policy checking.
-	prog.RecordCheckFailures(ds)
-	for _, target := range targets {
-		_, costs := check.NoallocTarget(prog, target)
-		ds = append(ds, costs...)
+		own = append(own, check.OwnershipTarget(p, target)...)
+		own = append(own, check.LoansTarget(p, target)...)
+		own = check.Cascades(own)  // D6, Q2: report each problem once.
+		p.RecordCheckFailures(own) // D6, D21, P24
+		_, costs := check.NoallocTarget(p, target)
+		ds = append(append(ds, own...), costs...)
 	}
 	ds = append(ds, unchecked...)
 	done()
 
-	ds = append(ds, c.evaluatePolicy(targets, policies, func(target string) *facts.Set { return check.Facts(prog, target) })...)
+	ds = append(ds, c.evaluatePolicy(targets, policies, func(target string) *facts.Set {
+		return check.Facts(c.programs[target], target)
+	})...)
 	return scopeDiagnostics(ds, targets)
+}
+
+func parsedProgram(prog *check.Program) *check.Program {
+	p := &check.Program{Targets: prog.Targets}
+	for _, pkg := range prog.Packages {
+		copy := &check.Package{Name: pkg.Name}
+		for _, mod := range pkg.Modules {
+			copy.Modules = append(copy.Modules, &check.Module{Path: mod.Path, Package: copy, Src: mod.Src, File: mod.File})
+		}
+		p.Packages = append(p.Packages, copy)
+	}
+	return p
+}
+
+func (c *checkRun) programFor(target string) *check.Program {
+	if prog := c.programs[target]; prog != nil {
+		return prog
+	}
+	return c.program
 }
 
 // P9: the policy stage reads only fact rows, whichever stage produced them.

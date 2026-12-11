@@ -19,7 +19,7 @@ import (
 // every expression in prog.Info.Types and reports in module order then
 // offset order.
 func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
-	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits}
+	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits, target: prog.declarationTarget}
 	c.info.Types = make(map[syntax.Expr]types.Type)
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
 	c.info.ConstantKeys = make(map[syntax.Expr]string)

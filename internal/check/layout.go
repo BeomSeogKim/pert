@@ -8,6 +8,48 @@ import (
 	"pert/internal/types"
 )
 
+// prepareLayout completes the by-value declarations that a query needs.
+// Layout itself diagnoses by-value cycles (T32). Re-entering a shape
+// during its elaboration is a cycle in required constant evaluation (I19).
+func (c *typeChecker) prepareLayout(t types.Type, seen map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Array:
+		return c.prepareLayout(t.Elem, seen)
+	case *types.Option:
+		return c.prepareLayout(t.Elem, seen)
+	case *types.Result:
+		return c.prepareLayout(t.Ok, seen) && c.prepareLayout(t.Err, seen)
+	case *types.Named:
+		if seen[t.Obj] || t.Obj.Decl == nil {
+			return true
+		}
+		seen[t.Obj] = true
+		switch d := t.Obj.Decl.(type) {
+		case *syntax.StructDecl:
+			if !c.shape(c.info.Defs[d.Name].(*TypeObj)) {
+				return false
+			}
+		case *syntax.EnumDecl:
+			if !c.shape(c.info.Defs[d.Name].(*TypeObj)) {
+				return false
+			}
+		}
+		for _, field := range t.Obj.Fields {
+			if !c.prepareLayout(field.Type, seen) {
+				return false
+			}
+		}
+		for _, variant := range t.Obj.Variants {
+			for _, payload := range variant.Payloads {
+				if !c.prepareLayout(payload, seen) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // LayoutState classifies the result of a layout query (T17, T32).
 type LayoutState int
 

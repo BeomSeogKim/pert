@@ -14,7 +14,7 @@ import (
 func (q *queryRun) typeAt(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
 	m := q.module()
 	point := diag.Span{Path: m.Src.Path, Start: q.sel.offset, End: q.sel.offset + 1}
-	prog := q.c.program
+	prog := q.program()
 	if len(prog.TargetFindings([]diag.Occurrence{{Span: point}}, q.target)) == 0 {
 		return q.unavailable("stage_not_reached", findings)
 	}

@@ -127,9 +127,10 @@ func executableProduct(p *plan.Plan, name string) (plan.Product, []diag.Occurren
 
 func (c *checkRun) runProduct(r *result.Result, t *result.Target, target plan.Target, product plan.Product, config string,
 	deadline time.Duration, child []string, evidence *result.RunEvidence, findings *[]diag.Occurrence) {
-	m := moduleByPath(c.program, product.Entry)
+	prog := c.programFor(target.ID)
+	m := moduleByPath(prog, product.Entry)
 	main := findFunction(m, "main")
-	missing, invalid := mainGrants(c.program, main, target.ID)
+	missing, invalid := mainGrants(prog, main, target.ID)
 	if len(invalid) != 0 {
 		r.Outcome = "violated"
 		t.Stages.Check = result.Stage{Outcome: "failed", Artifact: unavailable("not_observable")}
@@ -220,9 +221,10 @@ func mainGrants(prog *check.Program, main *syntax.FnDecl, target string) (string
 }
 
 func (c *checkRun) lowerExecutable(m *check.Module, main *syntax.FnDecl, missing, symbol string, target plan.Target) (string, string, error) {
+	prog := c.programFor(target.ID)
 	unit := &ir.Module{Path: m.Path, Target: target.ID}
 	for _, module := range productModules(m) {
-		lowered, err := lower.Module(c.program, module, target.ID)
+		lowered, err := lower.Module(prog, module, target.ID)
 		if err != nil {
 			return "", "", err
 		}
@@ -231,7 +233,7 @@ func (c *checkRun) lowerExecutable(m *check.Module, main *syntax.FnDecl, missing
 	// A8: when a required grant is unavailable no child is started.
 	entry := "int main(void) { return 0; }\n"
 	if missing == "" {
-		wrapper := lower.MainEntry(c.program, main)
+		wrapper := lower.MainEntry(prog, main)
 		wrapper.Exported = symbol
 		unit.Funcs = append(unit.Funcs, wrapper)
 		entry = "extern unsigned char PERT_ENTRY(void);\nint main(void) { return PERT_ENTRY(); }\n"

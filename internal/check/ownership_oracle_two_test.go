@@ -104,12 +104,12 @@ func observeOracleTwo(t *testing.T, row oracleRow) []string {
 	for _, mod := range p.Packages[0].Modules {
 		ds = append(ds, Attributes(mod.File)...)
 	}
-	ds = append(ds, DeclTypes(p)...)
-	ds = append(ds, Authority(p)...)
 	target := row.target
 	if target == "" {
 		target = macTarget
 	}
+	ds = append(ds, DeclTypesTarget(p, target)...)
+	ds = append(ds, Authority(p)...)
 	ds = append(ds, Bodies(p, p.TargetDescriptor(target).PointerBits)...)
 	p.SelectTargetArms([]string{target})
 	p.RecordCheckFailures(ds)

@@ -362,9 +362,8 @@ are the evidence for each item.
     `let b = move(a);` for `a: [u8; 70000]`, or one returned by value
     (`internal/check/large_values.go`); the uses through its storage,
     listed above, are supported;
-  - an array length or an enum discriminant in a declaration that uses a
-    layout query or a target constant (`sizeof(u32)`, `target::os`), where
-    the same expression in a function body is supported
+  - an explicit enum discriminant that uses a layout query or a target
+    constant (`sizeof(u32)`, `target::os`)
     (`internal/check/decltypes_const_test.go`);
   - a `checked_enum` in an array length or an enum discriminant of a
     declaration, whose enum is declared later in the package or is the enum

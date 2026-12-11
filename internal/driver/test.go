@@ -101,6 +101,8 @@ func Test(dir string, args []string) *result.Result {
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()
+	// G3: only this target's cases reach the native test lowerer.
+	c.program = c.programFor(darwinARM64)
 	var cases []testCase
 	if c.program != nil && outcome != "invalid_invocation" {
 		var selection []diag.Occurrence

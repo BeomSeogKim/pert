@@ -225,6 +225,8 @@ type queryRun struct {
 	failure *result.Failure
 }
 
+func (q *queryRun) program() *check.Program { return q.c.programFor(q.target) }
+
 // answer returns the V4 outcome, the rows, whether the collection is known
 // to be whole (D20, D21), and the findings extended by any selector error.
 func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
@@ -232,9 +234,9 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		// X29: discovery enumerates the X9 set without emitting or running
 		// test code. It does not require a native runner.
 		rows := []queryRow{}
-		complete := q.c.program != nil && q.c.format != "unavailable"
+		complete := q.program() != nil && q.c.format != "unavailable"
 		if complete {
-			for _, tc := range discoverTests(q.c.plan, q.c.program) {
+			for _, tc := range discoverTests(q.c.plan, q.program()) {
 				var span any = unavailable("not_observable")
 				if tc.fn != nil {
 					span = diag.FromSource(tc.fn.Name.Sp)
@@ -248,13 +250,13 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return q.standardLibrary(findings)
 	}
 	// V4: a stale selector is an invalid invocation before any lookup.
-	if q.sel.position && q.c.program != nil {
+	if q.sel.position && q.program() != nil {
 		if stale := q.staleSelector(); stale != "" {
 			return "invalid_invocation", []queryRow{}, false,
 				append(findings, inputError("TOOL.0002", "invalid_invocation", stale)...)
 		}
 	}
-	if !q.c.checked[q.target] || q.c.program == nil || q.c.program.Info == nil {
+	if !q.c.checked[q.target] || q.program() == nil || q.program().Info == nil {
 		return q.unavailable("stage_not_reached", findings)
 	}
 	switch q.kind {
@@ -269,7 +271,7 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 			return q.unavailable("not_observable", findings)
 		}
 	}
-	q.set = check.Facts(q.c.program, q.target)
+	q.set = check.Facts(q.program(), q.target)
 
 	if q.kind == "callee-at" {
 		outcome, rows := q.calleeAt()
@@ -392,7 +394,7 @@ func (q *queryRun) staleSelector() string {
 }
 
 func (q *queryRun) module() *check.Module {
-	for _, m := range q.c.program.Packages[0].Modules {
+	for _, m := range q.program().Packages[0].Modules {
 		if m.Src.Path == q.sel.path {
 			return m
 		}
@@ -405,7 +407,7 @@ func (q *queryRun) module() *check.Module {
 func (q *queryRun) identAt() (*syntax.Ident, check.Object) {
 	var best *syntax.Ident
 	var obj check.Object
-	for _, names := range []map[*syntax.Ident]check.Object{q.c.program.Info.Defs, q.c.program.Info.Uses} {
+	for _, names := range []map[*syntax.Ident]check.Object{q.program().Info.Defs, q.program().Info.Uses} {
 		for ident, o := range names {
 			sp := ident.Sp
 			if sp.File == nil || sp.File.Path != q.sel.path || q.sel.offset < sp.Start || q.sel.offset >= sp.End {
@@ -457,7 +459,7 @@ func (q *queryRun) hasMember(id string) bool {
 	if !ok {
 		return false
 	}
-	for _, obj := range q.c.program.Info.Defs {
+	for _, obj := range q.program().Info.Defs {
 		typ, ok := obj.(*check.TypeObj)
 		if !ok || typ.Named.Obj.ID() != owner {
 			continue
@@ -657,7 +659,7 @@ func (q *queryRun) calleeAt() (string, []queryRow) {
 // witness of D2 and C10 that check.Noalloc chose for it on the queried
 // target (G9, G10).
 func (q *queryRun) noallocWitness(d facts.Decl, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
-	results, _ := check.NoallocTarget(q.c.program, q.target)
+	results, _ := check.NoallocTarget(q.program(), q.target)
 	for _, res := range results {
 		if res.Func.Module.Path+"::"+res.Func.Name() != d.ID {
 			continue
