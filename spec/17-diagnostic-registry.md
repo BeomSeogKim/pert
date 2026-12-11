@@ -284,6 +284,13 @@ contracts of the other chapters.
 - **Q5.** Report a literal's range error at the literal, a failed required
   evaluation at the evaluated operation, and an ordinary executed trap with its
   B10 kind and site as runtime evidence under E9–E14.
+- **Q32.** Within each check of a program or fixture for one plan,
+  target and configuration, the checker emits one `CONST.0003`
+  per distinct defining operation reached with invalid constant
+  evaluation, with the evaluated expression as the primary span
+  under T29 and Q5 and with references that depend on the failure
+  treated under D6 and optionally attached as related spans under
+  D2 (I19, V16, V20).
 - **Q6.** An occurrence points at the offending expression, token, attribute,
   declaration or plan field as applicable, a conflicting loan points at the new
   access with O33's surviving use attached, and a rule violation points at the

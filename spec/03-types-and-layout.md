@@ -135,6 +135,12 @@ layout.
   follows I2, so an arm that is not selected is not evaluated; an invalid
   evaluation or overflow is diagnosed at the defining expression that was
   evaluated.
+- **T34.** The checker verifies that an expression required to be
+  constant uses only the forms permitted by T29 and I19, recursively
+  in every operand and arm, including parts that I2 skips, with
+  `CONST.0002` at a disallowed form and with evaluation cycles and
+  invalid evaluation diagnosed only for dependencies and operations
+  actually reached by constant evaluation (T29, I19, Q5).
 - **T30.** Safe code reads a local only after it is definitely initialized on
   every reaching path; no declaration implicitly zero-initializes storage.
 

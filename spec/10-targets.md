@@ -71,11 +71,19 @@ and linking.
   names, at any depth, also in an operand or arm that its evaluation does not
   reach; from that target's checking the checker excludes exactly the arms that
   the successful evaluation of a target-dependent condition or subject does not
-  select; an arm not selected by any other constant condition or subject is
-  checked as ordinary code, this rule included for the branches nested in it,
-  and C3 may prune it from the allocation analysis; a target-specific operation
-  in code checked for a target is an error where it is unavailable on that
-  target.
+  select; an arm not selected by a successfully evaluated non-target-dependent
+  condition or subject remains subject to checking under G9 and G30, including
+  application of this rule to branches nested in it, and C3 may prune it from
+  the allocation analysis; a target-specific operation in code checked for a
+  target is an error where it is unavailable on that target.
+- **G30.** An `if` or `match` arm, right operand of `&&` or `||`, or
+  `while` body that G9 requires checking and that a controlling value
+  established by successful I19 constant evaluation or by I2
+  short-circuiting on an already established Boolean value does not
+  select is checked from the state at its entry with its internal
+  control flow and exit obligations intact and with no edges from
+  that portion to enclosing code in the analysis of initialization,
+  ownership or loan liveness (S13, S15, S16, E4, O6, O7, O12, O21).
 - **G26.** For each package in the resolved plan `check` includes every module
   of S19, also one that no product entry reaches, and applies G9 inside each
   included declaration; the `Module` facts (P11) cover the same set, and test
