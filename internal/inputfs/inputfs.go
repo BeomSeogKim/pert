@@ -9,20 +9,41 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // ErrPath identifies an invalid path component or file kind (PLAN.0008).
 var ErrPath = errors.New("breaks the constraints on a path")
 
-// Dir is a package directory. Paths in it use slash separators and exact
-// spelling, with no symlinks below the directory itself.
-type Dir string
+// Reader opens inputs in a package directory. Paths use slash separators and
+// exact spelling, with no symlinks below the directory itself (J3, G25).
+type Reader struct {
+	dir  string
+	list func(*os.Root) ([]fs.DirEntry, error)
 
-func (d Dir) Open(name string) (fs.File, error) {
+	mu   sync.Mutex
+	dirs map[string]directoryListing
+}
+
+type directoryListing struct {
+	info    fs.FileInfo
+	entries []fs.DirEntry
+}
+
+// Dir returns a reader for one package invocation.
+func Dir(path string) *Reader {
+	return &Reader{dir: path, list: listDirectory}
+}
+
+func listDirectory(root *os.Root) ([]fs.DirEntry, error) {
+	return fs.ReadDir(root.FS(), ".")
+}
+
+func (d *Reader) Open(name string) (fs.File, error) {
 	return d.open(name, false)
 }
 
-func (d Dir) ReadFile(name string) ([]byte, error) {
+func (d *Reader) ReadFile(name string) ([]byte, error) {
 	f, err := d.open(name, true)
 	if err != nil {
 		return nil, err
@@ -31,7 +52,7 @@ func (d Dir) ReadFile(name string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-func (d Dir) open(name string, regular bool) (fs.File, error) {
+func (d *Reader) open(name string, regular bool) (fs.File, error) {
 	f, err := d.openPath(name, regular)
 	if err != nil {
 		// Only the logical input path belongs in diagnostics.
@@ -43,11 +64,11 @@ func (d Dir) open(name string, regular bool) (fs.File, error) {
 	return f, nil
 }
 
-func (d Dir) openPath(name string, regular bool) (*os.File, error) {
+func (d *Reader) openPath(name string, regular bool) (*os.File, error) {
 	if _, err := filepath.Localize(name); err != nil {
 		return nil, ErrPath
 	}
-	root, err := os.OpenRoot(string(d))
+	root, err := os.OpenRoot(d.dir)
 	if err != nil {
 		return nil, err
 	}
@@ -58,14 +79,24 @@ func (d Dir) openPath(name string, regular bool) (*os.File, error) {
 		}
 		return root.Open(".")
 	}
-	for {
-		part, rest, more := strings.Cut(name, "/")
-		entries, err := fs.ReadDir(root.FS(), ".")
+	var dirInfo fs.FileInfo
+	if cacheListings {
+		dirInfo, err = root.Stat(".")
 		if err != nil {
 			return nil, err
 		}
-		i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == part })
-		if i < 0 {
+	}
+	remaining := name
+	for {
+		part, rest, more := strings.Cut(remaining, "/")
+		entries, err := d.entries(root, name[:len(name)-len(remaining)], dirInfo)
+		if err != nil {
+			return nil, err
+		}
+		i, found := slices.BinarySearchFunc(entries, part, func(e fs.DirEntry, part string) int {
+			return strings.Compare(e.Name(), part)
+		})
+		if !found {
 			return nil, fs.ErrNotExist
 		}
 		info, err := root.Lstat(part)
@@ -94,11 +125,37 @@ func (d Dir) openPath(name string, regular bool) (*os.File, error) {
 			return nil, err
 		}
 		defer next.Close()
-		if err := sameFile(info, func() (fs.FileInfo, error) { return next.Stat(".") }); err != nil {
+		dirInfo, err = next.Stat(".")
+		if err != nil {
 			return nil, err
 		}
-		root, name = next, rest
+		if !os.SameFile(info, dirInfo) {
+			return nil, ErrPath
+		}
+		root, remaining = next, rest
 	}
+}
+
+// Reuse spelling observations while the directory identity and timestamps
+// match. J3, J38, J40: the live walk still checks every component.
+func (d *Reader) entries(root *os.Root, prefix string, info fs.FileInfo) ([]fs.DirEntry, error) {
+	if !cacheListings {
+		return d.list(root)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if cached, ok := d.dirs[prefix]; ok && os.SameFile(cached.info, info) &&
+		cached.info.ModTime().Equal(info.ModTime()) && sameChangeTime(cached.info, info) {
+		return cached.entries, nil
+	}
+	entries, err := d.list(root)
+	if err == nil {
+		if d.dirs == nil {
+			d.dirs = make(map[string]directoryListing)
+		}
+		d.dirs[prefix] = directoryListing{info: info, entries: entries}
+	}
+	return entries, err
 }
 
 func sameFile(before fs.FileInfo, stat func() (fs.FileInfo, error)) error {
