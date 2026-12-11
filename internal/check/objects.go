@@ -90,22 +90,33 @@ type ConstValue struct {
 	Type    types.Type
 	Number  *big.Int // integer and char constants
 	Bool    bool     // bool constants
+	Float   float64  // f32 and f64 constants, exact in Type (T3)
 	Variant *types.Variant
-	Elems   []*ConstValue // array elements; struct fields in declared order
+	// Elems holds array elements, struct fields in declared order, or a
+	// variant's payloads in order.
+	Elems []*ConstValue
 	// Repeat, when not zero, is an array's length and Elems holds its one
 	// repeated element (T9), never expanded (I19).
 	Repeat  uint64
 	PtrBits int
 }
 
-// Aggregate reports an array or struct constant, which lowering keeps in
-// static storage (B1).
+// Aggregate reports an array, struct or payload-carrying variant constant
+// (Option, Result, an enum with payloads), which lowering keeps in static
+// storage (B1, T22).
 func (v *ConstValue) Aggregate() bool {
 	switch t := v.Type.(type) {
-	case *types.Array:
+	case *types.Array, *types.Option, *types.Result:
 		return true
 	case *types.Named:
-		return t.Obj.Kind == types.StructType
+		if t.Obj.Kind == types.StructType {
+			return true
+		}
+		for _, variant := range t.Obj.Variants {
+			if variant.Payload != nil || len(variant.Payloads) != 0 {
+				return true
+			}
+		}
 	}
 	return false
 }

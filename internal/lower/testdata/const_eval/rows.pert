@@ -1,0 +1,150 @@
+// I19, I22, T3, T29 (T140): each constant is paired with the same
+// computation at run time on operands the harness passes, and the two
+// are compared bit for bit (any NaN matches any NaN) at -O0 and -O2.
+
+const ADD32: f32 = 0.1f32 + 0.2f32;
+@export("c_add32") fn c_add32() -> f32 { return ADD32; }
+@export("r_add32") fn r_add32(a: f32, b: f32) -> f32 { return a + b; }
+
+const DIV64: f64 = 1.0f64 / 3.0f64;
+@export("c_div64") fn c_div64() -> f64 { return DIV64; }
+@export("r_div64") fn r_div64(a: f64, b: f64) -> f64 { return a / b; }
+
+const MIX64: f64 = 2.0f64 * 0.1f64 - 0.3f64 + 1e-17f64;
+@export("c_mix64") fn c_mix64() -> f64 { return MIX64; }
+@export("r_mix64") fn r_mix64(a: f64, b: f64, c: f64, d: f64) -> f64 { return a * b - c + d; }
+
+const BIG32: f32 = 16777216.0f32 + 1.0f32;
+@export("c_big32") fn c_big32() -> f32 { return BIG32; }
+@export("r_big32") fn r_big32(a: f32, b: f32) -> f32 { return a + b; }
+
+const NAN64: f64 = 0.0f64 / 0.0f64;
+@export("c_nan64") fn c_nan64() -> f64 { return NAN64; }
+@export("r_nan64") fn r_nan64(a: f64, b: f64) -> f64 { return a / b; }
+
+const NAN32: f32 = 0.0f32 / 0.0f32;
+@export("c_nan32") fn c_nan32() -> f32 { return NAN32; }
+@export("r_nan32") fn r_nan32(a: f32, b: f32) -> f32 { return a / b; }
+
+const NEGINF: f64 = 1.0f64 / -0.0f64;
+@export("c_neginf") fn c_neginf() -> f64 { return NEGINF; }
+@export("r_neginf") fn r_neginf(a: f64, b: f64) -> f64 { return a / b; }
+
+const SUB64: f64 = 1e-320f64 / 10.0f64;
+@export("c_sub64") fn c_sub64() -> f64 { return SUB64; }
+@export("r_sub64") fn r_sub64(a: f64, b: f64) -> f64 { return a / b; }
+
+const NEGZERO: f32 = -(0.0f32 * 1.0f32);
+@export("c_negzero") fn c_negzero() -> f32 { return NEGZERO; }
+@export("r_negzero") fn r_negzero(a: f32, b: f32) -> f32 { return -(a * b); }
+
+const TOF32: f32 = to_float<f32>(16777219u32);
+@export("c_tof32") fn c_tof32() -> f32 { return TOF32; }
+@export("r_tof32") fn r_tof32(a: u32) -> f32 { return to_float<f32>(a); }
+
+const NARROW: f32 = to_float<f32>(0.1f64);
+@export("c_narrow") fn c_narrow() -> f32 { return NARROW; }
+@export("r_narrow") fn r_narrow(a: f64) -> f32 { return to_float<f32>(a); }
+
+const TOF64: f64 = to_float<f64>(-9007199254740993i64);
+@export("c_tof64") fn c_tof64() -> f64 { return TOF64; }
+@export("r_tof64") fn r_tof64(a: i64) -> f64 { return to_float<f64>(a); }
+
+fn enc8(o: read Option<u8>) -> u32 { return match o { Some(v) => convert<u32>(v), None => 4294967295u32 }; }
+fn enci8(o: read Option<i8>) -> u32 { return match o { Some(v) => low_bits<u32>(convert<i64>(v) + 128i64), None => 4294967295u32 }; }
+fn enci32(o: read Option<i32>) -> u32 { return match o { Some(v) => low_bits<u32>(convert<i64>(v)), None => 4294967295u32 }; }
+
+const TRUNC: Option<u8> = trunc_int<u8>(255.9f64);
+@export("c_trunc") fn c_trunc() -> u32 { return enc8(TRUNC); }
+@export("r_trunc") fn r_trunc(a: f64) -> u32 { return enc8(trunc_int<u8>(a)); }
+
+const TRUNCN: Option<i32> = trunc_int<i32>(-2.9f32);
+@export("c_truncn") fn c_truncn() -> u32 { return enci32(TRUNCN); }
+@export("r_truncn") fn r_truncn(a: f32) -> u32 { return enci32(trunc_int<i32>(a)); }
+
+const TRUNCNAN: Option<i32> = trunc_int<i32>(NAN64);
+@export("c_truncnan") fn c_truncnan() -> u32 { return enci32(TRUNCNAN); }
+@export("r_truncnan") fn r_truncnan(a: f64) -> u32 { return enci32(trunc_int<i32>(a)); }
+
+const CADD: Option<u8> = checked_add(250u8, 6u8);
+@export("c_cadd") fn c_cadd() -> u32 { return enc8(CADD); }
+@export("r_cadd") fn r_cadd(a: u8, b: u8) -> u32 { return enc8(checked_add(a, b)); }
+
+const CMUL: Option<i8> = checked_mul(-8i8, 16i8);
+@export("c_cmul") fn c_cmul() -> u32 { return enci8(CMUL); }
+@export("r_cmul") fn r_cmul(a: i8, b: i8) -> u32 { return enci8(checked_mul(a, b)); }
+
+const CDIV: Option<i8> = checked_div(-128i8, -1i8);
+@export("c_cdiv") fn c_cdiv() -> u32 { return enci8(CDIV); }
+@export("r_cdiv") fn r_cdiv(a: i8, b: i8) -> u32 { return enci8(checked_div(a, b)); }
+
+const CREM: Option<i8> = checked_rem(-128i8, -1i8);
+@export("c_crem") fn c_crem() -> u32 { return enci8(CREM); }
+@export("r_crem") fn r_crem(a: i8, b: i8) -> u32 { return enci8(checked_rem(a, b)); }
+
+const CNEG: Option<i8> = checked_neg(-127i8);
+@export("c_cneg") fn c_cneg() -> u32 { return enci8(CNEG); }
+@export("r_cneg") fn r_cneg(a: i8) -> u32 { return enci8(checked_neg(a)); }
+
+const CINT: Option<u8> = checked_int<u8>(-1i32);
+@export("c_cint") fn c_cint() -> u32 { return enc8(CINT); }
+@export("r_cint") fn r_cint(a: i32) -> u32 { return enc8(checked_int<u8>(a)); }
+
+@repr(u8)
+enum Color { Red = 3, Blue = 200 }
+fn encc(o: read Option<Color>) -> u32 { return match o { Some(c) => match c { Color::Red => 1u32, Color::Blue => 2u32 }, None => 0u32 }; }
+const CENUM: Option<Color> = checked_enum<Color>(200u16);
+@export("c_cenum") fn c_cenum() -> u32 { return encc(CENUM); }
+@export("r_cenum") fn r_cenum(a: u16) -> u32 { return encc(checked_enum<Color>(a)); }
+
+// B1, T22, T35: aggregates of floats and payload variants in static
+// storage, read by field, element and payload.
+struct Point { x: f32, tag: u8, y: f64 }
+const PT: Point = Point(x: 0.1f32 * 3.0f32, tag: 9u8, y: -0.0f64);
+@export("c_ptx") fn c_ptx() -> f32 { return PT.x; }
+@export("r_ptx") fn r_ptx(a: f32, b: f32) -> f32 { return a * b; }
+@export("c_pty") fn c_pty() -> f64 { return PT.y; }
+@export("c_pttag") fn c_pttag() -> u32 { return convert<u32>(PT.tag); }
+
+const OPTS: [Option<f32>; 3] = [Some(1.5f32), None, Some(2.0f32 / 3.0f32)];
+fn encf(o: read Option<f32>) -> f32 { return match o { Some(v) => v, None => -1.0f32 }; }
+@export("c_opt0") fn c_opt0() -> f32 { return encf(OPTS[0usize]); }
+@export("c_opt1") fn c_opt1() -> f32 { return encf(OPTS[1usize]); }
+@export("c_opt2") fn c_opt2() -> f32 { return encf(OPTS[2usize]); }
+@export("r_opt2") fn r_opt2(a: f32, b: f32) -> f32 { return a / b; }
+
+enum Shape { Circle(f64), Rect(u16, f32), Empty }
+const SHAPES: [Shape; 3] = [Shape::Rect(7u16, 0.25f32), Shape::Circle(1.0f64 / 7.0f64), Shape::Empty];
+fn area(s: read Shape) -> f64 {
+	return match s {
+		Shape::Circle(r) => r,
+		Shape::Rect(w, h) => to_float<f64>(w) * to_float<f64>(h),
+		Shape::Empty => -2.0f64,
+	};
+}
+@export("c_shape0") fn c_shape0() -> f64 { return area(SHAPES[0usize]); }
+@export("c_shape1") fn c_shape1() -> f64 { return area(SHAPES[1usize]); }
+@export("c_shape2") fn c_shape2() -> f64 { return area(SHAPES[2usize]); }
+
+const ONE: Shape = Shape::Rect(3u16, 0.5f32);
+@export("c_one") fn c_one() -> f64 { return area(ONE); }
+
+const RES: Result<u8, f32> = Err(0.75f32);
+@export("c_res") fn c_res() -> f32 { return match RES { Ok(_) => 0.0f32, Err(e) => e }; }
+
+const NONE8: Option<u8> = None;
+@export("c_none8") fn c_none8() -> u32 { return enc8(NONE8); }
+
+// G30, I19: a constant Option selects a match arm in check and lowering.
+@export("c_select") fn c_select() -> u32 { match CADD { Some(_) => { return 1u32; }, None => { return 2u32; } } }
+
+// E26: structural equality of constants, in a constant.
+const SAME: bool = PT == Point(x: 0.3f32 * 1.0f32 + 0.1f32 * 3.0f32 - 0.3f32, tag: 9u8, y: 0.0f64);
+@export("c_same") fn c_same() -> u32 { if SAME { return 1u32; } return 0u32; }
+@export("r_same") fn r_same() -> u32 { let q = Point(x: 0.3f32 * 1.0f32 + 0.1f32 * 3.0f32 - 0.3f32, tag: 9u8, y: 0.0f64); if PT == q { return 1u32; } return 0u32; }
+
+// G30, I2: a match subject or if condition the evaluator now decides
+// selects the arms in check and lowering; the function completes only
+// through the selected arm.
+@export("c_flow") fn c_flow() -> u32 { match checked_add(250u8, 5u8) { Some(_) => { return 7u32; }, None => {} } }
+@export("c_flowf") fn c_flowf() -> u32 { if 0.1f64 + 0.2f64 == 0.30000000000000004f64 { return 8u32; } else { unreachable(); } }

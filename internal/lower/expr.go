@@ -205,6 +205,8 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 			switch {
 			case v.Variant != nil:
 				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: v.Variant.Index}, v.Type, site)
+			case isFloat(v.Type):
+				return b.constant(v.Type, strconv.FormatFloat(v.Float, 'g', -1, 64), site) // T3: exact in the type
 			case v.Number != nil:
 				return b.constant(v.Type, v.Number.String(), site)
 			default:
@@ -657,6 +659,13 @@ func (b *builder) constSlot(k *check.Const) *ir.Slot {
 func staticValue(v *check.ConstValue) *ir.StaticValue {
 	s := &ir.StaticValue{Type: v.Type, Repeat: v.Repeat, Zero: v.Zero()}
 	switch {
+	case v.Variant != nil && v.Aggregate():
+		// T22: the active variant's tag and its payloads in order.
+		s.Lit = strconv.Itoa(v.Variant.Index)
+		s.Elems = make([]*ir.StaticValue, len(v.Elems))
+		for i, elem := range v.Elems {
+			s.Elems[i] = staticValue(elem)
+		}
 	case v.Aggregate():
 		s.Elems = make([]*ir.StaticValue, len(v.Elems))
 		for i, elem := range v.Elems {
@@ -666,6 +675,8 @@ func staticValue(v *check.ConstValue) *ir.StaticValue {
 		s.Lit = strconv.Itoa(v.Variant.Index)
 	case v.Number != nil:
 		s.Lit = v.Number.String()
+	case isFloat(v.Type):
+		s.Lit = strconv.FormatFloat(v.Float, 'g', -1, 64)
 	default:
 		s.Lit = strconv.FormatBool(v.Bool)
 	}
@@ -771,4 +782,9 @@ func (b *builder) largeRepeat(e syntax.Expr, slot *ir.Slot) *ir.Slot {
 	b.end(&ir.Jump{To: head, Args: []*ir.Value{next}})
 	b.current = done
 	return slot
+}
+
+// isFloat reports f32 or f64 (T3).
+func isFloat(t types.Type) bool {
+	return t == types.Typ[types.F32] || t == types.Typ[types.F64]
 }

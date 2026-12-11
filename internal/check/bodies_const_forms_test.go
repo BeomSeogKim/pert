@@ -67,13 +67,13 @@ func TestRequiredConstForms(t *testing.T) {
 		{"length typed memory intrinsic", "const A: [u8; 1] = [1u8];\nstruct S { a: [u8; if true { 1usize } else { load_le<usize>(A[..], 0usize) }] }", "CONST.0002@load_le<usize>(A[..], 0usize) TYPE.0006@load_le<usize>(A[..], 0usize)"},
 		// R09-4, V4: a T29 form that the stage-0 evaluator lacks is
 		// unsupported where it is evaluated, and silent where it is skipped.
-		{"const scalar operation", "const N: usize = wrapping_add(1usize, 1usize);", ""}, // T133
-		{"const checked operation", "const N: Option<usize> = checked_add(1usize, 1usize);", "TOOL.0015@checked_add(1usize, 1usize)"},
-		{"length scalar operation", "struct S { a: [u8; wrapping_add(1usize, 1usize)] }", ""},  // T133
-		{"repeat scalar operation", "fn f() { _ = [0u8; wrapping_add(1usize, 1usize)]; }", ""}, // T133
+		{"const scalar operation", "const N: usize = wrapping_add(1usize, 1usize);", ""},         // T133
+		{"const checked operation", "const N: Option<usize> = checked_add(1usize, 1usize);", ""}, // T140: an Option value
+		{"length scalar operation", "struct S { a: [u8; wrapping_add(1usize, 1usize)] }", ""},    // T133
+		{"repeat scalar operation", "fn f() { _ = [0u8; wrapping_add(1usize, 1usize)]; }", ""},   // T133
 		{"const skipped scalar operation", "const N: usize = if true { 1usize } else { wrapping_add(1usize, 1usize) };", ""},
-		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", "TOOL.0015@0.1f64 + 0.2f64"},
-		{"dependent on a gap", "const N: Option<usize> = checked_add(1usize, 1usize);\nstruct S { a: [u8; match N { Some(_) => 1usize, None => 2usize }] }", "TOOL.0015@checked_add(1usize, 1usize)"},
+		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", ""},                                                                                                    // T140, T3, E23
+		{"dependent on a checked operation", "const N: Option<usize> = checked_add(1usize, 1usize);\nstruct S { a: [u8; match N { Some(_) => 1usize, None => 1usize / 0usize }] }", ""}, // T140
 		// T35 (VOTE6 F2): constant arrays and their selections and len.
 		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", ""},
 		// R09-10, D6: a cycle is reported at each constant on it; a length
@@ -87,7 +87,8 @@ func TestRequiredConstForms(t *testing.T) {
 		{"length mixed float comparison", "struct S { a: [u8; if 1.0f32 < 2.0f64 { 1usize } else { 2usize }] }", "TYPE.0001@2.0f64"},
 		{"length float literal out of range", "struct S { a: [u8; if 1e39f32 < 1.0f32 { 1usize } else { 2usize }] }", "TYPE.0003@1e39f32"},
 		{"length of type bool", "struct S { a: [u8; 1usize == 1usize] }", "TYPE.0001@1usize == 1usize"},
-		{"length evaluator failure without a type error", "const O: Option<u8> = None;\nstruct S { a: [u8; match O { Some(_) => 1usize, None => 2usize }] }", "CONST.0002@None"},
+		// T140, T22: None is a constant Option value; its arm is selected.
+		{"length match on a constant None", "const O: Option<u8> = None;\nstruct S { a: [u8; match O { Some(_) => 1usize / 0usize, None => 2usize }] }", ""},
 		{"length unsuffixed comparison", "struct S { a: [u8; if 1 < 2 { 2usize } else { 3usize }] }", "TYPE.0002@1"},
 		{"length of type u8", "struct S { a: [u8; 4u8] }", "TYPE.0001@4u8"},
 		{"length of a function value", "fn g() {}\nstruct S { a: [u8; g] }", "CONST.0002@g"}, // T35
@@ -179,7 +180,7 @@ func TestRequiredConstFloat(t *testing.T) {
 		{"named float constant", "const X: f64 = -1.5;\nstruct S { a: [u8; if X <= -1.5f64 { 1usize } else { 1usize / 0usize }] }", ""},
 		{"comparison selects", "struct S { a: [u8; if 2.0f64 > 1.0f64 { 1usize / 0usize } else { 1usize }] }", "CONST.0003@1usize / 0usize"},
 		{"unsuffixed float", "struct S { a: [u8; if 0.5 < 1.0 { 1usize } else { 2usize }] }", "TYPE.0002@0.5"},
-		{"float arithmetic", "struct S { a: [u8; if 0.5f64 + 0.5f64 == 1.0f64 { 1usize } else { 2usize }] }", "TOOL.0015@0.5f64 + 0.5f64"},
+		{"float arithmetic", "struct S { a: [u8; if 0.5f64 + 0.5f64 == 1.0f64 { 1usize } else { 1usize / 0usize }] }", ""}, // T140, E23
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

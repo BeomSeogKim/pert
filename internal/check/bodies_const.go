@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 
 	"pert/internal/lit"
@@ -22,6 +23,8 @@ type lengthValue struct {
 	repeat *lengthValue
 	count  uint64
 	fields map[string]lengthValue
+	// payload holds a variant's payloads in order (T22, T29).
+	payload []lengthValue
 }
 
 // element returns element i of a constant array value.
@@ -144,8 +147,8 @@ func (c *bodyChecker) constValue(k *Const) {
 		c.report(fail.code, sp, message)
 		return
 	}
-	if !types.Identical(v.typ, k.Type) || isFloat(v.typ) {
-		return // lowering evaluates a float constant
+	if !types.Identical(v.typ, k.Type) {
+		return
 	}
 	k.Value = c.toConstValue(v, k.Type)
 	if k.Value != nil && k.Value.written() > maxWrittenElements {
@@ -208,13 +211,28 @@ func (c *bodyChecker) toConstValue(v lengthValue, t types.Type) *ConstValue {
 			}
 			return value
 		}
-		if v.variant != nil && variantArity(v.variant) == 0 {
-			value.Variant = v.variant.Variant
-			return value
+		if v.variant != nil {
+			return c.variantConst(value, v, v.variant.Variant.Payloads)
+		}
+		return nil
+	case *types.Option:
+		if v.variant != nil {
+			return c.variantConst(value, v, []types.Type{t.Elem})
+		}
+		return nil
+	case *types.Result:
+		if v.variant != nil {
+			payload := t.Ok
+			if v.variant.Name() == "Err" {
+				payload = t.Err
+			}
+			return c.variantConst(value, v, []types.Type{payload})
 		}
 		return nil
 	}
 	switch {
+	case isFloat(t):
+		value.Float = v.float // T3: exact in t
 	case t == bodyUnit:
 	case t == bodyBool:
 		value.Bool = v.boolean
@@ -299,6 +317,16 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		case *VariantObj:
 			if !genericVariant(o) && variantArity(o) == 0 {
 				return lengthValue{typ: &types.Named{Obj: o.Enum}, variant: o}, nil
+			}
+			if o.Name() == "None" {
+				// T22, T29: None of the required Option type.
+				t := want
+				if !c.variantOf(o, t) {
+					t = c.lengthHint(e)
+				}
+				if c.variantOf(o, t) {
+					return lengthValue{typ: t, variant: o}, nil
+				}
 			}
 		case *TargetConst:
 			// I19, G27: only a declared target pins the constant's value.
@@ -393,6 +421,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 				return lengthValue{typ: target, number: c.fromBits(c.toBits(x.number, target), target)}, nil
 			}
 		}
+		if v, done, fail := c.typedScalar(e, active); done {
+			return v, fail
+		}
 		if _, ok := c.info.Uses[e.Head].(*Builtin); ok && e.Head.Name != "convert" {
 			return lengthValue{}, evaluatorGap(e)
 		}
@@ -419,6 +450,8 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 				}
 			}
 			return lengthValue{}, evaluatorGap(e)
+		case *VariantObj:
+			return c.variantValue(e, o, want, active)
 		case *TypeObj:
 			// T29, T35: a named struct constructor of constant fields.
 			if n, ok := o.Named.Obj, o.Named != nil; ok && n.Kind == types.StructType && len(e.Args) == 0 {
@@ -770,7 +803,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 	case "&&", "||":
 		want = bodyBool
 	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
-		if !types.IsInteger(want) {
+		if !types.IsInteger(want) && !isFloat(want) {
 			want = c.lengthHint(e)
 		}
 	case "==", "!=", "<", "<=", ">", ">=":
@@ -799,7 +832,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 	switch e.Op {
 	case "+", "-", "*":
 		if isFloat(x.typ) {
-			return lengthValue{}, evaluatorGap(e) // E23
+			return lengthValue{typ: x.typ, float: floatArithmetic(e.Op, x.typ, x.float, y.float)}, nil // T3, E23
 		}
 		if x.number == nil || y.number == nil {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
@@ -815,7 +848,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		return c.lengthRange(e, x.number, x.typ, false)
 	case "/", "%", "&", "|", "^", "<<", ">>":
 		if isFloat(x.typ) && e.Op == "/" {
-			return lengthValue{}, evaluatorGap(e) // E23
+			return lengthValue{typ: x.typ, float: floatArithmetic(e.Op, x.typ, x.float, y.float)}, nil // T3, E23
 		}
 		if x.number == nil || y.number == nil || !types.IsInteger(x.typ) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
@@ -827,15 +860,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		}
 		result = y.boolean
 	case "==", "!=":
-		equal := x.boolean == y.boolean
-		if isFloat(x.typ) {
-			equal = x.float == y.float // E24
-		} else if x.number != nil {
-			equal = x.number.Cmp(y.number) == 0
-		} else if x.variant != nil {
-			equal = x.variant.Variant == y.variant.Variant
-		}
-		result = equal == (e.Op == "==")
+		result = lengthEqual(x, y) == (e.Op == "==") // E24-E26
 	case "<", "<=", ">", ">=":
 		if isFloat(x.typ) {
 			// E24: unordered on NaN; the zeros compare equal.
@@ -964,6 +989,8 @@ func (v *ConstValue) Zero() bool {
 		return v.Variant.Index == 0
 	case v.Number != nil:
 		return v.Number.Sign() == 0
+	case isFloat(v.Type):
+		return math.Float64bits(v.Float) == 0 // +0.0 only
 	}
 	return !v.Bool
 }
@@ -1069,6 +1096,10 @@ func (c *bodyChecker) scalarIntrinsic(name string, args []*syntax.Arg, want type
 		}
 		return x, true
 	}
+	switch name {
+	case "checked_add", "checked_sub", "checked_mul", "checked_neg", "checked_div", "checked_rem":
+		return c.checkedScalar(name, args, want, active)
+	}
 	add := func(x, y *big.Int) *big.Int { return x.Add(x, y) }
 	sub := func(x, y *big.Int) *big.Int { return x.Sub(x, y) }
 	mul := func(x, y *big.Int) *big.Int { return x.Mul(x, y) }
@@ -1154,4 +1185,21 @@ func (c *bodyChecker) scalarIntrinsic(name string, args []*syntax.Arg, want type
 		return lengthValue{typ: bodySize, number: big.NewInt(int64(n))}, true, nil
 	}
 	return lengthValue{}, false, nil
+}
+
+// variantConst converts a variant and its payloads of the given types
+// (T22, T29): the payloads are the value's Elems.
+func (c *bodyChecker) variantConst(value *ConstValue, v lengthValue, payloads []types.Type) *ConstValue {
+	value.Variant = v.variant.Variant
+	if len(v.payload) != variantArity(v.variant) {
+		return nil
+	}
+	for i, p := range v.payload {
+		cv := c.toConstValue(p, payloads[i])
+		if cv == nil {
+			return nil
+		}
+		value.Elems = append(value.Elems, cv)
+	}
+	return value
 }

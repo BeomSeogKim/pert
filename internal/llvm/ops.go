@@ -137,12 +137,12 @@ func (e *emitter) constant(result, typ, lit string) {
 	if typ == "float" || typ == "double" {
 		// T3, Y5: the lowering rounded the literal to the type, so its
 		// binary64 bits are an exact LLVM constant of either type.
-		v, err := strconv.ParseFloat(lit, 64)
-		if err != nil {
+		bits, ok := floatBits(lit)
+		if !ok {
 			e.fail("invalid float literal %q", lit)
 			return
 		}
-		e.emitValue(result, "freeze %s 0x%016X", typ, math.Float64bits(v))
+		e.emitValue(result, "freeze %s %s", typ, bits)
 		return
 	}
 	if typ == "i1" {
@@ -537,4 +537,18 @@ func (e *emitter) viewIndex(op *ir.Op, result, typ string) {
 		ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 %s", typ, data, index)
 		e.emitValue(result, "load %s, ptr %s", typ, ptr)
 	}
+}
+
+// floatBits renders a float value as the LLVM hexadecimal constant of its
+// binary64 bits, exact for either float type (T3, Y5). NaN takes the one
+// quiet NaN both types represent: no payload is guaranteed (E23, I22).
+func floatBits(lit string) (string, bool) {
+	v, err := strconv.ParseFloat(lit, 64)
+	if err != nil {
+		return "", false
+	}
+	if math.IsNaN(v) {
+		return "0x7FF8000000000000", true
+	}
+	return fmt.Sprintf("0x%016X", math.Float64bits(v)), true
 }
