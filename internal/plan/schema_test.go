@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -648,9 +649,31 @@ func TestSchemaKeywords(t *testing.T) {
 	if !reflect.DeepEqual(doms, registry.Domains) {
 		t.Errorf("code domains %v, want %v", doms, registry.Domains)
 	}
+	// S2, J1: each exclusion is exactly "_" and the lexer's reserved
+	// words, and every reserved word is rejected as a name and as a
+	// path segment.
+	excluded := append([]string{"_"}, lex.ReservedWords()...)
+	var words []string
 	for _, w := range pd["ident"].(map[string]any)["not"].(map[string]any)["enum"].([]any) {
-		if w != "_" && !lex.Reserved(w.(string)) {
-			t.Errorf("%q is not reserved", w)
+		words = append(words, w.(string))
+	}
+	sort.Strings(words)
+	if !slices.Equal(words, excluded) {
+		t.Errorf("ident excludes %v, want %v", words, excluded)
+	}
+	for _, def := range []string{"mpath", "dpath"} {
+		p := pd[def].(map[string]any)["not"].(map[string]any)["pattern"].(string)
+		words := strings.Split(strings.TrimSuffix(strings.TrimPrefix(p, "(^|::)("), ")(::|$)"), "|")
+		sort.Strings(words)
+		if !slices.Equal(words, excluded) {
+			t.Errorf("%s excludes %v, want %v", def, words, excluded)
+		}
+	}
+	for _, w := range excluded {
+		for def, v := range map[string]string{"ident": w, "mpath": "app::" + w, "dpath": "app::" + w} {
+			if plan.valid(pd[def], v) {
+				t.Errorf("%s accepts %q", def, v)
+			}
 		}
 	}
 }

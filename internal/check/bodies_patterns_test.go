@@ -68,6 +68,11 @@ func TestBodiesSharedArmAlternatives(t *testing.T) {
 		{"fn f(t: Payload) { match t { Payload::A(_) | Payload::B => {}, Payload::C(_) => {} } }", []string{"TYPE.0023"}},
 		{"fn f(t: Payload) { match t { Payload::A(_) | Tag::A => {}, Payload::B(_) | Payload::C(_) => {} } }", []string{"TYPE.0023"}},
 		{"fn f(t: Option<u8>) { match t { Some(_) | None => {} } }", nil},
+		// R03: an alternative shaped like a variant that resolves to a
+		// constant or a type is no variant pattern (Y15).
+		{"fn f(t: Tag) { match t { Tag::A | target::os => {}, Tag::B => {}, Tag::C => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Tag) { match t { Tag::A | target::Os => {}, Tag::B => {}, Tag::C => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Payload) -> u8 { return match t { Payload::A(value) | Payload::B(value) => value, Payload::C(_) => 0 }; }", nil},
 		{"fn f(t: Result<u8, u8>) -> u8 { return match move(t) { Ok(x) | Err(x) => x }; }", nil},
 	}
 	targets := []string{macTarget, linuxTarget, "x86_64-pc-windows-msvc"}

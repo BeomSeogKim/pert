@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -119,6 +120,70 @@ func conforms(t *testing.T, f *source.File, tree *syntax.File, out []byte) {
 	if a, b := trivia(f), trivia(g); !slices.Equal(a, b) {
 		t.Errorf("comments changed:\n%q\n%q", a, b)
 	}
+	if a, b := docAttachment(f, tree), docAttachment(g, retree); !slices.Equal(a, b) {
+		t.Errorf("documentation attachment changed:\n%q\n%q", a, b)
+	}
+}
+
+// docAttachment lists, for each declaration in order, the S6
+// documentation lines that attach to it: the consecutive `///` lines
+// directly above the line that starts the declaration or one of its
+// attributes, with no ordinary comment or empty line between them.
+func docAttachment(f *source.File, tree *syntax.File) []string {
+	toks, comments, _ := lex.Scan(f)
+	lineOf := func(offset int) int { return bytes.Count(f.Bytes[:offset], []byte("\n")) }
+	docs := make(map[int]string)   // line -> documentation text
+	firstCode := make(map[int]int) // line -> start of its first code token
+	ordinary := make(map[int]bool) // line holds an ordinary comment
+	for _, c := range comments {
+		ordinary[lineOf(c.Span.Start)] = true
+	}
+	var code []lex.Token
+	for _, t := range toks {
+		line := lineOf(t.Span.Start)
+		switch {
+		case t.Kind == lex.Doc:
+			docs[line] = strings.TrimRight(t.Text, " \t")
+		case t.Kind != lex.EOF:
+			code = append(code, t)
+			if _, ok := firstCode[line]; !ok {
+				firstCode[line] = t.Span.Start
+			}
+		}
+	}
+	var out []string
+	for i, decl := range tree.Decls {
+		// The declaration starts at its first attribute, and the token
+		// after each attribute is a further place for documentation.
+		sp := reflect.ValueOf(decl).Elem().FieldByName("Sp").Interface().(source.Span)
+		targets := []int{sp.Start}
+		for _, a := range reflect.ValueOf(decl).Elem().FieldByName("Attrs").Interface().([]*syntax.Attr) {
+			for _, t := range code {
+				if t.Span.Start >= a.Sp.End {
+					targets = append(targets, t.Span.Start)
+					break
+				}
+			}
+		}
+		for _, target := range targets {
+			line := lineOf(target)
+			if firstCode[line] != target {
+				continue
+			}
+			var run []string
+			for l := line - 1; l >= 0 && !ordinary[l]; l-- {
+				text, ok := docs[l]
+				if !ok {
+					break
+				}
+				run = append([]string{text}, run...)
+			}
+			for _, text := range run {
+				out = append(out, fmt.Sprintf("%d %s", i, text))
+			}
+		}
+	}
+	return out
 }
 
 func trivia(f *source.File) []string {
@@ -251,6 +316,34 @@ func TestCoverage(t *testing.T) {
 	for c := range have {
 		if !used[c] {
 			t.Errorf("case %s is in no row of COVERAGE.md", c)
+		}
+	}
+}
+
+// M27, S6: a documentation run that moves past an ordinary comment
+// attaches to the declaration, which the comment streams alone do not
+// show (R03 note 17).
+func TestDocAttachment(t *testing.T) {
+	attach := func(src string) []string {
+		f := &source.File{Path: "app/src/m.pert", Bytes: []byte(src)}
+		tree, ds := parse(f)
+		if len(ds) != 0 {
+			t.Fatalf("%q: %v", src, ds)
+		}
+		return docAttachment(f, tree)
+	}
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{"/// doc\n// ordinary\nfn f() {}\n", nil},
+		{"// ordinary\n/// doc\nfn f() {}\n", []string{"0 /// doc"}},
+		{"/// doc\n\nfn f() {}\n", nil},
+		{"/// a\n/// b\n@inline\n/// c\nfn f() {}\n/// d\nfn g() {}\n",
+			[]string{"0 /// a", "0 /// b", "0 /// c", "1 /// d"}},
+	} {
+		if got := attach(tc.src); !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %q, want %q", tc.src, got, tc.want)
 		}
 	}
 }

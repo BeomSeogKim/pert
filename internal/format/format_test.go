@@ -58,3 +58,26 @@ func TestLexicalDiagnostic(t *testing.T) {
 		t.Fatalf("got %q %v", out, ds)
 	}
 }
+
+// M23: an empty line between two detached `///` runs stays as exactly one
+// empty line in every gap, not only before a declaration (R03 finding 10).
+func TestDetachedDocRuns(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"after_last_declaration", "fn f() {}\n/// a\n\n\n/// b\n", "fn f() {}\n/// a\n\n/// b\n"},
+		{"no_declaration", "/// a\n\n/// b\n", "/// a\n\n/// b\n"},
+		{"block_end", "fn f() {\n    /// a\n\n    /// b\n}\n", "fn f() {\n    /// a\n\n    /// b\n}\n"},
+		{"before_statement", "fn f() {\n    /// a\n\n    /// b\n    g();\n}\n", "fn f() {\n    /// a\n\n    /// b\n    g();\n}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &source.File{Path: "test.pert", Bytes: []byte(tc.input)}
+			out, ds := Source(f)
+			if len(ds) != 0 || string(out) != tc.want {
+				t.Fatalf("got %q %v\nwant %q", out, ds, tc.want)
+			}
+			f.Bytes = out
+			if again, ds := Source(f); len(ds) != 0 || !bytes.Equal(again, out) {
+				t.Fatalf("second pass got %q %v", again, ds)
+			}
+		})
+	}
+}

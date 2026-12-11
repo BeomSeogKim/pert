@@ -1,16 +1,19 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"pert/internal/diag"
+	"pert/internal/result"
 )
 
 // The latency benchmark replays edits and repairs on a copy of the
@@ -20,7 +23,8 @@ import (
 //
 //	PERT_LATENCY=1 go test ./internal/driver -run TestLatency -v -count=1 -timeout 30m
 //
-// PERT_LATENCY_STEPS overrides the number of measured steps (default 200).
+// PERT_LATENCY_STEPS overrides the number of measured steps (default 200);
+// it must be at least 2, so that both edits and repairs are measured.
 
 const (
 	latencyWarmup = 20
@@ -58,11 +62,39 @@ var latencyEdits = []latencyEdit{
 	}, []string{"RULE.0001"}},
 }
 
-// latencyRun checks the package in dir once and returns the error
-// codes, sorted.
-type latencyRun func(t *testing.T, dir string) []string
+// latencyResult is what one check of a saved state reported: the error
+// codes, sorted, the outcome, the exit status and whether the
+// diagnostic set is complete.
+type latencyResult struct {
+	codes    []string
+	outcome  string
+	exit     int
+	complete bool
+}
 
-func inProcessRun(t *testing.T, dir string) []string {
+// judge accepts a result only when it is the complete diagnostic set
+// want with the outcome and exit status V4 gives it: satisfied and 0
+// without an error, violated and 1 with one (D5).
+func (r latencyResult) judge(want []string) error {
+	outcome, exit := "satisfied", 0
+	if len(want) != 0 {
+		outcome, exit = "violated", 1
+	}
+	switch {
+	case !slices.Equal(r.codes, want):
+		return fmt.Errorf("codes %v, want %v", r.codes, want)
+	case !r.complete:
+		return errors.New("the diagnostic set is incomplete")
+	case r.outcome != outcome || r.exit != exit:
+		return fmt.Errorf("outcome %q exit %d, want %q exit %d", r.outcome, r.exit, outcome, exit)
+	}
+	return nil
+}
+
+// latencyRun checks the package in dir once.
+type latencyRun func(t *testing.T, dir string) latencyResult
+
+func inProcessRun(t *testing.T, dir string) latencyResult {
 	r := Check(dir)
 	var codes []string
 	for _, d := range r.Diagnostics {
@@ -71,29 +103,38 @@ func inProcessRun(t *testing.T, dir string) []string {
 		}
 	}
 	slices.Sort(codes)
-	return codes
+	return latencyResult{codes, r.Outcome, result.ExitStatus(r.Outcome), r.End.Complete}
 }
 
 func cliRun(bin string) latencyRun {
-	return func(t *testing.T, dir string) []string {
+	return func(t *testing.T, dir string) latencyResult {
 		cmd := exec.Command(bin, "check")
 		cmd.Dir = dir
 		out, err := cmd.Output()
-		if _, exit := err.(*exec.ExitError); err != nil && !exit {
+		var r latencyResult
+		var exitErr *exec.ExitError
+		switch {
+		case errors.As(err, &exitErr):
+			r.exit = exitErr.ExitCode()
+		case err != nil:
 			t.Fatal(err)
 		}
-		var codes []string
 		for line := range strings.Lines(string(out)) {
-			if !strings.HasPrefix(line, "diag\t") {
-				continue
-			}
-			code, sev := field(line, "code"), field(line, "sev")
-			if sev != "report" {
-				codes = append(codes, code)
+			switch {
+			case strings.HasPrefix(line, "result "):
+				if f := strings.Fields(line); len(f) == 4 {
+					r.outcome = f[3]
+				}
+			case strings.HasPrefix(line, "diag\t"):
+				if field(line, "sev") != "report" {
+					r.codes = append(r.codes, field(line, "code"))
+				}
+			case strings.HasPrefix(line, "end\t"):
+				r.complete = strings.Contains(line, "\tcomplete=true\t")
 			}
 		}
-		slices.Sort(codes)
-		return codes
+		slices.Sort(r.codes)
+		return r
 	}
 }
 
@@ -125,11 +166,9 @@ func TestLatency(t *testing.T) {
 	if os.Getenv("PERT_LATENCY") != "1" {
 		t.Skip("set PERT_LATENCY=1 to run the latency benchmark (docs/latency.md)")
 	}
-	steps := latencySteps
-	if s := os.Getenv("PERT_LATENCY_STEPS"); s != "" {
-		if _, err := fmt.Sscan(s, &steps); err != nil {
-			t.Fatal(err)
-		}
+	steps, err := latencyStepCount(os.Getenv("PERT_LATENCY_STEPS"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	toolchain, err := filepath.Abs(filepath.Join(milestoneDir, "toolchain"))
 	if err != nil {
@@ -163,6 +202,20 @@ func TestLatency(t *testing.T) {
 	}
 }
 
+// latencyStepCount reads the PERT_LATENCY_STEPS override: empty means
+// the default, and fewer than 2 steps would leave the repair partition
+// without a sample.
+func latencyStepCount(s string) (int, error) {
+	if s == "" {
+		return latencySteps, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 2 {
+		return 0, fmt.Errorf("PERT_LATENCY_STEPS=%q: want an integer of at least 2", s)
+	}
+	return n, nil
+}
+
 // replay runs the warm-up and the measured steps, alternating each edit
 // with its repair, and checks every result against the expected codes.
 func replay(t *testing.T, c latencyCase, run latencyRun, n int) (all, edits, repairs []float64) {
@@ -172,10 +225,10 @@ func replay(t *testing.T, c latencyCase, run latencyRun, n int) (all, edits, rep
 			t.Fatal(err)
 		}
 		start := time.Now()
-		codes := run(t, c.dir)
+		r := run(t, c.dir)
 		ms := float64(time.Since(start).Nanoseconds()) / 1e6
-		if !slices.Equal(codes, s.codes) {
-			t.Fatalf("%s step %d: codes %v, want %v", c.name, i, codes, s.codes)
+		if err := r.judge(s.codes); err != nil {
+			t.Fatalf("%s step %d: %v", c.name, i, err)
 		}
 		if i < latencyWarmup {
 			continue
@@ -263,7 +316,8 @@ func defectCase(t *testing.T, name string, scale int) latencyCase {
 }
 
 // signatureCase adds app::lib::sig and n dependent modules that call its
-// public function; the edit adds a parameter, which breaks every call.
+// public function; the edit adds a parameter, which breaks every call
+// with TYPE.0007 (Y21).
 func signatureCase(t *testing.T, n int) latencyCase {
 	dir, _ := latencyPackage(t)
 	const sig = "src/lib/sig.pert"
@@ -274,16 +328,7 @@ func signatureCase(t *testing.T, n int) latencyCase {
 		writeSource(t, dir, fmt.Sprintf("src/dep/d%02d.pert", i),
 			"import app::lib::sig;\n\nfn use_scale(x: u32) -> u32 {\n    return sig::scale(x);\n}\n")
 	}
-	broken := inProcessRun(t, dir)
-	if len(broken) != 0 {
-		t.Fatalf("signature base: codes %v", broken)
-	}
-	writeSource(t, dir, sig, after)
-	broken = inProcessRun(t, dir)
-	writeSource(t, dir, sig, before)
-	if len(broken) != n {
-		t.Fatalf("signature edit with %d dependents: codes %v", n, broken)
-	}
+	broken := slices.Repeat([]string{"TYPE.0007"}, n)
 	steps := func(m int) []latencyStep {
 		var seq []latencyStep
 		for len(seq) < m {
@@ -292,4 +337,48 @@ func signatureCase(t *testing.T, n int) latencyCase {
 		return seq[:m]
 	}
 	return latencyCase{fmt.Sprintf("public signature, dependents=%d", n), steps, dir}
+}
+
+// The benchmark's own checks, which run without PERT_LATENCY: the step
+// override and the judgement of a result (R03 findings 13 and 14).
+func TestLatencyHarness(t *testing.T) {
+	for _, s := range []string{"0", "1", "-2", "2x", "x"} {
+		if _, err := latencyStepCount(s); err == nil {
+			t.Errorf("PERT_LATENCY_STEPS=%q accepted", s)
+		}
+	}
+	if n, err := latencyStepCount(""); n != latencySteps || err != nil {
+		t.Errorf("default: %d %v", n, err)
+	}
+	if n, err := latencyStepCount("2"); n != 2 || err != nil {
+		t.Errorf("2: %d %v", n, err)
+	}
+
+	edit := []string{"TYPE.0007"}
+	for _, tc := range []struct {
+		name string
+		r    latencyResult
+		want []string
+		ok   bool
+	}{
+		{"repair", latencyResult{nil, "satisfied", 0, true}, nil, true},
+		{"edit", latencyResult{edit, "violated", 1, true}, edit, true},
+		{"wrong code", latencyResult{[]string{"TYPE.0008"}, "violated", 1, true}, edit, false},
+		{"incomplete", latencyResult{edit, "violated", 1, false}, edit, false},
+		{"failed repair", latencyResult{nil, "missing_prerequisite", 2, true}, nil, false},
+		{"exit without outcome", latencyResult{nil, "", 2, false}, nil, false},
+	} {
+		if err := tc.r.judge(tc.want); (err == nil) != tc.ok {
+			t.Errorf("%s: judge %v", tc.name, err)
+		}
+	}
+
+	// A command that exits 2 with no output is no repair.
+	stub := filepath.Join(t.TempDir(), "pert")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cliRun(stub)(t, t.TempDir()).judge(nil); err == nil {
+		t.Error("a silent exit 2 passed as a repair")
+	}
 }

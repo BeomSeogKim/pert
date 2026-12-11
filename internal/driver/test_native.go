@@ -38,6 +38,11 @@ type testRun struct {
 	ll           string // the emitted LLVM text, which holds every trap record
 	buildFinding *diag.Occurrence
 	diagnostics  map[string][]diag.Occurrence // by item ID and target
+
+	// arm starts a test's deadline: it calls expire once the deadline
+	// has passed, and the returned stop cancels it. Nil means a wall-clock
+	// timer; tests replace it to order the deadline after an event.
+	arm func(d time.Duration, expire func()) (stop func() bool)
 }
 
 type testRunner struct {
@@ -349,12 +354,16 @@ func (t *testRun) runTest(exe string, tc testCase, item *testItem) []diag.Occurr
 		received <- data
 	}()
 	var timedOut atomic.Bool
-	timer := time.AfterFunc(time.Duration(item.DeadlineMS)*time.Millisecond, func() {
+	arm := t.arm
+	if arm == nil {
+		arm = func(d time.Duration, expire func()) func() bool { return time.AfterFunc(d, expire).Stop }
+	}
+	stop := arm(time.Duration(item.DeadlineMS)*time.Millisecond, func() {
 		timedOut.Store(true)
 		cmd.Process.Kill()
 	})
 	cmd.Wait()
-	timer.Stop()
+	stop()
 	marks := string(<-received)
 
 	item.Stdout = testStream{Digest: plan.FileDigest(stdout.Bytes()), Bytes: stdout.Len()}

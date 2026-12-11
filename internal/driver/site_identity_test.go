@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,9 +31,10 @@ const darwin, linux = "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"
 // trustSites runs the check pipeline of the driver on one variant with the
 // declared targets and answers query trusted-sites for the package on the
 // first of them. It returns every Trust row of that target's facts, in the
-// order of check.Facts, and whether the collection is complete. A variant
+// order of check.Facts, whether the collection is complete and the data of
+// the final count row. A variant
 // whose name starts with "failed" may have check errors.
-func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, bool) {
+func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, bool, map[string]any) {
 	t.Helper()
 	if len(targets) == 0 {
 		targets = []string{darwin}
@@ -84,6 +86,11 @@ func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, boo
 	}
 	rows := make([]siteRow, len(set.Trusts))
 	for i, tr := range set.Trusts {
+		// D3, P11: the span covers exactly the site, so a shifted span
+		// that the witness and the query row would share is caught.
+		if text := string(tr.Site.File.Bytes[tr.Site.Start:tr.Site.End]); !siteText[tr.Kind].MatchString(text) {
+			t.Fatalf("%s: the %s span covers %q", variant, tr.Kind, text)
+		}
 		sp := spanText(tr.Site)
 		if witnessOf[sp] == "" {
 			t.Fatalf("%s: no witness names the site %s", variant, sp)
@@ -97,7 +104,16 @@ func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, boo
 		}
 		rows[i] = siteRow{witnessOf[sp], sp, site}
 	}
-	return rows, complete
+	return rows, complete, answer[len(answer)-1].Data
+}
+
+// siteText is the source text of a site span in the fixtures, by kind:
+// a trusted declaration from its first attribute to the end of its body,
+// and a call from its callee to its closing parenthesis.
+var siteText = map[string]*regexp.Regexp{
+	"trusted_fn":   regexp.MustCompile(`(?s)^@trusted\(.*\n}$`),
+	"unchecked_op": regexp.MustCompile(`^raw_store\([^()]*\)$`),
+	"foreign_call": regexp.MustCompile(`^(\w+::)?(c_tick|cb)\([^()]*\)$`),
 }
 
 func spanText(sp source.Span) string {
@@ -146,7 +162,7 @@ func TestSiteIdentity(t *testing.T) {
 	}
 	all := make(map[string][]siteRow)
 	for _, tc := range cases {
-		rows, complete := trustSites(t, tc.variant)
+		rows, complete, _ := trustSites(t, tc.variant)
 		if !complete {
 			t.Errorf("%s: incomplete", tc.variant)
 		}
@@ -210,7 +226,7 @@ func TestSiteIdentityTargetUnion(t *testing.T) {
 		// With Darwin alone the arm holds no site of any declared target.
 		{[]string{darwin}, []string{"trusted_fn", "foreign_call #0"}},
 	} {
-		rows, complete := trustSites(t, "target-union", tc.targets...)
+		rows, complete, _ := trustSites(t, "target-union", tc.targets...)
 		var got, want []string
 		for _, r := range rows {
 			got = append(got, r.site)
@@ -230,7 +246,7 @@ func TestSiteIdentityTargetUnion(t *testing.T) {
 // unavailable and the collection is incomplete; its trusted_fn ID and the
 // sites of tock keep their IDs.
 func TestSiteIdentityUnavailable(t *testing.T) {
-	rows, complete := trustSites(t, "failed-arm", darwin, linux)
+	rows, complete, _ := trustSites(t, "failed-arm", darwin, linux)
 	var got []string
 	for _, r := range rows {
 		got = append(got, r.site)
@@ -243,8 +259,25 @@ func TestSiteIdentityUnavailable(t *testing.T) {
 		t.Errorf("complete %v, site IDs\n got %q\nwant %q", complete, got, want)
 	}
 	// With Darwin alone no declared target fails, and every ID is known.
-	rows, complete = trustSites(t, "failed-arm", darwin)
+	rows, complete, _ = trustSites(t, "failed-arm", darwin)
 	if !complete || rows[1].site != "app::os::io::poke unchecked_op #0" {
 		t.Errorf("Darwin alone: complete %v, rows %v", complete, rows)
+	}
+}
+
+// A17, A32, P11: a call through a C function value is a foreign call
+// site whose body is unknown (R03 finding 8).
+func TestSiteIdentityCallback(t *testing.T) {
+	rows, complete, counts := trustSites(t, "callback")
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.site)
+	}
+	want := []string{"app::callback::invoke trusted_fn", "app::callback::invoke foreign_call #0"}
+	if !complete || !slices.Equal(got, want) {
+		t.Errorf("complete %v, site IDs\n got %q\nwant %q", complete, got, want)
+	}
+	if counts["unique_sites"] != 2 || counts["unknown_foreign_bodies"] != 1 {
+		t.Errorf("counts %v, want 2 unique sites and 1 unknown foreign body", counts)
 	}
 }

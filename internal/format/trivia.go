@@ -62,18 +62,32 @@ func (p *layout) trivia(comments []lex.Token, lines sourceLines) {
 	}
 	// M23: only a run directly before an attribute or declaration can
 	// acquire documentation attachment as the surrounding gaps shrink.
-	// The smallest target is the start of the first declaration.
+	// The smallest target is the start of the first declaration. Every
+	// other gap keeps the empty line between two detached runs.
 	first := true
 	for i, target := range p.docTarget {
 		g := &p.gaps[i]
-		if target && len(g.comments) != 0 {
-			if first {
-				g.separateFirst(lines.line(p.tokens[i].Span.Start))
-			} else {
-				g.separateDocs(lines.line(p.tokens[i].Span.Start))
-			}
+		switch {
+		case len(g.comments) == 0:
+		case target && first:
+			g.separateFirst(lines.line(p.tokens[i].Span.Start))
+		case target:
+			g.separateDocs(lines.line(p.tokens[i].Span.Start))
+		default:
+			g.separateRuns()
 		}
 		first = first && !target
+	}
+}
+
+// M23: keep an empty line of the source between two detached `///` runs
+// as exactly one empty line.
+func (g *gap) separateRuns() {
+	for i := 1; i < len(g.comments); i++ {
+		prev, c := g.comments[i-1], &g.comments[i]
+		if !c.inline && prev.doc && c.doc && prev.line+1 < c.line {
+			c.before = max(2, c.before)
+		}
 	}
 }
 
@@ -106,12 +120,7 @@ func (g *gap) separateFirst(targetLine int) {
 // detached `///` runs as exactly one empty line, then keep the line that
 // stops the last detached run from documenting the target.
 func (g *gap) separateDocs(targetLine int) {
-	for i := 1; i < len(g.comments); i++ {
-		prev, c := g.comments[i-1], &g.comments[i]
-		if !c.inline && prev.doc && c.doc && prev.line+1 < c.line {
-			c.before = max(2, c.before)
-		}
-	}
+	g.separateRuns()
 	i := len(g.comments) - 1
 	last := g.comments[i]
 	if last.inline || !strings.HasPrefix(last.text, "///") {

@@ -304,6 +304,7 @@ func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
 		{"option-unequal-payload", 14, 5, 1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
 		{"option-equal-payload", 14, 5, 0, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
 		{"option-unequal-tag", 14, math.MinInt64, -1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
+		{"array-length", 15, 0, 0, -3, "", "effect 1\neffect 2\ncleanup 3\n"},
 	} {
 		args := []interp.Value{
 			{Type: fn.Params[0].Type, Bits: row.which},

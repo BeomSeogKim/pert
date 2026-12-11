@@ -1,0 +1,4 @@
+@trusted("The callback obeys the C ABI.")
+fn invoke(cb: extern(C) fn(u32) -> u32) -> u32 {
+    return cb(1u32);
+}

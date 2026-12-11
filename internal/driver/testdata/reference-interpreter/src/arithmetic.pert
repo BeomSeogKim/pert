@@ -26,10 +26,19 @@ fn arithmetic(which: u8, x: i64, y: i64) -> i64 {
         12 => match checked_rem(x, y) { Some(n) => n, None => 42i64 },
         13 => if checked_add(x, y) == checked_add(y, x) { 1i64 } else { 0i64 },
         14 => if checked_add(x, y) != checked_sub(x, y) { 1i64 } else { 0i64 },
+        15 => array_len(),
         _ => 0i64
     };
     observe(2);
     assert(x != 9223372036854775807i64);
     observe(3);
     return result;
+}
+
+// I24: a byte-array value, a whole-slot store and its length.
+fn array_len() -> i64 {
+    var bytes: [u8; 1] = [42u8];
+    bytes = [1u8];
+    let n = len(bytes);
+    return if n == 1usize { -3i64 } else { 8i64 };
 }

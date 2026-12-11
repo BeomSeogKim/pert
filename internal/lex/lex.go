@@ -217,6 +217,16 @@ func Reserved(w string) bool {
 	return reserved[w]
 }
 
+// ReservedWords returns the reserved words of chapter 02, sorted.
+func ReservedWords() []string {
+	words := make([]string, 0, len(reserved))
+	for w := range reserved {
+		words = append(words, w)
+	}
+	sort.Strings(words)
+	return words
+}
+
 // IsIdent reports whether s is an identifier under S2: it matches
 // [A-Za-z_][A-Za-z0-9_]*, is not reserved and is not a bare "_".
 func IsIdent(s string) bool {

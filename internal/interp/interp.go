@@ -261,6 +261,14 @@ func (e *execution) operation(f *frame, op *ir.Op, args []Value) (Value, error) 
 			copy(region.bytes, args[0].Bytes)
 		}
 		return Value{Type: unit}, nil
+	case ir.Load:
+		// I24: a byte-array value read whole from its slot.
+		array, ok := op.Slot.Type.(*types.Array)
+		region := f.slots[op.Slot]
+		if !ok || array.Elem != u8 || op.Slot.Ref != nil || region == nil || region.dead {
+			break
+		}
+		return Value{Type: t, Bytes: append([]byte(nil), region.bytes...)}, nil
 	case ir.SlotView:
 		if region := f.slots[op.Slot]; region != nil {
 			return Value{Type: t, Address: Address{Region: region}, Length: uint64(len(region.bytes))}, nil

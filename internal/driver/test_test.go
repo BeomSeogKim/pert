@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"pert/internal/golden"
 	"pert/internal/plan"
@@ -260,6 +262,38 @@ func TestTestInvalidSelector(t *testing.T) {
 	}
 }
 
+// armAfterReady returns a deadline that starts only once the child has
+// created ready, which it does after writing its entry marker, so a
+// loaded machine cannot let the deadline expire before entry. It checks
+// that the runner arms exactly the planned deadline (J11).
+func armAfterReady(t *testing.T, ready string, want time.Duration) func(time.Duration, func()) func() bool {
+	return func(d time.Duration, expire func()) func() bool {
+		if d != want {
+			t.Errorf("deadline %v, want %v", d, want)
+		}
+		stopped := make(chan struct{})
+		var once sync.Once
+		go func() {
+			for {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				select {
+				case <-stopped:
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			select {
+			case <-stopped:
+			case <-time.After(d):
+				expire()
+			}
+		}()
+		return func() bool { once.Do(func() { close(stopped) }); return true }
+	}
+}
+
 // X5, X10, X11, V20: judge children that the compiler did not build, so
 // the timeout, missing entry evidence and unidentified trap records are
 // exercised without a long-running Pert test.
@@ -268,7 +302,7 @@ func TestTestRunnerJudgement(t *testing.T) {
 		name, script, trap, outcome, code string
 		entered                           bool
 	}{
-		{"timeout", "printf 'entered\\n' >&3; exec /bin/sleep 10", "", "timeout", "TEST.0007", true},
+		{"timeout", "printf 'entered\\n' >&3; : > timeout.ready; exec /bin/sleep 10", "", "timeout", "TEST.0007", true},
 		{"no entry", "exit 0", "", "fail", "TEST.0010", false},
 		{"no return", "printf 'entered\\n' >&3; exit 0", "", "fail", "TEST.0010", true},
 		{"exit status", "printf 'entered\\n' >&3; exit 3", "", "fail", "TEST.0008", true},
@@ -291,6 +325,9 @@ func TestTestRunnerJudgement(t *testing.T) {
 				p.Tests.Deadlines["app::m::t"] = 300
 			}
 			run := testRun{checkRun: &checkRun{plan: p}, target: plan.Target{ID: darwinARM64}, work: dir}
+			if c.outcome == "timeout" {
+				run.arm = armAfterReady(t, filepath.Join(dir, "timeout.ready"), 300*time.Millisecond)
+			}
 			file := &source.File{Path: "app/src/m.pert", Bytes: []byte("@test\nfn t() {}\n")}
 			name := &syntax.Ident{Name: "t", Sp: source.Span{File: file, Start: 9, End: 10}}
 			tc := testCase{id: "app::m::t", kind: "test", fn: &syntax.FnDecl{Name: name}, trap: c.trap, selector: "discovered"}

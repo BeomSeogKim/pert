@@ -146,6 +146,15 @@ func (c *bodyChecker) sharedPattern(p *bodyPatterns, pats []syntax.Pattern) {
 			valid = false
 			continue
 		}
+		// Y15: a variant-shaped alternative whose head resolves to a
+		// constant or a type is no variant pattern.
+		if obj := c.use(v.Head); obj != nil {
+			if _, variant := obj.(*VariantObj); !variant {
+				c.report("TYPE.0026", v.Sp, "shared-arm alternative is not a variant pattern")
+				valid = false
+				continue
+			}
+		}
 		key, payloads := c.variantPattern(p.subject, v)
 		c.recordPattern(p, key, v.Sp)
 		if key == "" {
