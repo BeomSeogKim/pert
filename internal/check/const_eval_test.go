@@ -92,19 +92,62 @@ func TestConstEvaluatorKeptValues(t *testing.T) {
 	}
 }
 
-// T21, K5 (T140): checked_enum needs every discriminant of its enum; one
-// DeclTypes has not evaluated yet stays an evaluator gap (V4).
+// T21, K5, I19, Q34: a known match decides the lookup, while a lookup
+// that needs its own unresolved discriminant forms a constant cycle.
 func TestConstCheckedEnumOrder(t *testing.T) {
 	tests := []struct{ name, src, want string }{
-		{"later enum", "struct S { a: [u8; if checked_enum<E>(2u8) == Some(E::B) { 1usize } else { 1usize / 0usize }] }\n@repr(u8)\nenum E { A = 1, B = 2 }", "TOOL.0015@checked_enum<E>(2u8)"},
+		{"later enum", "struct S { a: [u8; if checked_enum<E>(2u8) == Some(E::B) { 1usize } else { 1usize / 0usize }] }\n@repr(u8)\nenum E { A = 1, B = 2 }", ""},
 		{"earlier enum", "@repr(u8)\nenum E { A = 1, B = 2 }\nstruct S { a: [u8; if checked_enum<E>(2u8) == Some(E::B) { 1usize } else { 1usize / 0usize }] }", ""},
-		{"own enum", "@repr(u8)\nenum E { A = 1, B = match checked_enum<E>(1u8) { Some(_) => 2u8, None => 3u8 } }", "TOOL.0015@checked_enum<E>(1u8)"},
+		{"later enum in discriminant", "@repr(u8) enum E { A = match checked_enum<F>(2u8) { Some(_) => 1u8, None => 1u8 / 0u8 } }\n@repr(u8) enum F { A = 2 }", ""},
+		{"later enum miss", "struct S { a: [u8; if checked_enum<E>(2u8) == None { 1usize } else { 1usize / 0usize }] }\n@repr(u8) enum E { A = 1 }", ""},
+		{"own enum", "@repr(u8)\nenum E { A = 1, B = match checked_enum<E>(1u8) { Some(_) => 2u8, None => 1u8 / 0u8 } }", ""},
+		{"own enum independent later match", "@repr(u8) enum E { A = if checked_enum<E>(2u8) == Some(E::B) { 1u8 } else { 1u8 / 0u8 }, B = 2 }", ""},
+		{"own enum outside backing range", "@repr(u8) enum E { A = match checked_enum<E>(256u16) { Some(_) => 1u8 / 0u8, None => 1u8 } }", ""},
+		{"own enum cycle", "@repr(u8) enum E { A = 1, B = if checked_enum<E>(2u8) == None { 2u8 } else { 3u8 } }", "CONST.0001@if checked_enum<E>(2u8) == None { 2u8 } else { 3u8 }"},
+		{"cycle between enums", "struct S { a: [u8; if checked_enum<E>(1u8) == None { 1usize } else { 2usize }] }\n@repr(u8) enum E { A = if checked_enum<F>(1u8) == None { 1u8 } else { 2u8 } }\n@repr(u8) enum F { B = if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 } }", "CONST.0001@if checked_enum<F>(1u8) == None { 1u8 } else { 2u8 } CONST.0001@if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 }"},
+		{"cycle through a const", "const N: u8 = if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 };\n@repr(u8) enum E { A = N }", "CONST.0001@if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 } CONST.0001@N"},
+		{"multiple cycles", "@repr(u8) enum E { A = if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 }, B = if checked_enum<E>(2u8) == None { 2u8 } else { 3u8 } }", "CONST.0001@if checked_enum<E>(1u8) == None { 1u8 } else { 2u8 } CONST.0001@if checked_enum<E>(2u8) == None { 2u8 } else { 3u8 }"},
+		{"skipped cycle", "@repr(u8) enum E { A = if true { 1u8 } else { if checked_enum<E>(1u8) == None { 2u8 } else { 3u8 } } }", ""},
+		{"failed later discriminant", "struct S { a: [u8; if checked_enum<E>(2u8) == None { 1usize } else { 2usize }] }\n@repr(u8) enum E { A = 1u8 / 0u8 }", "CONST.0003@1u8 / 0u8"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := requiredConstCodes(t, map[string]string{"app::a": test.src}); got != test.want {
-				t.Errorf("got %q, want %q", got, test.want)
+			for _, target := range []string{"", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"} {
+				if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": test.src}, target); got != test.want {
+					t.Errorf("target %q: got %q, want %q", target, got, test.want)
+				}
 			}
 		})
+	}
+}
+
+// T9, T17, T21, I19, Q34: layout can demand discriminants and vice versa.
+func TestConstCheckedEnumLayout(t *testing.T) {
+	const array = "struct S { a: [u8; if checked_enum<E>(2usize) == Some(E::B) { 1usize } else { 1usize / 0usize }] }"
+	const enum = "@repr(usize) enum E { A = sizeof(S), B = 2 }"
+	const cyclic = "@repr(usize) enum E { A = sizeof(S) }"
+	const cyclicLength = "if checked_enum<E>(1usize) == None { 1usize } else { 2usize }"
+	for _, tc := range []struct{ name, src, want string }{
+		{"array first", array + "\n" + enum, ""},
+		{"enum first", enum + "\n" + array, ""},
+		{"nested shape", array + "\n@repr(usize) enum E { A = sizeof(T), B = 2 }\nstruct T { a: [u8; sizeof(S)] }", ""},
+		{"dependent layout cycle", cyclic + "\nstruct S { a: [u8; " + cyclicLength + "] }", "CONST.0001@sizeof(S)"},
+		{"dependent const type", "struct S { a: [u8; len(C)] }\n" + cyclic + "\nconst C: [u8; " + cyclicLength + "] = [1u8; 2usize];", "CONST.0001@sizeof(S)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := requiredConstCodesOnTarget(t, map[string]string{"app::a": tc.src}, "aarch64-apple-darwin"); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestConstCheckedEnumForwardModule(t *testing.T) {
+	mods := map[string]string{
+		"app::a":    "import app::tags; struct Table { a: [u8; if checked_enum<tags::E>(1u8) == Some(tags::E::A) { 1usize } else { 1usize / 0usize }] }",
+		"app::tags": "const BASE: u8 = 1; @repr(u8) pub enum E { A = BASE }",
+	}
+	if got := requiredConstCodesOnTarget(t, mods, "aarch64-apple-darwin"); got != "" {
+		t.Errorf("got %q", got)
 	}
 }

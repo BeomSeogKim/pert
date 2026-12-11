@@ -1,6 +1,7 @@
 package check
 
 import (
+	"maps"
 	"math"
 	"math/big"
 	"slices"
@@ -190,31 +191,68 @@ func (c *bodyChecker) typedScalar(e *syntax.TypedCallExpr, active map[*Const]boo
 		v, ok := c.option(target, &lengthValue{typ: target, number: n})
 		return v, ok, nil
 	case "checked_enum": // K5: the variant whose discriminant is the value
-		named, ok := target.(*types.Named)
-		var decl *syntax.EnumDecl
-		if ok {
-			decl, _ = named.Obj.Decl.(*syntax.EnumDecl)
-		}
-		if decl == nil || x.number == nil || !types.IsInteger(x.typ) {
+		if !reprEnum(target) || x.number == nil || !types.IsInteger(x.typ) {
 			return lengthValue{}, false, nil
 		}
-		for _, variant := range decl.Variants {
-			if c.info.Discriminants[variant] == nil {
-				// T21: a discriminant DeclTypes has not evaluated yet (a
-				// later declaration, or the enum's own) stays a gap.
-				return lengthValue{}, false, nil
-			}
-		}
-		for i, variant := range decl.Variants {
-			if c.info.Discriminants[variant].Cmp(x.number) == 0 {
-				v, ok := c.option(target, &lengthValue{typ: named, variant: &VariantObj{Enum: named.Obj, Variant: named.Obj.Variants[i]}})
-				return v, ok, nil
-			}
-		}
-		v, ok := c.option(target, nil)
-		return v, ok, nil
+		return c.checkedEnum(e, target.(*types.Named), x.number)
 	}
 	return lengthValue{}, false, nil
+}
+
+// T21, K5: uniqueness makes a known match sufficient. A representable
+// miss needs all the discriminants, including those declared later.
+func (c *bodyChecker) checkedEnum(e *syntax.TypedCallExpr, named *types.Named, number *big.Int) (lengthValue, bool, *lengthFailure) {
+	decl := named.Obj.Decl.(*syntax.EnumDecl)
+	backing := unsignedRepr(attr(decl.Attrs, "repr"))
+	lo, hi := c.intRange(types.ByName[backing])
+	if number.Cmp(lo) < 0 || number.Cmp(hi) > 0 {
+		v, ok := c.option(named, nil)
+		return v, ok, nil
+	}
+	some := func(i int) (lengthValue, bool, *lengthFailure) {
+		v, ok := c.option(named, &lengthValue{typ: named, variant: &VariantObj{Enum: named.Obj, Variant: named.Obj.Variants[i]}})
+		return v, ok, nil
+	}
+	for i, variant := range decl.Variants {
+		if value := c.info.Discriminants[variant]; value != nil && value.Cmp(number) == 0 {
+			return some(i)
+		}
+	}
+	mod := c.info.Defs[decl.Name].(*TypeObj).Module
+	for {
+		known := len(c.info.Discriminants)
+		var cycle map[constantDefinition]bool
+		missing := false
+		for i, variant := range decl.Variants {
+			value := c.info.Discriminants[variant]
+			if value == nil && c.discriminants != nil && variant.Discr != nil {
+				if fail := c.resolveDiscriminant(variant, backing, mod); fail != nil {
+					if cycle == nil {
+						cycle = make(map[constantDefinition]bool)
+					}
+					maps.Copy(cycle, fail.declCycle)
+				}
+				value = c.info.Discriminants[variant]
+			}
+			if value == nil {
+				missing = true
+			} else if value.Cmp(number) == 0 {
+				return some(i)
+			}
+		}
+		if !missing {
+			v, ok := c.option(named, nil)
+			return v, ok, nil
+		}
+		if len(c.info.Discriminants) != known {
+			// A newly known value can unblock an earlier initializer.
+			continue
+		}
+		if len(cycle) != 0 {
+			return lengthValue{}, true, &lengthFailure{code: "CONST.0001", expr: e, declCycle: cycle}
+		}
+		return lengthValue{}, true, &lengthFailure{code: "CONST.0002", expr: e, dependent: true}
+	}
 }
 
 // checkedScalar evaluates the checked_OP rows of E17 and E19: None

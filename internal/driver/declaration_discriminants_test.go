@@ -12,6 +12,10 @@ import (
 )
 
 const targetDiscriminants = `
+struct CheckTags { verify: [u8; if checked_enum<Tag>(2usize) == Some(Tag::Size)
+    && checked_enum<Tag>(4usize) == Some(Tag::Align)
+    && checked_enum<Tag>(OFFSET) == Some(Tag::Offset)
+    && checked_enum<Tag>(SYSTEM) == Some(Tag::System) { OFFSET } else { 1usize / 0 }] }
 @repr(usize)
 enum Tag {
     Size = sizeof(u16),
@@ -23,10 +27,12 @@ struct Packet { prefix: [u8; WIDTH], marker: u8 }
 const WIDTH: usize = if target::os == target::Os::Macos { 8 } else { 5 };
 const OFFSET: usize = if target::os == target::Os::Macos { 8 } else { 5 };
 const SYSTEM: usize = if target::os == target::Os::Macos { 9 } else { 11 };
-struct CheckTags { verify: [u8; if checked_enum<Tag>(2usize) == Some(Tag::Size)
-    && checked_enum<Tag>(4usize) == Some(Tag::Align)
-    && checked_enum<Tag>(OFFSET) == Some(Tag::Offset)
-    && checked_enum<Tag>(SYSTEM) == Some(Tag::System) { 1 } else { 1usize / 0 }] }
+
+@export("tag_array_length")
+fn tag_array_length() -> usize {
+    let table = CheckTags(verify: [0u8; OFFSET]);
+    return len(table.verify);
+}
 
 @export("classify_tag")
 fn classify_tag(raw: u64) -> u32 {
@@ -101,8 +107,8 @@ func TestTargetDiscriminantDiagnostics(t *testing.T) {
 	}
 }
 
-// T21, I7, I19, K5: native match dispatch uses the host discriminants
-// even when the plan lists Linux first.
+// T9, T21, I7, I19, K5: native dispatch and the forward-sized array use
+// the host discriminants even when the plan lists Linux first.
 func TestTargetDiscriminantsNative(t *testing.T) {
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		t.Skip("native execution requires arm64 macOS")
@@ -115,10 +121,12 @@ func TestTargetDiscriminantsNative(t *testing.T) {
 	harness := filepath.Join(dir, "harness.c")
 	writeFile(t, harness, `#include <stdint.h>
 uint32_t classify_tag(uint64_t);
+uintptr_t tag_array_length(void);
 int main(void) {
     return classify_tag(2) != 1 || classify_tag(4) != 2 ||
            classify_tag(8) != 3 || classify_tag(9) != 4 ||
-           classify_tag(5) != 0 || classify_tag(11) != 0;
+           classify_tag(5) != 0 || classify_tag(11) != 0 ||
+           tag_array_length() != 8;
 }
 `)
 	for _, config := range []string{"debug", "release"} {

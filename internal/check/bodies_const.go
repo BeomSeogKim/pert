@@ -59,14 +59,16 @@ type lengthFailure struct {
 	outside bool
 	// cycle is the constant at which evaluation closed a cycle (Q34).
 	cycle *Const
+	// declCycle is the cycle through an enum discriminant (I19, Q34).
+	declCycle map[constantDefinition]bool
 	// gap marks a form that T29 permits, or whose status is open, and
 	// that the stage-0 evaluator lacks (V4: unsupported, UnsupportedCode).
 	gap bool
 	// premise marks an operation that typing already rejected, such as an
 	// intrinsic with the wrong number of arguments: D6, reported there.
 	premise bool
-	// dependent marks a layout query of a type left unknown by an earlier
-	// diagnostic (D6), still subject to required-expression typing.
+	// dependent marks a query of a type or discriminant left unknown by
+	// another diagnostic (D6), still subject to required-expression typing.
 	dependent bool
 }
 
@@ -340,9 +342,22 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 			active[o] = true
 			typ := c.constType(o)
+			if typ == invalid {
+				delete(active, o)
+				// D6: a reference depends on the constant's failed type.
+				if current := c.discriminantEval; current != nil && current.layoutFailure != nil {
+					return lengthValue{}, current.layoutFailure
+				}
+				return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, dependent: true}
+			}
 			saved := c.mod
 			c.mod = o.Module
+			stack := c.constStack
+			if c.discriminants != nil {
+				c.constStack = append(stack, constantDefinition{o.Decl.Value, o.Module})
+			}
 			v, failure := c.evalLength(o.Decl.Value, typ, active)
+			c.constStack = stack
 			c.mod = saved
 			delete(active, o)
 			return v, failure
@@ -623,6 +638,14 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 
 // I19, Q5: a query can re-enter the shape whose length requires it.
 func (c *typeChecker) layoutCycle(e syntax.Expr) *lengthFailure {
+	if current := c.discriminantEval; current != nil {
+		if current.layoutFailure == nil && c.shapeCycleStart < len(c.constStack) {
+			current.layoutFailure = c.declarationCycle(e, c.shapeCycleStart)
+		}
+		if current.layoutFailure != nil {
+			return current.layoutFailure
+		}
+	}
 	c.report("CONST.0001", bodySpan(e), "constant evaluation depends cyclically on a declaration type")
 	return &lengthFailure{code: "CONST.0001", expr: e}
 }

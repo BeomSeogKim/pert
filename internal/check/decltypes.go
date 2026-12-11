@@ -27,7 +27,10 @@ func DeclTypesTarget(prog *Program, target string) []diag.Occurrence {
 // It reports in module order then offset order.
 func DeclTypes(prog *Program) []diag.Occurrence {
 	c := newTypeChecker(prog)
-	c.shapes = make(map[*types.TypeName]bool)
+	c.shapes = make(map[*types.TypeName]int)
+	c.discriminants = make(map[*syntax.Variant]int)
+	c.blockedDiscriminants = make(map[*syntax.Variant]*lengthFailure)
+	c.reportedDeclCycles = make(map[syntax.Expr]bool)
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
 			c.mod = mod
@@ -55,13 +58,30 @@ func DeclTypes(prog *Program) []diag.Occurrence {
 // typeChecker turns syntax types into types.Type. The body checker reuses
 // one value of it, setting mod to the module whose declaration it visits.
 type typeChecker struct {
-	info              *Info
-	mod               *Module
-	visiting          map[*Const]bool
-	diagnostics       map[*Module][]diag.Occurrence
-	declarationTarget targetfile.Descriptor
-	shapes            map[*types.TypeName]bool // false while a declaration's fields or payloads are being typed
-	afterDeclTypes    []func()
+	info                 *Info
+	mod                  *Module
+	visiting             map[*Const]bool
+	diagnostics          map[*Module][]diag.Occurrence
+	declarationTarget    targetfile.Descriptor
+	shapes               map[*types.TypeName]int // index on constStack while active, -1 after elaboration
+	discriminants        map[*syntax.Variant]int // index on constStack while active, -1 after evaluation
+	blockedDiscriminants map[*syntax.Variant]*lengthFailure
+	constStack           []constantDefinition
+	reportedDeclCycles   map[syntax.Expr]bool
+	shapeCycleStart      int
+	discriminantEval     *discriminantEvaluation
+	afterDeclTypes       []func()
+}
+
+type constantDefinition struct {
+	expr syntax.Expr
+	mod  *Module
+}
+
+// A shape reached while trying to find an enum match can temporarily
+// need an active declaration (I19).
+type discriminantEvaluation struct {
+	layoutFailure *lengthFailure
 }
 
 func (c *typeChecker) deferDeclCheck(check func()) {
@@ -138,7 +158,9 @@ func (c *typeChecker) typeOf(t syntax.Type) types.Type {
 	case *syntax.FnType:
 		typ = c.function(t)
 	}
-	c.info.TypeOf[t] = typ
+	if c.discriminantEval == nil || c.discriminantEval.layoutFailure == nil {
+		c.info.TypeOf[t] = typ
+	}
 	return typ
 }
 
@@ -291,6 +313,13 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		return 0, false
 	}
 	value, fail := c.declConst(t.Len, types.Typ[types.Usize], c.declarationTarget)
+	if fail != nil && len(fail.declCycle) != 0 {
+		if c.discriminantEval != nil {
+			c.discriminantEval.layoutFailure = fail
+			return 0, false
+		}
+		c.reportDiscriminantCycle(fail)
+	}
 	if fail != nil && fail.premise {
 		c.reportArity(fail.expr) // S26, B4, D6 (T157)
 		return 0, false
@@ -351,10 +380,13 @@ func (c *typeChecker) constType(k *Const) types.Type {
 	c.visiting[k] = true
 	saved := c.mod
 	c.mod = k.Module
-	k.Type = c.typeOf(k.Decl.Type)
+	typ := c.typeOf(k.Decl.Type)
+	if c.discriminantEval == nil || c.discriminantEval.layoutFailure == nil {
+		k.Type = typ
+	}
 	c.mod = saved
 	delete(c.visiting, k)
-	return k.Type
+	return typ
 }
 
 func (c *typeChecker) decl(decl syntax.Decl) {
@@ -445,10 +477,14 @@ func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
 // that refers to a later declaration (T15, T17, T20, T32).
 func (c *typeChecker) shape(o *TypeObj) bool {
 	obj := o.Named.Obj
-	if done, seen := c.shapes[obj]; seen {
-		return done
+	if index, seen := c.shapes[obj]; seen {
+		if index >= 0 {
+			c.shapeCycleStart = index
+			return false
+		}
+		return true
 	}
-	c.shapes[obj] = false
+	c.shapes[obj] = len(c.constStack)
 	saved := c.mod
 	c.mod = o.Module
 	switch d := obj.Decl.(type) {
@@ -472,11 +508,16 @@ func (c *typeChecker) shape(o *TypeObj) bool {
 		}
 	}
 	c.mod = saved
-	c.shapes[obj] = true
+	if c.discriminantEval != nil && c.discriminantEval.layoutFailure != nil {
+		delete(c.shapes, obj)
+		return false
+	}
+	c.shapes[obj] = -1
 	return true
 }
 
-// enum checks the discriminants (T21, T36).
+// enum checks the discriminants in source order (T21, T36). A lookup
+// may already have evaluated some of their initializers.
 func (c *typeChecker) enum(d *syntax.EnumDecl) {
 	backing, repr := "", attr(d.Attrs, "repr")
 	if repr != nil {
@@ -505,9 +546,81 @@ func (c *typeChecker) enum(d *syntax.EnumDecl) {
 				c.report("TYPE.0017", variant.Sp, fmt.Sprintf("variant %q has no discriminant", variant.Name.Name))
 			}
 		default:
-			c.discriminant(variant, backing, seen)
+			if fail := c.resolveDiscriminant(variant, backing, c.mod); fail != nil {
+				c.reportDiscriminantCycle(fail)
+				c.discriminants[variant] = -1
+				clear(c.blockedDiscriminants)
+				c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", fail)
+			}
+			if value := c.info.Discriminants[variant]; value != nil {
+				key := value.String()
+				if seen[key] {
+					c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))
+				}
+				seen[key] = true
+			}
 		}
 	}
+}
+
+// I19, Q34: a lookup may reach an active discriminant while seeking a
+// match. Keep that cycle provisional until the required evaluation fails.
+func (c *typeChecker) resolveDiscriminant(variant *syntax.Variant, backing string, mod *Module) *lengthFailure {
+	if index, seen := c.discriminants[variant]; seen {
+		if index < 0 {
+			return nil
+		}
+		return c.declarationCycle(variant.Discr, index)
+	}
+	if fail := c.blockedDiscriminants[variant]; fail != nil {
+		return fail
+	}
+	index := len(c.constStack)
+	known := len(c.info.Discriminants)
+	c.discriminants[variant] = index
+	c.constStack = append(c.constStack, constantDefinition{variant.Discr, mod})
+	saved := c.mod
+	enclosingEval := c.discriminantEval
+	c.discriminantEval = &discriminantEvaluation{}
+	c.mod = mod
+	fail := c.discriminant(variant, backing)
+	c.mod = saved
+	c.discriminantEval = enclosingEval
+	c.constStack = c.constStack[:index]
+	if fail != nil {
+		delete(c.discriminants, variant)
+		if len(c.info.Discriminants) == known {
+			// The same search cannot make progress until another
+			// discriminant becomes known.
+			c.blockedDiscriminants[variant] = fail
+		}
+		return fail
+	}
+	c.discriminants[variant] = -1
+	clear(c.blockedDiscriminants)
+	return nil
+}
+
+func (c *typeChecker) declarationCycle(e syntax.Expr, start int) *lengthFailure {
+	cycle := make(map[constantDefinition]bool)
+	for _, def := range c.constStack[start:] {
+		cycle[def] = true
+	}
+	return &lengthFailure{code: "CONST.0001", expr: e, declCycle: cycle}
+}
+
+// Q34, D6: report each initializer on the cycle in its defining module.
+func (c *typeChecker) reportDiscriminantCycle(fail *lengthFailure) {
+	saved := c.mod
+	for def := range fail.declCycle {
+		if c.reportedDeclCycles[def.expr] {
+			continue
+		}
+		c.reportedDeclCycles[def.expr] = true
+		c.mod = def.mod
+		c.report("CONST.0001", bodySpan(def.expr), "constant evaluation depends cyclically on this initializer")
+	}
+	c.mod = saved
 }
 
 // unsignedRepr returns the unsigned type named by @repr(U), or "".
@@ -528,7 +641,7 @@ func unsignedRepr(a *syntax.Attr) string {
 
 // T21, T29, I19: a discriminant is a constant of the backing type; a
 // literal, negated or not, outside that type is TYPE.0019.
-func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen map[string]bool) {
+func (c *typeChecker) discriminant(variant *syntax.Variant, backing string) *lengthFailure {
 	target := c.declarationTarget
 	width := target.PointerBits
 	if width == 0 {
@@ -545,31 +658,41 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		if suffix != "" && suffix != backing {
 			// T36: a suffix fixes another type than the backing type.
 			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, suffix))
-			return
+			return nil
 		}
 		if !lit.IntFits(value, e != variant.Discr, backing, width) {
 			c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
-			return
+			return nil
 		}
 		if e != variant.Discr {
 			value = new(big.Int).Neg(value)
 		}
 	} else {
 		want := types.ByName[backing]
-		if !c.discriminantType(variant.Discr, want, width) {
+		typed := c.discriminantType(variant.Discr, want, width)
+		if fail := c.discriminantEval.layoutFailure; fail != nil {
+			return fail
+		}
+		if !typed {
 			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", nil)
-			return
+			return nil
 		}
 		v, fail := c.declConst(variant.Discr, want, target)
+		if layout := c.discriminantEval.layoutFailure; layout != nil {
+			return layout
+		}
 		if fail != nil && fail.premise {
 			c.reportArity(fail.expr) // S26, B4, D6 (T157)
-			return
+			return nil
+		}
+		if fail != nil && len(fail.declCycle) != 0 {
+			return fail
 		}
 		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions", fail)
 		if fail == nil && !types.Identical(v.typ, want) {
 			// T36: a well-typed discriminant of another type.
 			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, v.typ))
-			return
+			return nil
 		}
 		if fail != nil {
 			message := fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing)
@@ -580,16 +703,12 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			} else {
 				c.reportDeclConst(fail, variant.Discr, message)
 			}
-			return
+			return nil
 		}
 		value = v.number
 	}
 	c.info.Discriminants[variant] = value
-	key := value.String()
-	if seen[key] {
-		c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))
-	}
-	seen[key] = true
+	return nil
 }
 
 // T17, T34, T36, G9, G10, Q35, Q37: use ordinary contextual typing for

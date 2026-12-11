@@ -358,12 +358,6 @@ are the evidence for each item.
 - **Language.** Known cases where the checker reports `TOOL.0015` include
   the following.
 
-  - A `checked_enum` on a later enum in a declaration's array length or enum
-    discriminant. The same forward lookup works in a `const` initializer.
-    A lookup that matches an already known earlier variant of the enum being
-    declared also hits the limit. If the lookup and the discriminant being
-    defined depend on each other, the declaration has a constant cycle
-    (spec I19 and Q34).
   - A conditional with a place arm and an owned arm whose type requires
     cleanup in a conditionally evaluated position, such as the right
     operand of `||` in
