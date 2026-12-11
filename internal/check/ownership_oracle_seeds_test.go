@@ -1,0 +1,228 @@
+package check
+
+import "strings"
+
+func oracleSeeds() []oracleRow {
+	var rows []oracleRow
+	add := func(id, carrier, operand, edge, live, arm, rules, src string, codes ...string) {
+		rows = append(rows, oracleRow{name: "seed/" + id, carrier: carrier, operand: operand, edge: edge,
+			live: live, arm: arm, rules: rules, source: src, errors: codes})
+	}
+	const ordinary = "ordinary"
+	const next = "fall-through"
+	const result = "pending-result"
+	const view = "shared-loan"
+	const flow = "ownership"
+	const plain = "none"
+
+	add("R04-01-native-declaration", "variant", "structural-comparison", next, plain, ordinary, "E26,E27",
+		"enum Pair { Val(u8, u8) } @test fn compare() { assert(Pair::Val(1, 2) != Pair::Val(1, 3)); }")
+	add("R04-01-later-results", "variant", "structural-comparison", next, result, ordinary, "E4,E28,F4",
+		"enum E { Pair(u8, Result<u8, u8>) } fn f() -> bool { return E::Pair(0, Ok(1)) == E::Pair(0, Ok(2)); }", "RESULT.0001", "RESULT.0001")
+	add("R04-02-unit", "binding", "match", next, plain, "shadowed", "S16,Y24",
+		"@export(\"p_unit\") fn f() -> u32 { return match () { () => 1, _ => 2 }; }")
+	for _, edge := range []string{"break", "return", "continue"} {
+		add("R04-03-bare-array-"+edge, "binding", "iteration", edge, view, ordinary, "S14,O13,O21,Q4",
+			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; "+edge+"; } }")
+		rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
+		rows[len(rows)-1].vote = "S14/Q4: does implicit iteration count as a view for LOAN.0001, or use LOAN.0010?"
+		add("R04-03-explicit-view-"+edge, "element", "iteration", edge, view, ordinary, "S14,O18,O21,Q4",
+			"fn f() { var a: [u8; 1] = [1]; for b in a[..] { _ = b; a[0] = 2; "+edge+"; } }", "LOAN.0001")
+	}
+	add("R04-03-writable-slice", "element", "iteration", next, view, ordinary, "S14,O13,O21,Q4",
+		"fn f(a: write Bytes) { for b in a { _ = b; a[0] = 0; } }")
+	rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
+	rows[len(rows)-1].vote = "S14/Q4: exact code for conflict with implicit shared iteration of a write slice"
+	add("R04-04-reservation", "binding", "assignment-rhs", next, "reservation", ordinary, "I3,I6,Q4",
+		"fn identity(b: Buffer) -> Buffer { return move(b); } fn f(b: Buffer) -> Buffer { var x = move(b); x = identity(move(x)); return move(x); }", "LOAN.0009")
+	const pairChange = "struct Pair { value: u8 } fn changing(p: write Pair) -> Pair { p.value = 2u8; return Pair(value: 3u8); } "
+	for _, form := range []struct{ name, stmt string }{
+		{"equality", "_ = p == changing(write p);"},
+		{"assert-eq", "assert_eq(p, changing(write p));"},
+	} {
+		add("R04-05-"+form.name, "binding", "structural-comparison", next, view, ordinary, "E27,I1,O12,X6",
+			pairChange+"fn f() { var p = Pair(value: 1u8); "+form.stmt+" }", "LOAN.0010")
+	}
+	add("R04-06-scope", "binding", "scope", next, result, ordinary, "E4,E5",
+		"fn f() { let r: Option<Result<u8, u8>> = Some(Ok(1)); _ = r; }", "RESULT.0001")
+	add("R04-06-field-store", "field", "assignment-rhs", next, result, ordinary, "E4,E5",
+		"struct Pair { value: Result<u8, u8> } fn f() -> Pair { var p = Pair(value: Ok(1)); p.value = Ok(2); return move(p); }", "RESULT.0001")
+	for _, arms := range []struct{ name, pattern string }{
+		{"separate", "E::A => {}, E::B(_) => {}"},
+		{"shared", "E::A | E::B(_) => {}"},
+	} {
+		add("R04-06-ignored-"+arms.name, "variant", "match", next, result, ordinary, "E4,E5,F1",
+			"enum E { A, B(Result<u8,u8>) } fn f(x: E) { match move(x) { "+arms.pattern+" } }", "RESULT.0001")
+	}
+	add("R04-07-discard-last-payload", "variant", "discard", next, result, ordinary, "E4,E5,F4",
+		"enum Hold { Pair(Buffer, Result<u8,u8>) } fn f(x: Buffer) { _ = Hold::Pair(move(x), Ok(1)); }", "RESULT.0001")
+	add("R04-07-discard-first-payload", "variant", "discard", next, result, ordinary, "E4,E5,F4",
+		"enum Hold { Pair(Result<u8,u8>, Buffer) } fn f(x: Buffer) { _ = Hold::Pair(Ok(1), move(x)); }", "RESULT.0001")
+	add("R04-07-propagated-last-payload", "variant", "propagation-operand", "propagate", result, ordinary, "E4,E5,I5,F4",
+		"enum E { Pair(u8, Result<u8,u8>) } fn consume(n: u8, e: E) -> Result<u8,u8> { _ = n; return match move(e) { E::Pair(_, r) => move(r) }; } fn f(r: Result<u8,u8>) -> Result<u8,u8> { let e = E::Pair(0, Ok(1)); let n = move(r)?; return consume(n, move(e)); }", "RESULT.0001")
+	add("R04-08-move-constant", "binding", "move", "return", flow, ordinary, "O38,K11",
+		"const K: u8 = 7; fn f() -> u8 { return move(K); }", "SYN.0009")
+	add("R04-08-move-whole-array-view", "element", "move", next, flow, ordinary, "O38,K11",
+		"fn f(x: [u8; 1]) { _ = move(x[..]); }", "SYN.0009")
+	const sink = "struct Pair { x: u8 } fn sink(p: Pair) { _ = p.x; } "
+	for _, subject := range []string{"1u8", "2u8"} {
+		var codes []string
+		if subject == "2u8" {
+			codes = []string{"OWN.0002"}
+		}
+		add("R04-09-join-"+subject, "binding", "match", "return", flow, "shadowed", "S16,O4,O6,G10",
+			sink+"fn f() -> u8 { let p = Pair(x: 5); match "+subject+" { 1 => {}, _ => { sink(move(p)); } } return p.x; }", codes...)
+	}
+	add("R04-10-length-coverage", "element", "const-length", next, plain, ordinary, "S16,T9,T29,I19",
+		"fn f(x: read [u8; match true { true => 1 }]) { _ = len(x); }", "FLOW.0003")
+	add("R04-10-length-arm-type", "element", "const-length", next, plain, "constant-pruned", "S12,T9,T29,I19,Q3",
+		"fn f(x: read [u8; if true { 1 } else { false }]) { _ = len(x); }", "TYPE.0001")
+	add("R04-10-length-float", "element", "const-length", next, plain, ordinary, "T9,T29,I19",
+		"fn f(x: read [u8; if 0.0f32 < 1.0f32 { 1 } else { 2 }]) -> usize { return len(x); }")
+	add("R04-11-constant-call", "binding", "const-init", next, plain, ordinary, "T29,I19",
+		"fn one() -> u8 { return 1; } const N: u8 = one(); fn f() -> u8 { return N; }", "CONST.0002")
+	for _, repr := range []struct{ name, value string }{{"direct", "1u16"}, {"grouped", "(1u16)"}} {
+		add("R04-12-discriminant-"+repr.name, "variant", "const-init", next, plain, ordinary, "T2,T21,I19,Q3",
+			"@repr(u8) enum E { A = "+repr.value+" }")
+		rows[len(rows)-1].vote = "T21: must a discriminant already have the backing type or only be representable by it?"
+	}
+	add("R04-13-later-clock", "variant", "spawn", next, "transfer", ordinary, "H7,H8,H11",
+		"enum Message { Info(u8, Clock) } fn consume(m: Message) { _ = m; } fn f(t: read Threads, c: Clock) { let m = Message::Info(1, move(c)); thread::spawn(t, consume(move(m))) as _ {} else (_) {} }", "THREAD.0004")
+	add("R04-14-assert-evidence-source", "fresh-temporary", "call", next, plain, ordinary, "X6",
+		"@test(trap = assert_failed) fn proof() { assert_eq(3u8, 4u8); }")
+	for _, expr := range []struct{ name, value string }{{"and", "true && stop()"}, {"or", "false || stop()"}} {
+		add("R04-15-forced-"+expr.name, "binding", "binary-left-to-right", "never", plain, "constant-pruned", "I2,S11,T24",
+			"fn stop() -> never { unreachable(); } fn f() -> never { _ = "+expr.value+"; }")
+	}
+	add("R04-16-query-source", "binding", "query-source", next, plain, ordinary, "D18,D24",
+		"")
+	rows[len(rows)-1].modules = map[string]string{
+		"app::parent":        "@trusted(\"Outer.\") fn child() {}",
+		"app::parent::child": "@trusted(\"Inner.\") fn touch() {}",
+	}
+	add("R04-17-query-source", "binding", "query-source", next, plain, ordinary, "A34,B9,K25",
+		"@trusted(\"Valid storage.\") @unsafe_call(\"Caller supplies storage.\") @export(\"poke\") fn poke(p: RawPtr<u8>) { raw_store(p, 0u8); }")
+	add("R04-18-missing-owner-body", "binding", "query-source", next, plain, ordinary, "A33,D23",
+		"@trusted(\"Destination is writable.\") fn poke(p: RawPtr<u8>) { raw_store(p, 0u8); missing(); }", "NAME.0001")
+	add("R04-18-duplicate-owner", "binding", "query-source", next, plain, ordinary, "A33,D23",
+		"@trusted(\"First.\") fn poke() {} @trusted(\"Second.\") fn poke() {}", "NAME.0004")
+	add("R04-19-aggregate-slices", "element", "structural-comparison", next, view, ordinary, "K8,E26",
+		"struct One { a: u8 } @test fn aggregate_slices() { let left = [One(a: 1u8)]; let right = [One(a: 1u8)]; assert(equal_elements(left[..], right[..])); }")
+	add("R04-20-callback", "binding", "conversion", next, plain, ordinary, "A35,T25,Y11",
+		"@export(\"provided\") @unsafe_call(\"Host obligation.\") fn provided(x: u32) -> u32 { return x; } @trusted(\"Fixture.\") fn adapt() { let f: extern(C) fn(u32) -> u32 = provided; _ = f; }", "ABI.0002")
+	add("R04-21-thread-facts-source", "binding", "spawn", "return", plain, ordinary, "H3,H21",
+		"fn worker() -> u8 { return 1; } fn f(t: read Threads) -> u8 { thread::spawn(t, worker()) as task { return thread::join(move(task)); } else (_) { return 2; } }")
+	add("R04-22-cycle-root", "binding", "const-init", next, plain, ordinary, "T29,I19,D2",
+		"const A: u8 = B; const B: u8 = C; const C: u8 = B;", "CONST.0001")
+	rows[len(rows)-1].vote = "D2/T29: choose primary sites and count for the B/C cycle and its dependent A"
+	add("R04-23-constant-cascade", "binding", "const-length", next, plain, ordinary, "D6,T29,I19", "", "CONST.0003")
+	rows[len(rows)-1].modules = map[string]string{
+		"app::z":    "pub const N: usize = 1 / 0;",
+		"app::test": "import app::z; fn f(x: read [u8; z::N]) -> usize { return len(x); }",
+	}
+	add("R05-01-conditional-array", "if-place", "iteration", "break", view, ordinary, "S14,O36,O21,Q4",
+		"fn f(flag: bool) { var a = [1u8]; var b = [2u8]; for x in if flag { a } else { b } { _ = x; a[0] = 2; break; } }")
+	rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
+	rows[len(rows)-1].vote = "S14/Q4: exact code for the implicit iteration loan"
+	add("R05-01-conditional-view-control", "if-place", "iteration", "break", view, ordinary, "S14,O36,O21,Q4",
+		"fn f(flag: bool) { var a = [1u8]; var b = [2u8]; for x in if flag { a[..] } else { b[..] } { _ = x; a[0] = 2; break; } }", "LOAN.0001")
+	const observe = "fn observe(x: read Option<Result<u8,u8>>) { _ = x; } "
+	add("R05-02-temporary-read", "fresh-temporary", "call-first", next, result, ordinary, "E4,E5,O37",
+		observe+"fn f() { observe(Some(Ok(1))); }", "RESULT.0001")
+	add("R05-03-reservation-return", "binding", "assignment-rhs", "return", "reservation", ordinary, "I3,I6,O21",
+		"fn f(flag: bool, b: Buffer, c: Buffer) -> Buffer { var x = move(b); x = if flag { return move(x) } else { move(c) }; return move(x); }", "LOAN.0009")
+	add("R05-04-fieldless-comparison", "binding", "binary-left-to-right", next, "scalar-copy", ordinary, "E25,O1,I1",
+		"enum E { A, B } fn change(x: write E) -> E { x = E::B; return E::B; } fn f() { var x = E::A; _ = x == change(write x); }")
+	const resultFields = "struct Pair { a: Option<Result<u8,u8>>, b: Result<u8,u8> } "
+	add("R05-05-sibling", "field", "assignment-rhs", next, result, ordinary, "E4,E5",
+		resultFields+"fn f() -> Pair { var p = Pair(a: None, b: Ok(1)); p.a = Some(Ok(2)); return move(p); }")
+	add("R05-06-result-free-conditional", "if-place", "structural-comparison", next, result, ordinary, "E4,E28,F4,I2",
+		"enum E { Plain(u8), Pair(u8, Result<u8,u8>) } fn f(flag: bool) -> bool { return (if flag { E::Plain(1) } else { E::Plain(2) }) == E::Plain(2); }")
+	const shadow = "fn f() -> u8 { let p = Pair(x: 5); while true { match $subject { $pat => { break; }, _ => { sink(move(p)); break; } } } return p.x; }"
+	add("R05-07-shadowed-integer", "binding", "match", "break", flow, "shadowed", "S16,I2,O6",
+		sink+strings.NewReplacer("$subject", "1u8", "$pat", "1").Replace(shadow))
+	add("R05-12-unit-never", "binding", "match", "never", plain, "shadowed", "I2,S11,S16,T24",
+		"fn f() -> never { match () { () => { unreachable(); }, _ => {} } }")
+	add("R05-12-const-never", "binding", "binary-left-to-right", "never", plain, "constant-pruned", "I2,S11,T24,T29",
+		"const D: bool = true; fn stop() -> never { unreachable(); } fn f() -> never { _ = D && stop(); }")
+	add("R06-01-projected-iteration-source", "nested-field", "iteration", "return", view, ordinary, "S14,O19,I7",
+		"struct Cell { a: [u8; 1] } struct S { cells: [Cell; 1] } fn f(s: write S) -> View<Bytes> from s { for item in s.cells { return item.a[..]; } return s.cells[0].a[..]; } @export(\"answer\") fn answer() -> u8 { return 42; }")
+	const early = "struct P { x: u8 } fn change(p: write P) -> P { p.x = 1u8; return P(x: 2u8); } fn observe(p: read P, v: P) { _ = p.x; _ = v.x; } "
+	for _, form := range []struct{ name, expr string }{
+		{"call", "observe(v, if flag { return change(write v) } else { P(x: 3u8) });"},
+		{"comparison", "_ = v == if flag { return change(write v) } else { P(x: 3u8) };"},
+	} {
+		add("R06-02-"+form.name, "binding", form.name, "return", view, ordinary, "I1,I5,E27,O12",
+			early+"fn f(flag: bool) -> P { var v = P(x: 0u8); "+form.expr+" return move(v); }", "LOAN.0010")
+	}
+	add("R06-03-temporary-return", "fresh-temporary", "call-first", "return", result, ordinary, "I5,E4,E5",
+		"fn consume(r: Result<u8,u8>, n:u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = n; } fn mk() -> Result<u8,u8> { return Ok(1); } fn f(flag: bool) -> u8 { consume(mk(), if flag { return 0 } else { 1 }); return 2; }", "RESULT.0001")
+	for _, mixed := range []struct{ name, expr string }{
+		{"if", "if flag { x } else { Some(Ok(1)) }"},
+		{"match", "match flag { true => x, false => Some(Ok(1)) }"},
+	} {
+		add("R06-04-discard-"+mixed.name, mixed.name+"-place", "discard", next, result, ordinary, "E4,E5,O36",
+			"fn f(flag: bool) { let x: Option<Result<u8,u8>> = None; _ = "+mixed.expr+"; }", "RESULT.0001")
+	}
+	const temporaryField = "struct H { a: Option<Result<u8,u8>> } "
+	add("R06-05-projected-read", "projected-temporary", "call-first", next, result, ordinary, "E4,E5,O36,O37",
+		temporaryField+observe+"fn f() { observe(H(a: Some(Ok(1))).a); }", "RESULT.0001")
+	add("R06-05-projected-discard", "projected-temporary", "discard", next, result, ordinary, "E4,E5,O36",
+		temporaryField+"fn f() { _ = H(a: Some(Ok(1))).a; }", "RESULT.0001")
+	add("R06-05-indexed-discard", "projected-temporary", "discard", next, result, ordinary, "E4,E5,O36",
+		"fn mk() -> Option<Result<u8,u8>> { return Some(Ok(1)); } fn f() { _ = [mk(), mk()][1usize]; }")
+	rows[len(rows)-1].errors = []string{"RESULT.0001"}
+	rows[len(rows)-1].vote = "E4/E5/D2: count of RESULT.0001 occurrences for two abandoned components of one temporary"
+	add("R06-06-unselected-move", "binding", "match", next, flow, "constant-pruned", "G9,G10,O4",
+		sink+"fn f() { let p = Pair(x: 0u8); match 1u8 { 0 => { sink(move(p)); _ = p.x; }, 1 => {}, _ => {} } }", "OWN.0002")
+	const overlap = "fn pair(a: read u8, b: write u8) { _ = a; b = 1u8; } "
+	for _, gate := range []struct {
+		name, stmt, arm string
+		want            []string
+	}{
+		{"ordinary", "if flag { pair(u, write u); }", ordinary, []string{"LOAN.0010"}},
+		{"shadowed", "match 1u8 { 1 => {}, _ => { pair(u, write u); } }", "shadowed", []string{"LOAN.0010"}},
+		{"constant-pruned", "if false { pair(u, write u); }", "constant-pruned", []string{"LOAN.0010"}},
+		{"target-excluded", "if target::os == target::Os::Linux { pair(u, write u); }", "target-excluded", nil},
+	} {
+		add("R06-06-arm-"+gate.name, "binding", "call-first-to-last", next, view, gate.arm, "G9,G10,I5,O12",
+			overlap+"fn f(flag: bool) { _ = flag; var u = 0u8; "+gate.stmt+" }", gate.want...)
+	}
+	const failingMatch = "match move(r) { Ok(b) => b, Err(_) => false }"
+	for _, shape := range []struct{ name, stmt string }{
+		{"bare", "return " + failingMatch + ";"},
+		{"grouped", "return (" + failingMatch + ");"},
+		{"initializer", "let b: bool = ((" + failingMatch + ")); return b;"},
+	} {
+		add("R06-07-cascade-"+shape.name, "binding", "match", "return", result, ordinary, "D6,E30,Q3",
+			"fn f(r: Result<u8, Buffer>) -> bool { "+shape.stmt+" }", "TYPE.0001")
+	}
+	const targetIf = "fn f() { observe(if target::os == target::Os::Macos { None } else { Some(Ok(1u8)) }); }"
+	add("R06-08-target-if-darwin", "fresh-temporary", "call-first", next, result, "target-excluded", "G9,G10,E4,O37", observe+targetIf)
+	add("R06-08-target-if-linux", "fresh-temporary", "call-first", next, result, ordinary, "G9,G10,E4,O37", observe+targetIf, "RESULT.0001")
+	rows[len(rows)-1].target = linuxTarget
+	add("R06-08-target-match", "fresh-temporary", "call-first", next, result, "target-excluded", "G9,G10,E4,O37",
+		observe+"fn f() { observe(match target::os { target::Os::Macos => None, target::Os::Linux => Some(Ok(1u8)), target::Os::Windows => None }); }")
+	add("R06-09-nested-sibling", "nested-field", "assignment-rhs", next, result, ordinary, "E4,E5",
+		resultFields+"struct Outer { h: Pair } fn f() -> Outer { var p = Outer(h: Pair(a: None, b: Ok(1))); p.h.a = Some(Ok(2)); return move(p); }")
+	add("R06-09-element-sibling", "element", "assignment-rhs", next, result, ordinary, "E4,E5",
+		"fn f() -> [Option<Result<u8,u8>>; 2] { var p: [Option<Result<u8,u8>>; 2] = [None, Some(Ok(1))]; p[0usize] = Some(Ok(2)); return move(p); }")
+	for _, expr := range []struct{ name, value string }{
+		{"if", "if true { None } else { Some(Ok(1u8)) }"},
+		{"match", "match true { true => None, false => Some(Ok(1u8)) }"},
+	} {
+		add("R06-10-dead-comparison-"+expr.name, "fresh-temporary", "structural-comparison", next, result, "constant-pruned", "E4,E28,I2",
+			"fn f(x: read Option<Result<u8,u8>>) -> bool { return x == "+expr.value+"; }")
+	}
+	for _, tc := range []struct{ name, subject string }{{"char", "'x'"}, {"unit", "()"}} {
+		add("R06-11-shadowed-"+tc.name, "binding", "match", "break", flow, "shadowed", "S16,I2,O6",
+			sink+strings.NewReplacer("$subject", tc.subject, "$pat", tc.subject).Replace(shadow))
+	}
+	add("R06-15-unit-never", "binding", "match", "never", plain, "shadowed", "I2,S11,S16,T24",
+		"fn f() -> never { match () { () => { unreachable(); }, _ => {} } }")
+	add("R06-15-const-never", "binding", "binary-left-to-right", "never", plain, "constant-pruned", "I2,S11,T24,T29",
+		"const D: bool = true; fn stop() -> never { unreachable(); } fn f() -> never { _ = D && stop(); }")
+	add("R06-16-constant-array-source", "binding", "iteration", next, view, ordinary, "S14,B1,O18",
+		"const A: [u8; 2] = [1, 2]; @export(\"sum\") fn sum() -> u8 { var total = 0u8; for x in A { total += x; } return total; }")
+	return rows
+}
