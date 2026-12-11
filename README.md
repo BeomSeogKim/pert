@@ -308,6 +308,10 @@ are the evidence for each item.
   `match`, be the base of a projection, be an iterated array or be a spawn
   argument; the owned value is released only on the path that made it
   (spec O36).
+  A temporary that needs cleanup and is made inside a conditionally
+  evaluated operand, such as `k && make_s(a).n > 0u8` or
+  `if k { make_s(a).n } else { 0u8 }`, is released once, only on the path
+  that made it (spec O37).
 - **Function values.** `fn` values, indirect calls and C callback pointers.
   A function value carries the caller obligation of its function
   (`@unsafe_call`), and a call through a `@noalloc` function type keeps
@@ -355,7 +359,7 @@ are the evidence for each item.
   specification defines and stage 0 does not support yet. The message names
   the construct. Known cases, each checked against this commit:
   - a whole value of an array with more than 8,192 elements, such as
-    `let b = a;` for `a: [u8; 70000]`, or one returned by value
+    `let b = move(a);` for `a: [u8; 70000]`, or one returned by value
     (`internal/check/large_values.go`); the uses through its storage,
     listed above, are supported;
   - an array length or an enum discriminant in a declaration that uses a
@@ -372,10 +376,6 @@ are the evidence for each item.
     conditionally evaluated position: the right operand of `&&` or `||`, or
     an arm of another conditional, such as
     `k || (if k { s } else { make_s(a) }).n > 5u8`;
-  - a projection of a field or an element out of a temporary that needs
-    cleanup, inside a conditionally evaluated operand: `k && make_s(a).n > 0u8`
-    or `if k { make_s(a).n } else { 0u8 }`; the same projection outside a
-    conditional operand, a spawn argument included, is supported;
   - a layout query on a built-in nominal type, such as `sizeof(Threads)`;
   - `split_write` over elements that hold views, when the array is not a
     local variable, such as `split_write(write h.v[..], 1usize)` for a
