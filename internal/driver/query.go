@@ -216,8 +216,10 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return outcome, rows, outcome == "answered", findings
 	}
 	id := q.sel.id
+	var at check.Object
 	if q.sel.position {
 		ident, obj := q.identAt()
+		at = obj
 		if ident == nil {
 			return "absent", []queryRow{}, true, findings
 		}
@@ -231,16 +233,11 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 			return "answered", []queryRow{q.row(id, diag.FromSource(ident.Sp), map[string]any{"name": ident.Name})}, true, findings
 		}
 	}
-	mod, decl := q.lookup(id)
-	prefix := false
-	if q.kind == "trusted-sites" && mod == nil && decl == nil {
-		// D18: trusted-sites also takes a module path prefix, such as the
-		// package name, that some module of the plan lies under (A17).
-		for _, m := range q.set.Modules {
-			prefix = prefix || strings.HasPrefix(m.ID, id+"::")
-		}
+	if q.kind == "trusted-sites" {
+		return q.trustedSitesAnswer(id, at, findings)
 	}
-	if mod == nil && decl == nil && !prefix {
+	mod, decl := q.lookup(id)
+	if mod == nil && decl == nil {
 		return "absent", []queryRow{}, true, findings
 	}
 	switch q.kind {
@@ -251,9 +248,6 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		return "answered", []queryRow{q.moduleRow(*mod)}, true, findings
 	case "facts":
 		rows, complete := q.facts(id, mod != nil)
-		return "answered", rows, complete, findings
-	case "trusted-sites":
-		rows, complete := q.trustedSites(id, decl == nil)
 		return "answered", rows, complete, findings
 	case "callers":
 		rows, complete := q.callers(id)

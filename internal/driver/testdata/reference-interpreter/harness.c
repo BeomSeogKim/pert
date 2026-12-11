@@ -7,8 +7,8 @@
 #include <string.h>
 
 extern uint8_t record_decode(const uint8_t *, size_t, uint32_t, const uint8_t **, size_t *);
-extern int64_t fixture_arithmetic(uint8_t, int64_t, int64_t);
 static bool run_milestone_test(size_t index);
+static bool run_arithmetic_case(const char *name, int64_t x, int64_t y, int64_t *out);
 
 void fixture_observe(uint8_t event) {
     printf("%s %u\n", event == 3 ? "cleanup" : "effect", (unsigned)event);
@@ -65,10 +65,9 @@ int main(int argc, char **argv) {
         return decode(argv[2], (uint32_t)strtoul(argv[3], NULL, 10));
     }
     if (argc == 5 && strcmp(argv[1], "arithmetic") == 0) {
-        uint8_t which = (uint8_t)strtoul(argv[2], NULL, 10);
-        int64_t x = strtoll(argv[3], NULL, 10), y = strtoll(argv[4], NULL, 10);
-        uint64_t bits = (uint64_t)fixture_arithmetic(which, x, y);
-        printf("return i64 %016" PRIx64 "\n", bits);
+        int64_t x = strtoll(argv[3], NULL, 10), y = strtoll(argv[4], NULL, 10), result;
+        if (!run_arithmetic_case(argv[2], x, y, &result)) return 2;
+        printf("return i64 %016" PRIx64 "\n", (uint64_t)result);
         return 0;
     }
     return 2;

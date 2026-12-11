@@ -1,0 +1,14 @@
+// E26, E27: Option equality compares tags, then the Some payloads.
+// case option-equal-some 1 2 -> 1
+// case option-equal-none -9223372036854775808 -1 -> 1
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return if checked_add(x, y) == checked_add(y, x) { 1i64 } else { 0i64 };
+}

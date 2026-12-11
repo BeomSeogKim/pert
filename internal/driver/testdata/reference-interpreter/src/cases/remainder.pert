@@ -1,0 +1,14 @@
+// case remainder-min -9223372036854775808 -1 -> 0
+// case remainder-zero 11 0 -> zero_divisor
+// case remainder-sign -11 3 -> -2
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return x % y;
+}

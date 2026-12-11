@@ -1,0 +1,4 @@
+@trusted("The pointer is writable for one byte.")
+fn poke(p: RawPtr<u8>) {
+    raw_store(p, 1u8);
+}

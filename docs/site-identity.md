@@ -45,9 +45,13 @@ neither is an identity of one site:
 
 `pert query trusted-sites SELECTOR` (A17, D18, D19) answers with one row per
 `Trust` row of the queried target, in the order above, followed by one row of
-counts. `internal/driver/query_trusted.go` implements it. The selector is a
-declaration ID, a module ID, or a module path prefix such as the package name;
-a module or a prefix selects every owner in or under it.
+counts. `internal/driver/query_trusted.go` implements it. A bare ID denotes
+either the declaration with exactly that ID or the subtree of modules whose
+IDs equal it or start with it followed by `::`, such as the package name; a
+subtree selects every owner in it. An ID that matches both a declaration and
+a nonempty subtree, or more than one declaration, is rejected as
+`invalid_invocation` with `TOOL.0003`, while a source position selects the
+declaration or module it resolves to (D24, `TestTrustedSitesSelector`).
 
 A site row has the V24 keys: `id` is the site ID of A32, `span` the site span
 and `scope` the plan, target and configuration. Its `data` holds:
@@ -57,7 +61,8 @@ and `scope` the plan, target and configuration. Its `data` holds:
 | `kind`        | the P11 trust kind                                                       |
 | `owner`       | the D23 ID of the owner                                                  |
 | `callee`      | for a `foreign_call` only, the D23 ID of the foreign declaration         |
-| `obligations` | the `@trusted` text of a `trusted_fn` (A11), the `@unsafe_call` text of the callee of a `foreign_call` (A13); empty for an `unchecked_op` |
+| `primitive`   | for an `unchecked_op` only, the name of the operation                    |
+| `obligations` | a list of objects (A34): for a `trusted_fn`, its `@trusted` text (A11) and any `@unsafe_call` text (A12), each with `attribute`, `text` and `provisions`; for a `foreign_call`, the `@unsafe_call` text of the callee in the same form (A12, A13); for an `unchecked_op`, the preconditions and conditional access obligations of the primitive from the intrinsic table, each with `kind` (`precondition` or `access`), `text` and `provisions` |
 | `assumptions` | the P26 text of the row                                                  |
 
 The last row has the selector as its `id`, an unavailable `span`, and in
@@ -68,11 +73,14 @@ declarations that those rows call; stage 0 knows no foreign body.
 The index of a site ID counts the distinct site spans of its owner and kind
 over every declared target of the plan, ordered by start offset and then by
 decreasing end offset, so an operation that encloses another precedes it
-(A32, J33). When a declared target was not checked, or the owner fails
-checking on some declared target, a site that would precede another could be
-missing; the query then reports that owner's indexed site IDs as unavailable,
-a `trusted_fn` site ID staying known, and marks the collection incomplete
-(A33, P24).
+(A32, J33). When a declared target was not checked, every indexed site ID is
+unavailable. When the owner fails checking on some declared target, a site
+could be missing from the statement of the body that holds the earliest
+error on, or from the declaration's start when that error lies outside the
+body's statements: a site that starts before that offset keeps its index,
+and a later one is reported as unavailable. A `trusted_fn` site ID stays
+known unless the owner ID names more than one declaration. The collection is
+marked incomplete independently of any individual ID (A33, P24).
 
 ## Evidence
 
@@ -109,7 +117,13 @@ an arm that only Linux selects (`TestSiteIdentityUnavailable`). With Linux
 and Darwin declared, a Darwin query reports `poke trusted_fn` and the sites
 of another function, `tock`, with their IDs, the two indexed sites of `poke`
 as unavailable, and an incomplete collection; with Darwin alone every ID is
-known.
+known. In `failed-call`, `tick` calls the unresolved `target_tick` in the
+Linux-only arm before the shared foreign call; with Linux and Darwin declared,
+the shared call's ID is unavailable on Darwin, since the unresolved call
+could have been an earlier foreign call site. In `failed-later`, a
+one-target variant, `poke` stores through `raw_store` before an unresolved
+call: the store keeps `unchecked_op #0` and the later foreign call's ID is
+unavailable, in an incomplete collection (`TestSiteIdentityFixedIndex`).
 
 What the evidence supports:
 

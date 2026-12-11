@@ -232,28 +232,37 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 
 // O4, O36: move(place) has the type of its place: a local, a parameter,
 // or a field or element of one. Ownership judges the move itself (O5).
+// O38: a place rooted elsewhere, such as a constant or a function, or the
+// whole-array borrow a[..] is SYN.0009; an unresolved root has its name
+// error already (D6).
 func (c *bodyChecker) moveExpr(e *syntax.MoveExpr, want types.Type) types.Type {
-	if !c.movePlace(e.Place) {
-		return c.unsupported(e.Sp, "move of this place form")
+	if stored, resolved := c.movePlace(e.Place); !stored && resolved {
+		c.report("SYN.0009", bodySpan(e.Place), "move operand is not a value stored in a local or parameter")
+		return invalid
 	}
 	return c.expr(e.Place, want)
 }
 
-func (c *bodyChecker) movePlace(e syntax.Expr) bool {
+// movePlace reports whether e designates storage rooted in a local or
+// parameter, and whether its root resolved.
+func (c *bodyChecker) movePlace(e syntax.Expr) (stored, resolved bool) {
 	switch e := e.(type) {
 	case *syntax.ParenExpr:
 		return c.movePlace(e.X)
 	case *syntax.PathExpr:
 		switch c.use(e.Path).(type) {
 		case *Local, *Param:
-			return true
+			return true, true
+		case nil:
+			return false, false
 		}
 	case *syntax.IndexExpr:
-		return e.Index != nil && c.movePlace(e.X)
+		stored, resolved := c.movePlace(e.X)
+		return stored && e.Index != nil, resolved
 	case *syntax.SelectExpr:
 		return c.movePlace(e.X)
 	}
-	return false
+	return false, true
 }
 
 // T2: only a minus immediately before a numeric literal belongs to it.

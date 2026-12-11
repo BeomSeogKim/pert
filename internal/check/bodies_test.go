@@ -97,6 +97,10 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"offset of a missing field", "struct S { a: u8 } fn f() -> usize { return offsetof(S, b); }", "TYPE.0012"},
 		{"Pert function as C callback", "fn g(x: u32) -> u32 { return x; } fn f() { let h: extern(C) fn(u32) -> u32 = g; }", "ABI.0002"},
 		{"C callback as Pert function", "fn f(c: extern(C) fn(u32) -> u32) { let h: fn(u32) -> u32 = c; }", "ABI.0002"},
+		// A35: naming an @export in Pert gives the T25 function value, not
+		// the C entry point; C obtains that pointer on its own side.
+		{"Pert export as C callback", "@export(\"p_twice\") fn twice(x: u32) -> u32 { return x + x; } fn f() { let h: extern(C) fn(u32) -> u32 = twice; }", "ABI.0002"},
+		{"Pert export as Pert function", "@export(\"p_twice\") fn twice(x: u32) -> u32 { return x + x; } fn f() { let h: fn(u32) -> u32 = twice; }", ""},
 		{"data pointer as C callback", "@trusted(\"p\") fn f(p: RawPtr<u8>) { let h: extern(C) fn() = p; }", "ABI.0002"},
 		{"call through a data pointer", "@trusted(\"p\") fn f(p: RawPtr<u8>) { p(); }", "ABI.0002"},
 		{"untrusted C callback call", "fn f(c: extern(C) fn(u32) -> u32) -> u32 { return c(1); }", "AUTH.0008"},

@@ -70,7 +70,7 @@ func (w *noallocWalk) call(obj Object, span source.Span) {
 // site, like the scalar built-ins of B8, and assert, assert_eq and
 // unreachable (E10) are verified.
 func intrinsicNoalloc(name string) noallocStatus {
-	if trustedIntrinsics[name] {
+	if _, ok := trustedIntrinsics[name]; ok {
 		return noallocTrustDependent
 	}
 	switch name {

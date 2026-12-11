@@ -166,10 +166,11 @@ func (p *layout) render() []byte {
 		if g := p.gaps[i]; len(g.comments) != 0 && g.lines == 0 && g.group < 0 && !(t.pair >= 0 && t.pair < i) {
 			// M24: no syntax break is available at a fixed gap, so only a
 			// comment moved the token here; it takes the indentation of its
-			// enclosing statement or declaration within the innermost
-			// delimiter pair (M21's level), not continuation indentation.
-			// A closer keeps the level of its opener's line (M3).
-			out.start(p.delimiterLevel(i))
+			// innermost enclosing statement or declaration, also inside a
+			// call's arguments, a struct's fields or a result type, and not
+			// continuation indentation. A closer keeps the level of its
+			// opener's line (M3).
+			out.start(p.ownerLevel(i))
 		} else {
 			out.start(p.indent[i])
 		}
@@ -189,6 +190,21 @@ func (p *layout) render() []byte {
 	}
 	// M7: even an empty file ends in a single LF.
 	return []byte(strings.TrimRight(out.buf.String(), "\n") + "\n")
+}
+
+// ownerLevel is the indentation of the innermost statement or declaration
+// whose tokens include at (M24); a declaration is at level 0.
+func (p *layout) ownerLevel(at int) int {
+	owner := -1
+	for _, r := range p.owners {
+		if r[0] <= at && at <= r[1] && r[0] > owner {
+			owner = r[0]
+		}
+	}
+	if owner < 0 {
+		return 0
+	}
+	return p.indent[owner]
 }
 
 func spaceWidth(g gap) int {

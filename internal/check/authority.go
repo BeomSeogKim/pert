@@ -230,7 +230,7 @@ func checkCallbackABI(info *Info, t *syntax.FnType, report func(string, source.S
 func (c *authorityChecker) call(obj Object, span source.Span) {
 	switch o := obj.(type) {
 	case *Builtin:
-		if o.Kind == BuiltinFunc && trustedIntrinsics[o.Name()] {
+		if _, ok := trustedIntrinsics[o.Name()]; ok && o.Kind == BuiltinFunc {
 			c.report("AUTH.0007", span, "raw primitive "+o.Name()+" requires a trusted body")
 		}
 	case *Func:

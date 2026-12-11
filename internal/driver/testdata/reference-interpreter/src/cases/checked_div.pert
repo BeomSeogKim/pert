@@ -1,0 +1,13 @@
+// case checked-division-zero -11 0 -> 42
+// case checked-division-overflow -9223372036854775808 -1 -> 42
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return match checked_div(x, y) { Some(n) => n, None => 42i64 };
+}

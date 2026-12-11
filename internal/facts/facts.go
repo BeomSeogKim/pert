@@ -133,6 +133,7 @@ type Trust struct {
 	Site        source.Span
 	Owner       string
 	Kind        string   // one of TrustKinds
+	Primitive   string   // the operation of an unchecked_op row (A34)
 	Authority   []string // in the order of Authorities
 	Assumptions string
 }

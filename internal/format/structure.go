@@ -40,6 +40,7 @@ func (p *layout) structure(tree *syntax.File, lines sourceLines) {
 	// M10, M11, M23: declaration spans include attributes but exclude docs.
 	for i, decl := range tree.Decls {
 		start := p.start(spanOf(decl))
+		p.owners = append(p.owners, [2]int{start, p.end(spanOf(decl))})
 		p.docTarget[start] = true
 		if i != 0 {
 			_, prevImport := tree.Decls[i-1].(*syntax.ImportDecl)
@@ -78,6 +79,9 @@ func (p *layout) structure(tree *syntax.File, lines sourceLines) {
 		case *syntax.Block:
 			blocks[p.start(n.Sp)] = true
 			keepBlanks(p, lines, n.Stmts)
+			for _, stmt := range n.Stmts {
+				p.owners = append(p.owners, [2]int{p.start(spanOf(stmt)), p.end(spanOf(stmt))})
+			}
 			for _, stmt := range n.Stmts[min(1, len(n.Stmts)):] {
 				gap := &p.gaps[p.start(spanOf(stmt))]
 				gap.lines = max(1, gap.lines)

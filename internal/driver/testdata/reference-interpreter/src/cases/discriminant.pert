@@ -1,0 +1,19 @@
+// T21, T29: discriminants evaluated from constants.
+// case evaluated-discriminant 2 0 -> 20
+// case evaluated-discriminant-absent 3 0 -> 0
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return match checked_enum<Step>(x) { Some(s) => match s { Step::One => 10i64, Step::Two => 20i64 }, None => 0i64 };
+}
+
+@repr(u8)
+enum Step { One = span - 2, Two = span * 2 - 4 }
+
+const span: u8 = 1 + 2;

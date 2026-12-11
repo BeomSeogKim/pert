@@ -18,7 +18,7 @@ func (prog *Program) RecordCheckFailures(findings []diag.Occurrence) {
 		byTarget[d.Target] = append(byTarget[d.Target], d)
 	}
 	prog.failedDecls = prog.failedDeclsOf(byTarget[""])
-	prog.targetFailedDecls = make(map[string]map[syntax.Decl]bool)
+	prog.targetFailedDecls = make(map[string]map[syntax.Decl]int)
 	for target, ds := range byTarget {
 		if target != "" {
 			prog.targetFailedDecls[target] = prog.failedDeclsOf(ds)
@@ -27,10 +27,81 @@ func (prog *Program) RecordCheckFailures(findings []diag.Occurrence) {
 }
 
 func (prog *Program) declFailed(target string, decl syntax.Decl) bool {
-	return prog.failedDecls[decl] || prog.targetFailedDecls[target][decl]
+	_, all := prog.failedDecls[decl]
+	_, own := prog.targetFailedDecls[target][decl]
+	return all || own
 }
 
-func (prog *Program) failedDeclsOf(findings []diag.Occurrence) map[syntax.Decl]bool {
+// SitesUncertainFrom maps the D23 ID of each function of the root package
+// that failed checking on target to the source offset from which a site
+// could be missing (A33): the start of the body statement that holds its
+// earliest primary error, or the declaration's start when that error lies
+// outside the body's statements. An expression that could hold a missing
+// site holds that error, so it lies inside that statement, and every site
+// that starts before it precedes the missing one in A32 order.
+func SitesUncertainFrom(prog *Program, target string) map[string]int {
+	from := make(map[string]int)
+	for _, mod := range prog.Packages[0].Modules {
+		for _, decl := range mod.File.Decls {
+			fn, ok := decl.(*syntax.FnDecl)
+			if !ok || !prog.declFailed(target, decl) {
+				continue
+			}
+			first, ok := prog.failedDecls[decl]
+			if own, ok2 := prog.targetFailedDecls[target][decl]; ok2 && (!ok || own < first) {
+				first = own
+			}
+			start := fn.Sp.Start
+			if fn.Body != nil {
+				for _, st := range fn.Body.Stmts {
+					if sp := fullStmtSpan(st); sp.Start <= first && first < sp.End {
+						start = sp.Start
+					}
+				}
+			}
+			from[mod.Path+"::"+fn.Name.Name] = start
+		}
+	}
+	return from
+}
+
+func fullStmtSpan(s syntax.Stmt) source.Span {
+	switch s := s.(type) {
+	case *syntax.Block:
+		return s.Sp
+	case *syntax.LetStmt:
+		return s.Sp
+	case *syntax.ReturnStmt:
+		return s.Sp
+	case *syntax.BreakStmt:
+		return s.Sp
+	case *syntax.ContinueStmt:
+		return s.Sp
+	case *syntax.IfStmt:
+		return s.Sp
+	case *syntax.WhileStmt:
+		return s.Sp
+	case *syntax.ForStmt:
+		return s.Sp
+	case *syntax.MatchStmt:
+		return s.Sp
+	case *syntax.SplitStmt:
+		return s.Sp
+	case *syntax.SpawnStmt:
+		return s.Sp
+	case *syntax.DiscardStmt:
+		return s.Sp
+	case *syntax.ExprStmt:
+		return s.Sp
+	case *syntax.AssignStmt:
+		return s.Sp
+	}
+	return source.Span{}
+}
+
+// failedDeclsOf maps each declaration that holds a primary error to the
+// start of its earliest one.
+func (prog *Program) failedDeclsOf(findings []diag.Occurrence) map[syntax.Decl]int {
 	byPath := make(map[string][]diag.Span)
 	for _, d := range findings {
 		if span, ok := d.Span.(diag.Span); ok && d.Sev == diag.Error {
@@ -40,7 +111,7 @@ func (prog *Program) failedDeclsOf(findings []diag.Occurrence) map[syntax.Decl]b
 	if len(byPath) == 0 {
 		return nil
 	}
-	failed := make(map[syntax.Decl]bool)
+	failed := make(map[syntax.Decl]int)
 	for _, spans := range byPath {
 		slices.SortFunc(spans, func(a, b diag.Span) int { return cmp.Compare(a.Start, b.Start) })
 	}
@@ -63,7 +134,7 @@ func (prog *Program) failedDeclsOf(findings []diag.Occurrence) map[syntax.Decl]b
 						break
 					}
 					if primary.End <= span.End {
-						failed[decl] = true
+						failed[decl] = primary.Start
 						break
 					}
 				}

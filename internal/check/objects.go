@@ -21,9 +21,9 @@ type Program struct {
 	// G11, P26: the declarations whose ABI basis the checker relied on.
 	abiAssumptions map[string]map[*syntax.ExternDecl]bool
 
-	failedDecls map[syntax.Decl]bool
+	failedDecls map[syntax.Decl]int
 	// G9, D21, P24: failures of findings that carry a target, by target ID.
-	targetFailedDecls map[string]map[syntax.Decl]bool
+	targetFailedDecls map[string]map[syntax.Decl]int
 	// G10: the arms excluded from each declared target's checking, by
 	// target ID; set by SelectTargetArms.
 	excludedArms map[string]targetArms

@@ -1,0 +1,16 @@
+// E3: checked addition; a trap precedes the assertion, which runs
+// after a result.
+// case add 7 35 -> 42
+// case add-overflow-before-assert 9223372036854775807 1 -> integer_overflow
+// case assert-after-arithmetic 9223372036854775807 -1 -> assert_failed
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return x + y;
+}

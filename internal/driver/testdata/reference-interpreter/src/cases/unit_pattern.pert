@@ -1,0 +1,13 @@
+// Y24: a unit pattern.
+// case unit-pattern 21 0 -> 42
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return match () { () => x * 2 };
+}

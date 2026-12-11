@@ -12,16 +12,96 @@ fn f() {
     g(
         a
             + // inside a broken list
-        b,
+    b,
         2
     );
 }
 
 struct S {
     x: // field type
-    i32
+i32
 }
 
 fn r()
     -> // result
 i32 {}
+
+fn kinds() {
+    let a = [
+        x
+            + // array element
+    y,
+        2
+    ];
+    let b = v[
+        i
+            + // index
+    j
+    ];
+    let c: Option<
+        fn(u8)
+            -> // type argument
+    u8
+    > = None;
+    let d = S(
+        x: a
+            + // struct literal field
+    b
+    );
+    let e = match k {
+        K::A =>
+            a
+                + // match arm
+    b,
+        _ => 0
+    };
+    g(
+        if c {
+            a
+                + // block inside an argument
+    b
+        } else { 0 },
+        2
+    );
+    g(
+        match k {
+            K::A =>
+                a
+                    + // match inside an argument
+    b,
+            _ => 0
+        },
+        2
+    );
+    if c {
+        g(
+            a
+                + // nested statement block
+        b,
+            2
+        );
+    }
+}
+
+fn p(
+    x: u8,
+    y: // parameter type
+u8
+) {}
+
+enum E {
+    V(
+        Option<
+            fn()
+                -> // variant payload
+u16
+        >
+    )
+}
+
+fn q()
+    -> Option<
+        fn()
+            -> // delimited result type
+u8
+    > {}

@@ -12,12 +12,37 @@ import (
 	"pert/internal/types"
 )
 
+// PrimitiveObligation is a precondition of a primitive unchecked operation
+// or a condition on a later access through its result, with the provisions
+// that govern it (A34).
+type PrimitiveObligation struct {
+	Kind       string // "precondition" or "access"
+	Text       string
+	Provisions []string
+}
+
 // trustedIntrinsics are the operations whose privilege column in the
-// intrinsic table of chapter 09 is "trusted" (B9).
-var trustedIntrinsics = map[string]bool{
-	"raw_read_bytes": true,
-	"raw_data":       true,
-	"raw_store":      true,
+// intrinsic table of chapter 09 is "trusted" (B9), with the obligations
+// that their contract column and K15 give (A28-A30, B9, K13-K15).
+var trustedIntrinsics = map[string][]PrimitiveObligation{
+	"raw_read_bytes": {
+		{"precondition", "p and n designate one live, initialized, readable region, or p is null and n is zero.", []string{"B9", "A28", "K15"}},
+		{"precondition", "No conflicting mutation of the region for the whole use of the view and of every view derived from it.", []string{"B9", "A29"}},
+	},
+	"raw_data": {
+		{"access", "A later access through the pointer is valid only inside the region of the view while the backing storage and the documented access rights hold.", []string{"A30", "K13"}},
+		{"access", "The pointer may be null when the view is empty.", []string{"B9", "K13", "K15"}},
+	},
+	"raw_store": {
+		{"precondition", "The destination is valid, aligned and exclusively accessible for the store.", []string{"B9", "K14"}},
+		{"precondition", "The allocation the destination designates is live and the written range satisfies I10.", []string{"A28", "K15"}},
+	},
+}
+
+// PrimitiveObligations returns the obligations of the primitive unchecked
+// operation name (A34).
+func PrimitiveObligations(name string) []PrimitiveObligation {
+	return trustedIntrinsics[name]
 }
 
 // Facts returns the fact rows of the root package (prog.Packages[0]) for
@@ -307,9 +332,9 @@ func (b *factBuilder) call(obj Object, unknown bool, site source.Span) {
 			})
 		}
 	case *Builtin:
-		if o.Kind == BuiltinFunc && trustedIntrinsics[o.Ident] {
+		if _, ok := trustedIntrinsics[o.Ident]; ok && o.Kind == BuiltinFunc {
 			b.set.Trusts = append(b.set.Trusts, facts.Trust{
-				Site: site, Owner: b.owner, Kind: "unchecked_op", Assumptions: assumptions(nil, "", false),
+				Site: site, Owner: b.owner, Kind: "unchecked_op", Primitive: o.Ident, Assumptions: assumptions(nil, "", false),
 			})
 		}
 	case *Local, *Param, *Const:

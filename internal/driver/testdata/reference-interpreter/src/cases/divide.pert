@@ -1,0 +1,14 @@
+// case division-zero 11 0 -> zero_divisor
+// case division-overflow -9223372036854775808 -1 -> integer_overflow
+// case division-truncates -11 3 -> -3
+import fixture::arithmetic;
+
+fn entry(x: i64, y: i64) -> i64 {
+    arithmetic::begin();
+    let result = op(x, y);
+    return arithmetic::end(x, result);
+}
+
+fn op(x: i64, y: i64) -> i64 {
+    return x / y;
+}

@@ -43,6 +43,7 @@ type layout struct {
 	groups    []group
 	indent    []int // changes in indentation before each gap
 	docTarget []bool
+	owners    [][2]int // token ranges of every statement and declaration (M24)
 }
 
 func prepare(f *source.File, tokens, comments []lex.Token, tree *syntax.File) *layout {

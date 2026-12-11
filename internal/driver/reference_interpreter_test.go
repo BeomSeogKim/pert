@@ -30,10 +30,10 @@ import (
 const referenceDir = "testdata/reference-interpreter"
 
 const (
-	referenceDecode     = "app::codec::hot::decode"
-	referenceDecodeABI  = "app::os::decoder_abi::decode_c"
-	referenceArithmetic = "fixture::arithmetic::arithmetic"
-	referenceObserve    = "fixture::arithmetic::observe"
+	referenceDecode    = "app::codec::hot::decode"
+	referenceDecodeABI = "app::os::decoder_abi::decode_c"
+	referenceObserve   = "fixture::arithmetic::observe"
+	referenceCases     = "fixture::cases::"
 )
 
 type referenceCase struct {
@@ -43,13 +43,23 @@ type referenceCase struct {
 	trap *interp.Trap
 }
 
+// arithmeticRow is one "// case NAME X Y -> RESULT" line of a module under
+// testdata/reference-interpreter/src/cases: the module's entry runs with x
+// and y and returns the i64 RESULT or traps with the kind RESULT.
+type arithmeticRow struct {
+	module, name string
+	x, y, want   int64
+	trap         string
+}
+
 // I20, I22, I23: execute the actual checked milestone IR and compare its
 // typed observations with the corresponding native children. The extra
-// arithmetic inputs exercise traps and effects the decoder cannot reach.
+// arithmetic inputs exercise traps and effects the decoder cannot reach;
+// each lives in its own module under src/cases with its expected rows.
 func TestReferenceInterpreter(t *testing.T) {
-	module, cases, entry, minOS := referenceMilestone(t)
+	module, cases, entry, minOS, rows := referenceMilestone(t)
 	cases = append(cases, referenceDecodeCases(t, module)...)
-	cases = append(cases, referenceArithmeticCases(t, module)...)
+	cases = append(cases, referenceArithmeticCases(t, module, rows)...)
 
 	t.Run("native", func(t *testing.T) {
 		if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
@@ -76,7 +86,7 @@ func TestReferenceInterpreter(t *testing.T) {
 	})
 }
 
-func referenceMilestone(t *testing.T) (*ir.Module, []referenceCase, string, string) {
+func referenceMilestone(t *testing.T) (*ir.Module, []referenceCase, string, string, []arithmeticRow) {
 	t.Helper()
 	dir := copyBuildMilestone(t, "clean")
 	run := checkRun{dir: dir, fs: os.DirFS(dir), elapsed: make(map[string]float64), missingPins: make(map[string]bool)}
@@ -135,12 +145,59 @@ func referenceMilestone(t *testing.T) (*ir.Module, []referenceCase, string, stri
 	if hasError(findings) {
 		t.Fatalf("arithmetic fixture: %v", findings)
 	}
-	m, err := lower.Module(program, program.Packages[0].Modules[0], target.ID)
-	if err != nil {
-		t.Fatal(err)
+	var rows []arithmeticRow
+	entry.WriteString("static bool run_arithmetic_case(const char *name, int64_t x, int64_t y, int64_t *out) {\n")
+	for _, checked := range program.Packages[0].Modules {
+		m, err := lower.Module(program, checked, target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		module.Funcs = append(module.Funcs, m.Funcs...)
+		name, ok := strings.CutPrefix(checked.Path, referenceCases)
+		if !ok {
+			continue
+		}
+		symbol := "fixture_case_" + name
+		referenceFunction(t, module, checked.Path+"::entry").Exported = symbol
+		fmt.Fprintf(&entry, "    extern int64_t %s(int64_t, int64_t);\n", symbol)
+		fmt.Fprintf(&entry, "    if (strcmp(name, \"%s\") == 0) { *out = %s(x, y); return true; }\n", name, symbol)
+		caseRows := arithmeticRows(t, checked.Path, name, checked.Src.Bytes)
+		if len(caseRows) == 0 {
+			t.Fatalf("%s: no case rows", checked.Path)
+		}
+		rows = append(rows, caseRows...)
 	}
-	module.Funcs = append(module.Funcs, m.Funcs...)
-	return module, cases, entry.String(), target.MinOS
+	entry.WriteString("    return false;\n}\n")
+	return module, cases, entry.String(), target.MinOS, rows
+}
+
+// arithmeticRows reads the case rows of one module of src/cases.
+func arithmeticRows(t *testing.T, path, module string, src []byte) []arithmeticRow {
+	t.Helper()
+	var rows []arithmeticRow
+	for _, line := range strings.Split(string(src), "\n") {
+		spec, ok := strings.CutPrefix(line, "// case ")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(spec)
+		if len(f) != 5 || f[3] != "->" {
+			t.Fatalf("%s: malformed case row %q", path, line)
+		}
+		row := arithmeticRow{module: module, name: f[0]}
+		var err error
+		if row.x, err = strconv.ParseInt(f[1], 10, 64); err != nil {
+			t.Fatalf("%s: %q: %v", path, line, err)
+		}
+		if row.y, err = strconv.ParseInt(f[2], 10, 64); err != nil {
+			t.Fatalf("%s: %q: %v", path, line, err)
+		}
+		if row.want, err = strconv.ParseInt(f[4], 10, 64); err != nil {
+			row.trap = f[4]
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func referenceFunction(t *testing.T, m *ir.Module, name string) *ir.Func {
@@ -256,9 +313,12 @@ func referenceDecodeCases(t *testing.T, m *ir.Module) []referenceCase {
 	return cases
 }
 
-func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
+// referenceArithmeticCases runs the entry of every case row. The entry
+// observes effect 1 before the operation and effect 2 after it, then
+// asserts and observes cleanup 3, so a trap of the operation leaves
+// effect 1 and a failed assertion effects 1 and 2.
+func referenceArithmeticCases(t *testing.T, m *ir.Module, rows []arithmeticRow) []referenceCase {
 	t.Helper()
-	fn := referenceFunction(t, m, referenceArithmetic)
 	doubles := map[string]interp.Double{
 		referenceObserve: func(args []interp.Value) (interp.Value, []interp.Observation) {
 			kind := "effect"
@@ -270,49 +330,24 @@ func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
 		},
 	}
 	var cases []referenceCase
-	for _, row := range []struct {
-		name    string
-		which   uint64
-		x, y    int64
-		want    int64
-		trap    string
-		effects string
-	}{
-		{"add", 0, 7, 35, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"add-overflow-before-assert", 0, math.MaxInt64, 1, 0, "integer_overflow", "effect 1\n"},
-		{"assert-after-arithmetic", 0, math.MaxInt64, -1, 0, "assert_failed", "effect 1\neffect 2\n"},
-		{"division-zero", 1, 11, 0, 0, "zero_divisor", "effect 1\n"},
-		{"division-overflow", 1, math.MinInt64, -1, 0, "integer_overflow", "effect 1\n"},
-		{"division-truncates", 1, -11, 3, -3, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"remainder-min", 2, math.MinInt64, -1, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"remainder-zero", 2, 11, 0, 0, "zero_divisor", "effect 1\n"},
-		{"remainder-sign", 2, -11, 3, -2, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"multiply-overflow", 3, math.MinInt64, -1, 0, "integer_overflow", "effect 1\n"},
-		{"negate-overflow", 4, math.MinInt64, 0, 0, "integer_overflow", "effect 1\n"},
-		{"subtract-overflow", 5, math.MinInt64, 1, 0, "integer_overflow", "effect 1\n"},
-		{"checked-overflow", 6, math.MinInt64, -1, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"wrapping-overflow", 7, math.MinInt64, -1, math.MaxInt64, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"saturating-overflow", 8, math.MinInt64, -1, math.MinInt64, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"sign-extension", 9, 0, 0, -3, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"unreachable", 10, 0, 0, 0, "unreachable_executed", "effect 1\n"},
-		{"checked-division-zero", 11, -11, 0, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"checked-division-overflow", 11, math.MinInt64, -1, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"checked-remainder-min", 12, math.MinInt64, -1, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
-		// E26, E27: Option equality compares tags, then the Some payloads.
-		{"option-equal-some", 13, 1, 2, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"option-equal-none", 13, math.MinInt64, -1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"option-unequal-payload", 14, 5, 1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"option-equal-payload", 14, 5, 0, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"option-unequal-tag", 14, math.MinInt64, -1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"array-length", 15, 0, 0, -3, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"unit-pattern", 81, 21, 0, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"evaluated-discriminant", 82, 2, 0, 20, "", "effect 1\neffect 2\ncleanup 3\n"},
-		{"evaluated-discriminant-absent", 82, 3, 0, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
-	} {
+	names := make(map[string]bool)
+	for _, row := range rows {
+		if names[row.name] {
+			t.Fatalf("case %s is defined twice", row.name)
+		}
+		names[row.name] = true
+		fn := referenceFunction(t, m, referenceCases+row.module+"::entry")
+		effects := "effect 1\neffect 2\ncleanup 3\n"
+		switch row.trap {
+		case "":
+		case "assert_failed":
+			effects = "effect 1\neffect 2\n"
+		default:
+			effects = "effect 1\n"
+		}
 		args := []interp.Value{
-			{Type: fn.Params[0].Type, Bits: row.which},
-			{Type: fn.Params[1].Type, Bits: uint64(row.x)},
-			{Type: fn.Params[2].Type, Bits: uint64(row.y)},
+			{Type: fn.Params[0].Type, Bits: uint64(row.x)},
+			{Type: fn.Params[1].Type, Bits: uint64(row.y)},
 		}
 		result := interp.Run(m, fn.Name, args, doubles)
 		requireReferenceResult(t, row.name, result, row.trap)
@@ -320,8 +355,8 @@ func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
 		for _, event := range result.Observations {
 			fmt.Fprintf(&observed, "%s %s\n", event.Kind, event.Detail)
 		}
-		if observed.String() != row.effects {
-			t.Fatalf("%s: observations %q, want %q", row.name, observed.String(), row.effects)
+		if observed.String() != effects {
+			t.Fatalf("%s: observations %q, want %q", row.name, observed.String(), effects)
 		}
 		if result.Trap == nil {
 			if result.Value.Type != types.Typ[types.I64] || result.Value.Bits != uint64(row.want) {
@@ -330,12 +365,11 @@ func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
 			fmt.Fprintf(&observed, "return i64 %016x\n", result.Value.Bits)
 		}
 		cases = append(cases, referenceCase{name: row.name, args: []string{"arithmetic",
-			strconv.FormatUint(row.which, 10), strconv.FormatInt(row.x, 10), strconv.FormatInt(row.y, 10)},
+			row.module, strconv.FormatInt(row.x, 10), strconv.FormatInt(row.y, 10)},
 			want: observed.String(), trap: result.Trap})
 	}
-	missing := interp.Run(m, fn.Name, []interp.Value{
-		{Type: fn.Params[0].Type}, {Type: fn.Params[1].Type}, {Type: fn.Params[2].Type},
-	}, nil)
+	fn := referenceFunction(t, m, referenceCases+rows[0].module+"::entry")
+	missing := interp.Run(m, fn.Name, []interp.Value{{Type: fn.Params[0].Type}, {Type: fn.Params[1].Type}}, nil)
 	if !strings.Contains(missing.Unavailable, "no test double for foreign call "+referenceObserve) ||
 		missing.Trap != nil || missing.Value.Type != nil || len(missing.Observations) != 0 {
 		t.Fatalf("missing observation double must make the run unavailable: %+v", missing)

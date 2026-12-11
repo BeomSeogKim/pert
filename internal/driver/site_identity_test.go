@@ -28,39 +28,19 @@ type siteRow struct {
 
 const darwin, linux = "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"
 
-// trustSites runs the check pipeline of the driver on one variant with the
-// declared targets and answers query trusted-sites for the package on the
-// first of them. It returns every Trust row of that target's facts, in the
-// order of check.Facts, whether the collection is complete and the data of
-// the final count row. A variant
-// whose name starts with "failed" may have check errors.
+// trustSites checks one variant with the declared targets (siteCheck) and
+// answers query trusted-sites for the package on the first of them. It
+// returns every Trust row of that target's facts, in the order of
+// check.Facts, whether the collection is complete and the data of the
+// final count row.
 func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, bool, map[string]any) {
 	t.Helper()
 	if len(targets) == 0 {
 		targets = []string{darwin}
 	}
+	c := siteCheck(t, variant, targets)
 	target := targets[0]
-	p := &plan.Plan{Package: "app", SourceRoot: "src"}
-	for _, id := range targets {
-		p.Targets = append(p.Targets, plan.Target{ID: id})
-	}
-	c := checkRun{
-		fs:      os.DirFS(filepath.Join(siteIdentityDir, variant)),
-		plan:    p,
-		elapsed: make(map[string]float64),
-		checked: make(map[string]bool),
-	}
-	prog, ds := c.parse()
-	if prog == nil || hasError(ds) {
-		t.Fatalf("%s: parse: %v", variant, ds)
-	}
-	if ds := c.checkProgram(prog, targets, nil); hasError(ds) && !strings.HasPrefix(variant, "failed") {
-		t.Fatalf("%s: check: %v", variant, ds)
-	}
-	for _, id := range targets {
-		c.checked[id] = true
-	}
-	c.program = prog
+	prog := c.program
 	set := check.Facts(prog, target)
 
 	// J31-J33: a rule that every Trust row violates names each edge.
@@ -79,7 +59,7 @@ func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, boo
 			}
 		}
 	}
-	q := queryRun{c: &c, kind: "trusted-sites", target: target, set: set}
+	q := queryRun{c: c, kind: "trusted-sites", target: target, set: set}
 	answer, complete := q.trustedSites("app", true)
 	if len(answer) != len(set.Trusts)+1 {
 		t.Fatalf("%s: %d rows for %d Trust rows", variant, len(answer), len(set.Trusts))
@@ -105,6 +85,36 @@ func trustSites(t *testing.T, variant string, targets ...string) ([]siteRow, boo
 		rows[i] = siteRow{witnessOf[sp], sp, site}
 	}
 	return rows, complete, answer[len(answer)-1].Data
+}
+
+// siteCheck runs the check pipeline of the driver on one variant with the
+// declared targets. A variant whose name starts with "failed" may have
+// check errors.
+func siteCheck(t *testing.T, variant string, targets []string) *checkRun {
+	t.Helper()
+	p := &plan.Plan{Package: "app", SourceRoot: "src"}
+	for _, id := range targets {
+		p.Targets = append(p.Targets, plan.Target{ID: id})
+	}
+	c := checkRun{
+		fs:      os.DirFS(filepath.Join(siteIdentityDir, variant)),
+		plan:    p,
+		elapsed: make(map[string]float64),
+		checked: make(map[string]bool),
+	}
+	prog, ds := c.parse()
+	if prog == nil || hasError(ds) {
+		t.Fatalf("%s: parse: %v", variant, ds)
+	}
+	if ds := c.checkProgram(prog, targets, nil); hasError(ds) && !strings.HasPrefix(variant, "failed") {
+		t.Fatalf("%s: check: %v", variant, ds)
+	}
+	for _, id := range targets {
+		c.checked[id] = true
+	}
+	c.program = prog
+	return &c
+
 }
 
 // siteText is the source text of a site span in the fixtures, by kind:
@@ -241,10 +251,10 @@ func TestSiteIdentityTargetUnion(t *testing.T) {
 }
 
 // A33, P24: poke fails checking on Linux only, in an arm that Darwin
-// excludes. On Darwin its rows are known, but a site that Linux would
-// classify before them could be missing, so its indexed site IDs are
-// unavailable and the collection is incomplete; its trusted_fn ID and the
-// sites of tock keep their IDs.
+// excludes and that precedes its sites. On Darwin its rows are known, but
+// a site that Linux would classify before them could be missing, so its
+// indexed site IDs are unavailable and the collection is incomplete; its
+// trusted_fn ID and the sites of tock keep their IDs.
 func TestSiteIdentityUnavailable(t *testing.T) {
 	rows, complete, _ := trustSites(t, "failed-arm", darwin, linux)
 	var got []string
@@ -265,6 +275,40 @@ func TestSiteIdentityUnavailable(t *testing.T) {
 	}
 }
 
+// A33, P24: an ID that the evidence fixes is kept while the collection is
+// incomplete. In failed-later, the store precedes the unresolved call
+// missing(), so no site can be missing before it and it keeps #0, while
+// the later foreign call's index is unavailable. In failed-call, tick
+// calls the unresolved target_tick in an arm that only Linux selects,
+// before a foreign call that every target selects: had it resolved to a
+// foreign function, the shared call would be #1 (TestSiteIdentityTargetUnion),
+// so its ID is unavailable even in the Darwin query, and known with Darwin
+// alone.
+func TestSiteIdentityFixedIndex(t *testing.T) {
+	for _, tc := range []struct {
+		variant  string
+		targets  []string
+		complete bool
+		want     []string
+	}{
+		{"failed-later", []string{darwin}, false,
+			[]string{"app::os::io::poke trusted_fn", "app::os::io::poke unchecked_op #0", "unavailable"}},
+		{"failed-call", []string{darwin, linux}, false,
+			[]string{"app::os::io::tick trusted_fn", "unavailable"}},
+		{"failed-call", []string{darwin}, true,
+			[]string{"app::os::io::tick trusted_fn", "app::os::io::tick foreign_call #0"}},
+	} {
+		rows, complete, _ := trustSites(t, tc.variant, tc.targets...)
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.site)
+		}
+		if complete != tc.complete || !slices.Equal(got, tc.want) {
+			t.Errorf("%s %v: complete %v, site IDs\n got %q\nwant %q", tc.variant, tc.targets, complete, got, tc.want)
+		}
+	}
+}
+
 // A17, A32, P11: a call through a C function value is a foreign call
 // site whose body is unknown (R03 finding 8).
 func TestSiteIdentityCallback(t *testing.T) {
@@ -279,5 +323,81 @@ func TestSiteIdentityCallback(t *testing.T) {
 	}
 	if counts["unique_sites"] != 2 || counts["unknown_foreign_bodies"] != 1 {
 		t.Errorf("counts %v, want 2 unique sites and 1 unknown foreign body", counts)
+	}
+}
+
+// D24, D18, V4: a bare trusted-sites ID denotes one declaration or one
+// module subtree. app::parent::child is a function of app::parent and also
+// a module with a descendant, so the bare ID is ambiguous, TOOL.0003; a
+// source position on the function's name selects the function alone, and
+// on the module path the subtree.
+func TestTrustedSitesSelector(t *testing.T) {
+	c := siteCheck(t, "selector", []string{darwin})
+	answer := func(sel querySelector) (string, []string, []string) {
+		q := queryRun{c: c, kind: "trusted-sites", target: darwin, sel: sel}
+		outcome, rows, _, ds := q.answer(nil)
+		var ids, codes []string
+		for _, r := range rows {
+			if id, ok := r.ID.(string); ok {
+				ids = append(ids, id)
+			}
+		}
+		for _, d := range ds {
+			codes = append(codes, d.Code)
+		}
+		return outcome, ids, codes
+	}
+	at := func(path, text string) querySelector {
+		for _, m := range c.program.Packages[0].Modules {
+			if m.Src.Path == path {
+				return querySelector{path: path, digest: plan.FileDigest(m.Src.Bytes),
+					offset: strings.Index(string(m.Src.Bytes), text), position: true}
+			}
+		}
+		t.Fatalf("no module %s", path)
+		return querySelector{}
+	}
+	const fn, leaf = "app::parent::child", "app::parent::child::leaf"
+	for _, tc := range []struct {
+		name    string
+		sel     querySelector
+		outcome string
+		ids     []string
+		codes   []string
+	}{
+		{"ambiguous", querySelector{id: fn, explicit: true}, "invalid_invocation", nil, []string{"TOOL.0003"}},
+		{"declaration at", at("app/src/parent.pert", "child("), "answered",
+			[]string{fn + " trusted_fn", fn + " unchecked_op #0", fn}, nil},
+		{"module", querySelector{id: "app::parent", explicit: true}, "answered",
+			[]string{fn + " trusted_fn", fn + " unchecked_op #0",
+				leaf + "::poke trusted_fn", leaf + "::poke unchecked_op #0",
+				fn + "::poke trusted_fn", fn + "::poke unchecked_op #0", "app::parent"}, nil},
+		{"leaf", querySelector{id: leaf, explicit: true}, "answered",
+			[]string{leaf + "::poke trusted_fn", leaf + "::poke unchecked_op #0", leaf}, nil},
+		{"absent", querySelector{id: "app::parent::none", explicit: true}, "absent", nil, nil},
+	} {
+		outcome, ids, codes := answer(tc.sel)
+		if outcome != tc.outcome || !slices.Equal(ids, tc.ids) || !slices.Equal(codes, tc.codes) {
+			t.Errorf("%s: %s %q %q, want %s %q %q", tc.name, outcome, ids, codes, tc.outcome, tc.ids, tc.codes)
+		}
+	}
+}
+
+// A34: each obligation names its attribute or, for a primitive, the
+// provisions that govern it. In base, poke has @trusted only, stores
+// through raw_store and calls c_tick, whose @unsafe_call text is "none".
+func TestTrustedSitesObligations(t *testing.T) {
+	c := siteCheck(t, "base", []string{darwin})
+	q := queryRun{c: c, kind: "trusted-sites", target: darwin, set: check.Facts(c.program, darwin)}
+	rows, _ := q.trustedSites("app::os::io::poke", false)
+	got := func(i int) string { return fmt.Sprint(rows[i].Data["obligations"]) }
+	if want := "[map[attribute:trusted provisions:[A11] text:The pointer is writable for one byte.]]"; got(0) != want {
+		t.Errorf("trusted_fn: %s, want %s", got(0), want)
+	}
+	if rows[1].Data["primitive"] != "raw_store" || !strings.Contains(got(1), "provisions:[B9 K14]") {
+		t.Errorf("unchecked_op: %v", rows[1].Data)
+	}
+	if want := "[map[attribute:unsafe_call provisions:[A12 A13] text:none]]"; got(2) != want {
+		t.Errorf("foreign_call: %s, want %s", got(2), want)
 	}
 }

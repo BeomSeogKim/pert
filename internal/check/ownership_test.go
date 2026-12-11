@@ -179,20 +179,38 @@ func TestOwnershipMoveFlow(t *testing.T) {
 	}
 }
 
+// O38, SYN.0009: a move operand of place syntax must be stored in a local
+// or parameter, and a[..] lends storage instead; the operand of the error
+// is the place. move(a) moves the whole array and move(a[0]) stays O5.
 func TestBodiesMovePlaceForms(t *testing.T) {
-	for _, src := range []string{
-		"const K: [u8; 1] = [1u8]; fn f() { _ = move(K); }",
-		"fn g() {} fn f() { _ = move(g); }",
-		"fn f() { var x = [1u8]; _ = move(x[..]); }",
+	for _, tc := range []struct{ src, operand string }{
+		{"const K: [u8; 1] = [1u8]; fn f() { _ = move(K); }", "K"},
+		{"fn g() {} fn f() { _ = move(g); }", "g"},
+		{"fn f() { var x = [1u8]; _ = move(x[..]); }", "x[..]"},
+		{"fn f() { var x = [1u8]; _ = move((x[..])); }", "(x[..])"},
 	} {
-		prog := program(t, map[string]string{"app::a": src})
+		prog := program(t, map[string]string{"app::a": tc.src})
 		Collect(prog)
 		Resolve(prog)
 		DeclTypes(prog)
-		if ds := Bodies(prog, 64); len(ds) == 0 || ds[0].Code != "TOOL.0015" {
-			t.Errorf("%s: expected TOOL.0015, got %+v", src, ds)
+		ds := Bodies(prog, 64)
+		if len(ds) != 1 || ds[0].Code != "SYN.0009" {
+			t.Errorf("%s: expected SYN.0009, got %+v", tc.src, ds)
+			continue
+		}
+		if sp := ds[0].Span.(diag.Span); tc.src[sp.Start:sp.End] != tc.operand {
+			t.Errorf("%s: the error spans %q", tc.src, tc.src[sp.Start:sp.End])
 		}
 		assertOwnershipCodes(t, prog, nil)
+	}
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{"fn f() { var x = [1u8]; _ = move(x); }", nil},
+		{"fn f() { var x = [[1u8]]; _ = move(x[0]); }", []string{"OWN.0004"}},
+	} {
+		assertOwnershipCodes(t, ownershipSource(t, tc.src), tc.want)
 	}
 }
 

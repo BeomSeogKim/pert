@@ -3,58 +3,18 @@
 @assume_abi("The fixture defines fixture_observe as void(uint8_t).")
 extern(C, "fixture_observe") fn observe(event: u8);
 
+// I20, I22: every case observes effect 1, runs its operation, observes
+// effect 2, asserts and observes cleanup 3, so that a trap's place among
+// the effects is observed.
 @trusted("The fixture observer records events and returns normally.")
-@unsafe_call("The host supplies the fixture observer with a writable stdout.")
-@export("fixture_arithmetic")
-fn arithmetic(which: u8, x: i64, y: i64) -> i64 {
+pub fn begin() {
     observe(1);
-    if which == 10 {
-        unreachable();
-    }
-    let result = match which {
-        0 => x + y,
-        1 => x / y,
-        2 => x % y,
-        3 => x * y,
-        4 => -x,
-        5 => x - y,
-        6 => match checked_add(x, y) { Some(n) => n, None => 42i64 },
-        7 => wrapping_add(x, y),
-        8 => saturating_add(x, y),
-        9 => convert<i64>(-3i8),
-        11 => match checked_div(x, y) { Some(n) => n, None => 42i64 },
-        12 => match checked_rem(x, y) { Some(n) => n, None => 42i64 },
-        13 => if checked_add(x, y) == checked_add(y, x) { 1i64 } else { 0i64 },
-        14 => if checked_add(x, y) != checked_sub(x, y) { 1i64 } else { 0i64 },
-        15 => array_len(),
-        81 => unit_arm(x),
-        82 => step(x),
-        _ => 0i64
-    };
+}
+
+@trusted("The fixture observer records events and returns normally.")
+pub fn end(x: i64, result: i64) -> i64 {
     observe(2);
     assert(x != 9223372036854775807i64);
     observe(3);
     return result;
-}
-
-// I24: a byte-array value, a whole-slot store and its length.
-fn array_len() -> i64 {
-    var bytes: [u8; 1] = [42u8];
-    bytes = [1u8];
-    let n = len(bytes);
-    return if n == 1usize { -3i64 } else { 8i64 };
-}
-
-// Y24, T21, T29: a unit pattern and discriminants evaluated from constants.
-@repr(u8)
-enum Step { One = span - 2, Two = span * 2 - 4 }
-
-const span: u8 = 1 + 2;
-
-fn unit_arm(x: i64) -> i64 {
-    return match () { () => x * 2 };
-}
-
-fn step(x: i64) -> i64 {
-    return match checked_enum<Step>(x) { Some(s) => match s { Step::One => 10i64, Step::Two => 20i64 }, None => 0i64 };
 }
