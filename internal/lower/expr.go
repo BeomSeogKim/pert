@@ -421,8 +421,9 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	switch fn := b.object(e.Fun).(type) {
 	case *check.Func:
 		if fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil && !b.test {
-			// X1 compiles a test only in the test plan; the
-			// specification does not settle a call from other code.
+			// Guard: X30 rejects a call of a test outside test bodies
+			// at check (NAME.0001); X1 compiles tests only in the test
+			// plan.
 			b.unsupported(e.Sp, "call to @test function %s outside a test", declID(fn))
 			return nil
 		}

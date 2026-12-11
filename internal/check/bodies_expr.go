@@ -200,23 +200,22 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 			return o.Type
 		}
 	case *Func:
-		if o.Fn == nil || hasAttr(o.Fn.Attrs, "unsafe_call") {
+		if o.Fn == nil {
+			// A36: a foreign declaration's name is a direct callee and
+			// supplies no value, whatever the expected type.
+			c.report("NAME.0001", e.Sp, o.Name()+" names a foreign declaration, which has no value")
+			return invalid
+		}
+		if !c.testReference(o, e.Sp) {
+			return invalid
+		}
+		if hasAttr(o.Fn.Attrs, "unsafe_call") {
 			// A35, Y11: a Pert function value is never a C callback
 			// pointer; that rejection holds whatever the value carries.
 			if wantC, _ := pointerConvention(want); wantC {
 				c.report("ABI.0002", e.Sp, "a Pert function value cannot be used as a C callback pointer")
 				return invalid
 			}
-		}
-		if o.Fn == nil {
-			// A13, A35: no rule gives a foreign declaration a Pert
-			// function type (T143: reported as a gap).
-			return c.unsupported(e.Sp, "function value of a foreign declaration")
-		}
-		if hasAttr(o.Fn.Attrs, "test") && !c.inTest {
-			// X1: a test is compiled only in the test plan; a value formed
-			// outside tests has no settled meaning (T143: reported).
-			return c.unsupported(e.Sp, "function value of a test entry outside a test")
 		}
 		if o.Type != nil && hasAttr(o.Fn.Attrs, "unsafe_call") {
 			// A12, T25, Y10: the value carries the caller obligation; one
@@ -874,5 +873,19 @@ func bodyCopies(t types.Type) bool {
 			return true
 		}
 	}
+	return false
+}
+
+// testReference reports NAME.0001 for a reference to a test function, as a
+// direct callee, a worker or a value, outside the body of a test of the
+// same package (X30, X1, X29); it reports whether the reference is valid.
+func (c *bodyChecker) testReference(fn *Func, at source.Span) bool {
+	if fn.Fn == nil || !hasAttr(fn.Fn.Attrs, "test") {
+		return true
+	}
+	if c.inTest && fn.Module != nil && c.mod != nil && fn.Module.Package == c.mod.Package {
+		return true
+	}
+	c.report("NAME.0001", at, fn.Name()+" is a test function, named only inside test bodies of its package")
 	return false
 }

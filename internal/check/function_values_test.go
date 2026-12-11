@@ -27,13 +27,12 @@ func TestFunctionValueContracts(t *testing.T) {
 		{"obligation not forgotten as an argument", unsafeG + `fn use(cb: fn(u8) -> u8) -> u8 { return cb(1u8); } fn f() -> u8 { return use(g); }`, "TYPE.0021"},
 		{"obligation not joined with a safe value", unsafeG + `fn h(x: u8) -> u8 { return x; } fn f(flag: bool) { let cb = if flag { g } else { h }; _ = cb; }`, "TYPE.0021"},
 		{"obligation with a C callback", unsafeG + `@trusted("fixture") fn f() { let cb: extern(C) fn(u8) -> u8 = g; _ = cb; }`, "ABI.0002"},
-		// A13, A35: a foreign declaration as a Pert value stays a stage-0
-		// boundary (spec gap: no Pert function type of a foreign symbol).
-		{"foreign declaration value", `@unsafe_call("fixture") @authority(none) extern(C, "ext") fn ext(x: u8) -> u8; fn f() { let cb = ext; _ = cb; }`, UnsupportedCode},
+		// A36 (T147): a foreign declaration's name supplies no value.
+		{"foreign declaration value", `@unsafe_call("fixture") @authority(none) extern(C, "ext") fn ext(x: u8) -> u8; fn f() { let cb = ext; _ = cb; }`, "NAME.0001"},
 		// X1: a test is compiled only in the test plan; its value is formed
 		// in another test, which the plan compiles with it.
 		{"test value in a test", `@test fn a() {} @test fn b() { let cb = a; cb(); }`, ""},
-		{"test value outside tests", `@test fn a() {} fn f() { let cb = a; _ = cb; }`, UnsupportedCode},
+		{"test value outside tests", `@test fn a() {} fn f() { let cb = a; _ = cb; }`, "NAME.0001"}, // X30 (T147)
 		// C6: conversion to a @noalloc type needs evidence; Bodies admits
 		// it and the noalloc analysis decides (TestNoallocFunctionValues).
 		{"inferred noalloc value", `fn g() {} fn f() { let cb: @noalloc fn() = g; cb(); }`, ""},

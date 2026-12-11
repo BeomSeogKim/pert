@@ -43,6 +43,12 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 
 	var t types.Type
 	if fn, direct := callee.(*Func); direct {
+		if !c.testReference(fn, bodySpan(e.Fun)) {
+			for _, a := range e.Args {
+				c.expr(a.X, invalid)
+			}
+			return invalid
+		}
 		t = fn.Type
 		c.calleeType(e.Fun, t)
 	} else {

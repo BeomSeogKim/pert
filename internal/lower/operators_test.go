@@ -69,14 +69,8 @@ fn call() -> u8 { stop(); }
 // X1: a test call compiles with the test plan; elsewhere it stays outside
 // the stage-0 subset.
 func TestLowerTestCall(t *testing.T) {
-	const src = `
-@test fn helper() {}
-@test fn caller() { helper(); }
-fn product() { helper(); }
-`
-	if _, err := lowerSource(t, src, nil); err == nil || !strings.Contains(err.Error(), "unsupported call to @test function app::a::helper outside a test") {
-		t.Fatalf("product call: %v", err)
-	}
+	// X30 (T147): a call of a test from ordinary code is NAME.0001 at
+	// check (check.TestBatch9); lowering keeps its fence as a guard.
 	prog := checkedProgram(t, []string{"app::a"}, []*source.File{{Path: "app/src/a.pert", Bytes: []byte(`
 @test fn helper() {}
 @test fn caller() { helper(); }

@@ -61,9 +61,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 		}
 	} else {
 		result = worker.Type.Result
-		if hasAttr(worker.Fn.Attrs, "test") {
-			c.unsupported(s.Fn.Sp, "spawning an @test function")
-		}
+		c.testReference(worker, s.Fn.Sp) // X30
 		for i, arg := range s.Args {
 			p := worker.Type.Params[i]
 			var actual types.Type
