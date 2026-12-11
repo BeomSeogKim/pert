@@ -164,3 +164,32 @@ func TestRawPtrConfinedByA16(t *testing.T) {
 		t.Errorf("an export alone does not permit RawPtr (A16), @unsafe_call does: got %v", codes)
 	}
 }
+
+// X1, A9, A27: a test returns unit and takes only grants, each kind once.
+func TestTestSignatures(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"no parameters", `@test fn t() {}`, nil},
+		{"explicit unit", `@test fn t() -> () {}`, nil},
+		{"every grant form", `@test fn t(a: Stdout, b: read Stderr, c: write Clock, d: Option<Allocator>) {}`, nil},
+		{"trap test with a grant", `@test(trap = assert_failed) fn t(a: read Args) { assert(false); }`, nil},
+		{"non-unit result", `@test fn t() -> u8 { return 0; }`, []string{"TEST.0001"}},
+		{"never result", `@test fn t() -> never { unreachable(); }`, []string{"TEST.0001"}},
+		{"integer parameter", `@test fn t(x: u8) {}`, []string{"AUTH.0004"}},
+		{"borrowed optional grant", `@test fn t(x: read Option<Stdout>) {}`, []string{"AUTH.0004"}},
+		{"nested optional grant", `@test fn t(x: Option<Option<Stdout>>) {}`, []string{"AUTH.0004"}},
+		{"non-grant builtin", `@test fn t(x: Buffer) {}`, []string{"AUTH.0004"}},
+		{"repeated kind", `@test fn t(a: read Stdout, b: Option<Stdout>) {}`, []string{"AUTH.0005"}},
+		{"ordinary function", `fn f(x: u8) -> u8 { return x; }`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := authorityCodes(t, map[string]string{"app::a": tc.src}); !slices.Equal(got, tc.want) {
+				t.Fatalf("diagnostics %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

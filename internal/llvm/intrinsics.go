@@ -143,12 +143,12 @@ func (e *emitter) checkedSlice(op *ir.Op, result, typ string) {
 	e.emitValue(result, "phi %s [ zeroinitializer, %%%s ]%s, [ %s, %%%s ]", typ, from, none, sliced, some)
 }
 
-// E25, X6: the milestone compares integer, float, bool and fieldless
-// enum values.
+// E25, X6: the milestone compares integer, float, bool, char and
+// fieldless enum values.
 func (e *emitter) assertEqual(op *ir.Op) {
 	lhs, rhs := op.Args[0], op.Args[1]
 	named, isNamed := lhs.Type.(*types.Named)
-	if !types.IsInteger(lhs.Type) && !isFloat(lhs.Type) && lhs.Type != types.Typ[types.Bool] &&
+	if !types.IsInteger(lhs.Type) && !isFloat(lhs.Type) && lhs.Type != types.Typ[types.Bool] && lhs.Type != types.Typ[types.Char] &&
 		!(isNamed && named.Obj.Kind == types.EnumType) {
 		e.fail("unsupported assert_eq operand type %v", lhs.Type)
 		return

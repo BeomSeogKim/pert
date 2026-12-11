@@ -81,13 +81,11 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			Name: declID(obj), Span: span, Result: obj.Type.Result,
 			Extern: extern, ExternSymbol: externSymbol, Exported: exported, CABI: cabi,
 		}
-		if fn.Result == types.Typ[types.Never] {
-			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())
-		}
 		b := builder{
 			program: prog, info: prog.Info, fn: fn, target: descriptor,
 			addressed: make(map[check.Object]bool),
 			bindings:  make(map[check.Object]binding),
+			test:      tests[declOf(decl)],
 		}
 		var lent []*ir.Slot
 		for i, p := range params {
@@ -145,6 +143,39 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 	return out, nil
 }
 
+func declOf(decl syntax.Decl) *syntax.FnDecl {
+	fn, _ := decl.(*syntax.FnDecl)
+	return fn
+}
+
+// TestClosure adds to tests every @test function that a test in it names,
+// directly or through another test, so that the test plan compiles the
+// callee with its caller (X1).
+func TestClosure(info *check.Info, tests map[*syntax.FnDecl]bool) {
+	var all []*syntax.FnDecl
+	for _, obj := range info.Defs {
+		if fn, ok := obj.(*check.Func); ok && fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil {
+			all = append(all, fn.Fn)
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for id, obj := range info.Uses {
+			callee, ok := obj.(*check.Func)
+			if !ok || callee.Fn == nil || tests[callee.Fn] || attr(callee.Fn.Attrs, "test") == nil {
+				continue
+			}
+			for _, caller := range all {
+				if tests[caller] && caller.Sp.File == id.Sp.File && caller.Sp.Start <= id.Sp.Start && id.Sp.End <= caller.Sp.End {
+					tests[callee.Fn] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+}
+
 func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
 	for _, a := range attrs {
 		if a.Name.Name == name {
@@ -172,6 +203,7 @@ type builder struct {
 	addressed map[check.Object]bool
 	loop      *loop
 	tasks     []threadContext
+	test      bool // the function is a @test (X1)
 	err       error
 }
 

@@ -129,6 +129,9 @@ func (b *builder) literal(e *syntax.Lit, t types.Type, neg bool, site source.Spa
 			return nil
 		}
 		return b.constant(t, strconv.FormatFloat(v, 'g', -1, 64), site)
+	case "char":
+		// T1, Y6: a char is its Unicode scalar value.
+		return b.constant(t, strconv.Itoa(int(lit.Char(e.Text))), site)
 	case "text":
 		// T14, B1: a static View<Text> of the literal's UTF-8 bytes.
 		return b.constant(t, strconv.Quote(lit.Text(e.Text)), site)
@@ -264,8 +267,16 @@ func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
 			return b.constant(boolean, text, e.Sp)
 		}
 		if !scalarComparison(x.Type) {
-			b.unsupported(e.Sp, "comparison on %s", x.Type)
-			return nil
+			if op != ir.Eq && op != ir.Ne {
+				b.unsupported(e.Sp, "comparison on %s", x.Type)
+				return nil
+			}
+			eq := b.equal(x, y, e.Sp)
+			if op == ir.Ne {
+				// != is == false, a bool equality of I24.
+				return b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{eq, b.constant(boolean, "false", e.Sp)}}, t, e.Sp)
+			}
+			return eq
 		}
 	}
 	return b.emit(ir.Op{Kind: op, Args: []*ir.Value{x, y}}, t, e.Sp)
@@ -274,7 +285,7 @@ func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
 // E24, E25: floats compare by IEEE value, which the LLVM layer emits as
 // ordered comparisons and unordered inequality.
 func scalarComparison(t types.Type) bool {
-	if types.IsInteger(t) || t == boolean || t == types.Typ[types.F32] || t == types.Typ[types.F64] {
+	if types.IsInteger(t) || t == boolean || t == types.Typ[types.Char] || t == types.Typ[types.F32] || t == types.Typ[types.F64] {
 		return true
 	}
 	if n, ok := t.(*types.Named); ok && n.Obj.Kind == types.EnumType {
@@ -369,12 +380,10 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	var op ir.Op
 	switch fn := b.object(e.Fun).(type) {
 	case *check.Func:
-		if fn.Type.Result == types.Typ[types.Never] {
-			b.unsupported(e.Sp, "call with never result type")
-			return nil
-		}
-		if fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil {
-			b.unsupported(e.Sp, "call to @test function %s", declID(fn))
+		if fn.Fn != nil && attr(fn.Fn.Attrs, "test") != nil && !b.test {
+			// X1 compiles a test only in the test plan; the
+			// specification does not settle a call from other code.
+			b.unsupported(e.Sp, "call to @test function %s outside a test", declID(fn))
 			return nil
 		}
 		op = ir.Op{Kind: ir.Call, Callee: declID(fn)}
@@ -400,6 +409,13 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	}
 	op.Args = b.arguments(e.Args, false, nil)
 	if !b.live() {
+		return nil
+	}
+	if t == types.Typ[types.Never] {
+		// T24, I7: a never call has no value and does not return; the
+		// trap after it is never executed.
+		b.emit(op, nil, e.Sp)
+		b.end(&ir.Trap{Kind: "unreachable_executed", Site: e.Sp})
 		return nil
 	}
 	return b.emit(op, t, e.Sp)
@@ -445,8 +461,13 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 			return b.constant(unit, "()", site) // E25: () == () is true
 		}
 		if !scalarComparison(vals[0].Type) {
-			b.unsupported(site, "assert_eq on %s", vals[0].Type)
-			return nil
+			// X6: a structural assert_eq is a failed assert when the
+			// operands differ.
+			eq := b.equal(vals[0], vals[1], site)
+			if !b.live() {
+				return nil
+			}
+			return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "assert", Args: []*ir.Value{eq}}, t, site)
 		}
 	case "equal_elements":
 		if viewElem(vals[0].Type) == unit {

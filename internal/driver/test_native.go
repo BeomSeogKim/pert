@@ -62,9 +62,6 @@ func (t *testRun) execute() ([]testItem, any) {
 		switch {
 		case tc.kind == "compile_fixture":
 			items = append(items, t.unavailableItem(tc, "compile fixtures are not run in stage 0"))
-		case len(tc.fn.Params) != 0 && t.threadTestGrant(tc) == nil:
-			// A9, A27: the native runner supplies only Threads.
-			items = append(items, t.unavailableItem(tc, "a @test with parameters is not supported in stage 0"))
 		default:
 			cases = append(cases, tc)
 			runnable = append(runnable, newTestItem(t.plan, tc, t.target.ID, "", ""))
@@ -250,6 +247,17 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 	}
 	native := &ir.Module{Path: t.plan.Package, Target: t.target.ID}
 	exports := make(map[string]bool)
+	// A9, A27: a test with grants runs through an entry that supplies them.
+	for _, tc := range cases {
+		if len(tc.fn.Params) != 0 && grants[tc.id] == nil {
+			entry := lower.TestEntry(t.program, tc.fn, tc.id+"$entry")
+			entry.Exported = symbols[tc.id]
+			exports[entry.Exported] = true
+			delete(symbols, tc.id)
+			native.Funcs = append(native.Funcs, entry)
+		}
+	}
+	lower.TestClosure(t.program.Info, selected)
 	for _, m := range t.program.Packages[0].Modules { // bytewise path order
 		if !seen[m] {
 			continue

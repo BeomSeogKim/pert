@@ -322,7 +322,7 @@ func (e *emitter) pertCall(target string, resultType types.Type, operands []*ir.
 		}
 	}
 	ret := "void"
-	if resultType != nil && !unit(resultType) {
+	if resultType != nil && !unit(resultType) && resultType != types.Typ[types.Never] { // T24
 		ret = e.storageType(resultType)
 	}
 	call := fmt.Sprintf("call %s %s(%s)", ret, target, strings.Join(args, ", "))

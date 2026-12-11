@@ -298,6 +298,12 @@ func referenceArithmeticCases(t *testing.T, m *ir.Module) []referenceCase {
 		{"checked-division-zero", 11, -11, 0, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
 		{"checked-division-overflow", 11, math.MinInt64, -1, 42, "", "effect 1\neffect 2\ncleanup 3\n"},
 		{"checked-remainder-min", 12, math.MinInt64, -1, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
+		// E26, E27: Option equality compares tags, then the Some payloads.
+		{"option-equal-some", 13, 1, 2, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
+		{"option-equal-none", 13, math.MinInt64, -1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
+		{"option-unequal-payload", 14, 5, 1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
+		{"option-equal-payload", 14, 5, 0, 0, "", "effect 1\neffect 2\ncleanup 3\n"},
+		{"option-unequal-tag", 14, math.MinInt64, -1, 1, "", "effect 1\neffect 2\ncleanup 3\n"},
 	} {
 		args := []interp.Value{
 			{Type: fn.Params[0].Type, Bits: row.which},

@@ -468,7 +468,11 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		params[0], params[1] = types.Param{Type: x, Mode: mode}, types.Param{Type: x, Mode: mode}
 		switch {
 		case name == "assert_eq":
-			domain(x, bodyEquality(x, make(map[*types.TypeName]bool)), "assert_eq requires an equality type")
+			equality := bodyEquality(x, make(map[*types.TypeName]bool))
+			domain(x, equality, "assert_eq requires an equality type")
+			if equality {
+				c.comparedResults(args[0].X, args[1].X)
+			}
 			result = bodyUnit
 		case optionResult(name):
 			domain(x, types.IsInteger(x), name+" requires integer operands")

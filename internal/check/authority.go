@@ -41,6 +41,9 @@ func (c *authorityChecker) decl(decl syntax.Decl) {
 		trusted := hasAttr(d.Attrs, "trusted")
 		exported := hasAttr(d.Attrs, "export")
 		c.signature(d.Params, d.Result, trusted || hasAttr(d.Attrs, "unsafe_call"), exported)
+		if hasAttr(d.Attrs, "test") {
+			c.testSignature(d)
+		}
 		if !trusted {
 			c.block(d.Body)
 		}

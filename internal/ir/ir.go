@@ -63,7 +63,7 @@ type Block struct {
 type OpKind int
 
 const (
-	Const OpKind = iota // Result = Lit (integer, bool, unit)
+	Const OpKind = iota // Result = Lit (integer, bool, unit; a char as its scalar value)
 	Add                 // checked integer arithmetic: traps integer_overflow at Site
 	Sub
 	Mul

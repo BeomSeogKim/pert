@@ -347,6 +347,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		}
 	case "==", "!=":
 		if bodyEquality(x, make(map[*types.TypeName]bool)) {
+			c.comparedResults(e.X, e.Y)
 			return bodyBool
 		}
 	default:
@@ -616,6 +617,64 @@ func bodyEquality(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		return true
+	}
+	return false
+}
+
+// E28, X6: equality borrows its operands and never discharges a Result,
+// so a temporary holding one would leave its obligation (E4) unmet.
+func (c *bodyChecker) comparedResults(operands ...syntax.Expr) {
+	for _, e := range operands {
+		if holdsResult(c.info.Types[e], make(map[*types.TypeName]bool)) && !c.comparedPlace(e) {
+			c.report("RESULT.0001", bodySpan(e), "a Result compared as a temporary is never discharged")
+		}
+	}
+}
+
+// comparedPlace reports a place that keeps its value after the
+// comparison, or a variant without payload, which holds no Result.
+func (c *bodyChecker) comparedPlace(e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.ParenExpr:
+		return c.comparedPlace(e.X)
+	case *syntax.PathExpr:
+		switch c.use(e.Path).(type) {
+		case *Local, *Param, *VariantObj:
+			return true
+		}
+	case *syntax.SelectExpr:
+		return c.comparedPlace(e.X)
+	case *syntax.IndexExpr:
+		return e.Index != nil && c.comparedPlace(e.X)
+	}
+	return false
+}
+
+// holdsResult reports a type with a Result in some part (E4).
+func holdsResult(t types.Type, active map[*types.TypeName]bool) bool {
+	switch t := t.(type) {
+	case *types.Result:
+		return true
+	case *types.Array:
+		return holdsResult(t.Elem, active)
+	case *types.Option:
+		return holdsResult(t.Elem, active)
+	case *types.Named:
+		if active[t.Obj] {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
+		for _, f := range t.Obj.Fields {
+			if holdsResult(f.Type, active) {
+				return true
+			}
+		}
+		for _, v := range t.Obj.Variants {
+			if v.Payload != nil && holdsResult(v.Payload, active) {
+				return true
+			}
+		}
 	}
 	return false
 }

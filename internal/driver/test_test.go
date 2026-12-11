@@ -123,24 +123,130 @@ func TestTestSelectorTypo(t *testing.T) {
 	}
 }
 
-// A9, X10, Q30: a @test with parameters is unavailable in stage 0, and
-// the command is incomplete.
-func TestTestWithParameters(t *testing.T) {
-	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+// appendTestSource adds src to the failing package's module.
+func appendTestSource(t *testing.T, dir, src string) {
+	t.Helper()
 	path := filepath.Join(dir, "src", "cases.pert")
-	src, err := os.ReadFile(path)
+	old, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	src = append(src, "\n@test\nfn takes(n: u8) {\n    assert(n == 1u8);\n}\n"...)
-	if err := os.WriteFile(path, src, 0o644); err != nil {
+	if err := os.WriteFile(path, append(old, src...), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A9, A27, X4: the runner supplies the grants a test declares, lent,
+// transferred or optional; X1: a test may call another test, which is then
+// compiled with it; T24: a call with a never result does not return.
+func TestTestWithGrantsAndCalls(t *testing.T) {
+	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+	appendTestSource(t, dir, `
+@test
+fn takes(out: read Stdout, err: Stderr, clock: write Clock, a: Option<Allocator>) {
+    match a {
+        Some(_) => {},
+        None => { assert(false); },
+    }
+}
+
+@test
+fn calls() {
+    takes_none();
+}
+
+@test
+fn takes_none() {
+    assert_eq(1u8, 1u8);
+}
+
+fn stop(code: u8) -> never {
+    assert(code == 0u8);
+    unreachable();
+}
+
+@test(trap = assert_failed)
+fn never_returns() {
+    stop(1);
+}
+`)
+	selected := []string{"app::cases::calls", "app::cases::never_returns", "app::cases::takes"}
+	r := Test(dir, selected)
+	items := r.Evidence.(testEvidence).Items
+	if r.Outcome != "passed" || len(items) != 3 {
+		t.Fatalf("outcome %s, items %+v, diagnostics %v", r.Outcome, items, r.Diagnostics)
+	}
+	for _, item := range items {
+		if item.Outcome != "pass" || !item.Entered {
+			t.Fatalf("item %+v", item)
+		}
+	}
+}
+
+// A9, A27, TEST.0001: a test parameter that is no grant is a check error.
+func TestTestWithNonGrantParameter(t *testing.T) {
+	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+	appendTestSource(t, dir, "\n@test\nfn takes(n: u8) {\n    assert(n == 1u8);\n}\n")
 	r := Test(dir, []string{"app::cases::takes"})
 	items := r.Evidence.(testEvidence).Items
-	if r.Outcome != "incomplete" || result.ExitStatus(r.Outcome) != 2 || len(items) != 1 ||
-		items[0].Outcome != "unavailable" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "TEST.0009" ||
-		len(items[0].Occurrences) != 1 || items[0].Occurrences[0] != r.Diagnostics[0].ID {
+	if r.Outcome != "violated" || len(items) != 1 || items[0].Outcome != "unavailable" ||
+		len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "AUTH.0004" {
+		t.Fatalf("outcome %s, items %+v, diagnostics %v", r.Outcome, items, r.Diagnostics)
+	}
+}
+
+// E25-E27, X6: char ordering and structural equality run natively, with
+// float parts compared by E24 and the discriminant before the payload.
+func TestTestStructuralEquality(t *testing.T) {
+	dir := copyTestPackage(t, filepath.Join(testsDir, "failing"))
+	appendTestSource(t, dir, `
+struct P { a: u8, f: f32 }
+struct Q { p: P, ps: [P; 2], o: Option<u8>, u: (), e: Color }
+enum Color { Red, Green }
+
+fn q(f: f32, o: Option<u8>) -> Q {
+    return Q(p: P(a: 1, f: f), ps: [P(a: 2, f: f), P(a: 3, f: f)], o: move(o), u: (), e: Color::Green);
+}
+
+@test
+fn equal() {
+    assert('a' < 'b');
+    assert('\u{e9}' != 'e');
+    assert_eq('z', 'z');
+    assert(P(a: 1, f: 0.0) == P(a: 1, f: -0.0));
+    let x: [u8; 2] = [1, 2];
+    assert(x == [1u8, 2]);
+    assert(x != [1u8, 3]);
+    let o: Option<u8> = Some(3);
+    assert(o == Some(3u8));
+    assert(o != None);
+    assert_eq(q(0.5, Some(1)), q(0.5, Some(1)));
+    assert(q(0.5, Some(1)) != q(0.25, Some(1)));
+    assert(q(0.5, None) != q(0.5, Some(1)));
+    let z: f32 = 0.0;
+    assert(q(z / z, None) != q(z / z, None));
+    let r: Result<u8, bool> = Ok(2);
+    let s: Result<u8, bool> = Err(true);
+    assert(r != s);
+    assert_eq(s, s);
+    match r {
+        Ok(_) => {},
+        Err(_) => {},
+    }
+    match s {
+        Ok(_) => {},
+        Err(_) => {},
+    }
+}
+
+@test(trap = assert_failed)
+fn unequal() {
+    assert_eq(q(0.5, None), q(0.5, Some(0)));
+}
+`)
+	r := Test(dir, []string{"app::cases::equal", "app::cases::unequal"})
+	items := r.Evidence.(testEvidence).Items
+	if r.Outcome != "passed" || len(items) != 2 || items[0].Outcome != "pass" || items[1].Outcome != "pass" {
 		t.Fatalf("outcome %s, items %+v, diagnostics %v", r.Outcome, items, r.Diagnostics)
 	}
 }

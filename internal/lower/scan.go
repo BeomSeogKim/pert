@@ -130,7 +130,7 @@ func (b *builder) scan(node any) {
 	case *syntax.TryExpr:
 		b.scan(n.X)
 	case *syntax.Lit:
-		if n.Kind != "int" && n.Kind != "float" && n.Kind != "bool" && n.Kind != "text" {
+		if n.Kind != "int" && n.Kind != "float" && n.Kind != "bool" && n.Kind != "text" && n.Kind != "char" {
 			b.unsupported(n.Sp, "%s literal", n.Kind)
 		}
 	case *syntax.UnaryExpr:

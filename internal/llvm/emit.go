@@ -163,6 +163,8 @@ func (e *emitter) storageType(t types.Type) string {
 		switch t.Kind {
 		case types.Bool:
 			return "i1"
+		case types.Char:
+			return "i32" // T1: a Unicode scalar value
 		case types.F32:
 			return "float"
 		case types.F64:
@@ -278,8 +280,8 @@ func (e *emitter) resultType(fn *ir.Func) string {
 		typ, _ := e.cResult(fn.Result)
 		return typ
 	}
-	if fn.Result == nil || unit(fn.Result) {
-		return "void"
+	if fn.Result == nil || unit(fn.Result) || fn.Result == types.Typ[types.Never] {
+		return "void" // T24: a never function returns no value
 	}
 	return e.storageType(fn.Result)
 }

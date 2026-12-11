@@ -24,6 +24,8 @@ fn arithmetic(which: u8, x: i64, y: i64) -> i64 {
         9 => convert<i64>(-3i8),
         11 => match checked_div(x, y) { Some(n) => n, None => 42i64 },
         12 => match checked_rem(x, y) { Some(n) => n, None => 42i64 },
+        13 => if checked_add(x, y) == checked_add(y, x) { 1i64 } else { 0i64 },
+        14 => if checked_add(x, y) != checked_sub(x, y) { 1i64 } else { 0i64 },
         _ => 0i64
     };
     observe(2);
