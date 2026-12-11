@@ -514,8 +514,11 @@ result 1.1 query absent
 end	complete=false	errors=0	reports=0	omitted=0
 ```
 
-Only `type-at`, `std`, `ir` and `asm` answer `unavailable`. The kinds are
-defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
+`type-at` reads the checked type at a position. `ir` and `asm` take a
+function ID and show its pre-optimization IR and native disassembly,
+respectively, when the toolchain can produce them. `std` looks up a
+qualified name in the pinned standard-library catalog, when installed.
+The kinds are defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
 
 ## Where to go next
 

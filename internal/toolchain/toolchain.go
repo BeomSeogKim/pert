@@ -155,6 +155,22 @@ func (t *Toolchain) ComponentDigest(name string) (string, error) {
 	return t.treeDigest(dir)
 }
 
+// ReadComponentFile returns a component file and the J20 digest of the
+// tree as read, so a caller can check the file against a pin (J17).
+// A component tree may omit path.
+func (t *Toolchain) ReadComponentFile(name, path string) ([]byte, string, error) {
+	dir, ok := t.Components[name]
+	if !ok {
+		return nil, "", fmt.Errorf("the toolchain has no component %q", name)
+	}
+	files := map[string][]byte{path: nil}
+	digest, err := t.readTree(dir, files)
+	if err != nil {
+		return nil, "", err
+	}
+	return files[path], digest, nil
+}
+
 func (t *Toolchain) DescriptorDigest(target string) (string, error) {
 	if target == "" || strings.Contains(target, "/") || target == "." || target == ".." {
 		return "", fmt.Errorf("%q is not a target ID", target)

@@ -9,6 +9,7 @@ import (
 	"pert/internal/diag"
 	"pert/internal/facts"
 	"pert/internal/inputfs"
+	"pert/internal/lex"
 	"pert/internal/plan"
 	"pert/internal/result"
 	"pert/internal/syntax"
@@ -46,7 +47,7 @@ type querySelector struct {
 }
 
 // Query runs pert query on the package whose build.plan.json is in dir:
-// `query KIND [--config C] [--target T] (ID | --path P --digest D --offset N)`.
+// `query KIND [--config C] [--target T] [SELECTOR]` (D18).
 func Query(dir string, args []string) *result.Result {
 	kind, config, target, sel, ok := parseQueryArgs(args)
 	if !ok {
@@ -55,7 +56,7 @@ func Query(dir string, args []string) *result.Result {
 		r.Evidence = queryEvidence{Rows: []queryRow{}}
 		r.End.Complete = false
 		recordDiagnostics(r, nil, inputError("TOOL.0001", "invalid_invocation",
-			"Expected query KIND [--config debug|release] [--target T] and one selector: an ID, or --path, --digest and --offset."))
+			"Expected query KIND [--config debug|release] [--target T]. Use an ID or a qualified name, or --path P --digest D --offset N for a position. The test-ids kind takes no selector."))
 		return r
 	}
 
@@ -106,12 +107,19 @@ func Query(dir string, args []string) *result.Result {
 				"Name one declared target of the plan with --target.")...)
 			break
 		}
-		q := queryRun{c: &c, kind: kind, target: target, sel: sel}
+		q := queryRun{c: &c, kind: kind, target: target, config: config, sel: sel, args: args}
 		planID, _ := r.PlanID.(string)
 		q.scope = planID + " " + target + " " + config
 		var complete bool
 		r.Outcome, evidence.Rows, complete, findings = q.answer(findings)
 		r.End.Complete = r.End.Complete && complete
+		evidence.Failure = q.failure
+		if q.emit != nil {
+			i := slices.Index(targets, target)
+			t := r.Targets[i].(result.Target)
+			t.Stages.Emit = *q.emit
+			r.Targets[i] = t
+		}
 	}
 	if r.Outcome != "answered" {
 		r.End.Complete = false
@@ -127,6 +135,7 @@ func parseQueryArgs(args []string) (kind, config, target string, sel querySelect
 	}
 	kind, config = args[0], "debug" // C16, owner proposal Q-E.
 	var havePath, haveDigest, haveOffset bool
+	seen := make(map[string]bool)
 	for i := 1; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "--") {
@@ -136,9 +145,10 @@ func parseQueryArgs(args []string) (kind, config, target string, sel querySelect
 			sel.id, sel.explicit = a, true
 			continue
 		}
-		if i+1 == len(args) {
+		if seen[a] || i+1 == len(args) {
 			return
 		}
+		seen[a] = true
 		i++
 		v := args[i]
 		switch a {
@@ -174,19 +184,45 @@ func parseQueryArgs(args []string) (kind, config, target string, sel querySelect
 	}
 	// D18, V4: these lookups require a source position even when a
 	// prerequisite is missing.
-	if (kind == "symbol-at" || kind == "callee-at") && !sel.position {
-		return
+	switch kind {
+	case "symbol-at", "callee-at", "type-at":
+		if !sel.position {
+			return
+		}
+	case "std", "ir", "asm":
+		if sel.position || !isQualifiedQueryName(sel.id) {
+			return
+		}
 	}
 	return kind, config, target, sel, true
 }
 
+// D18, D23, C15: both a qualified name and a function identity have at
+// least two S2 identifiers separated by "::".
+func isQualifiedQueryName(name string) bool {
+	parts := strings.Split(name, "::")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if !lex.IsIdent(part) {
+			return false
+		}
+	}
+	return true
+}
+
 type queryRun struct {
-	c      *checkRun
-	kind   string
-	target string
-	scope  string
-	sel    querySelector
-	set    *facts.Set
+	c       *checkRun
+	kind    string
+	target  string
+	config  string
+	scope   string
+	sel     querySelector
+	set     *facts.Set
+	args    []string
+	emit    *result.Stage
+	failure *result.Failure
 }
 
 // answer returns the V4 outcome, the rows, whether the collection is known
@@ -208,26 +244,30 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		}
 		return "answered", rows, complete, findings
 	}
-	if !q.c.checked[q.target] || q.c.program == nil || q.c.program.Info == nil {
-		return q.unavailable("stage_not_reached", findings)
+	if q.kind == "std" {
+		return q.standardLibrary(findings)
 	}
 	// V4: a stale selector is an invalid invocation before any lookup.
-	if q.sel.position {
+	if q.sel.position && q.c.program != nil {
 		if stale := q.staleSelector(); stale != "" {
 			return "invalid_invocation", []queryRow{}, false,
 				append(findings, inputError("TOOL.0002", "invalid_invocation", stale)...)
 		}
 	}
+	if !q.c.checked[q.target] || q.c.program == nil || q.c.program.Info == nil {
+		return q.unavailable("stage_not_reached", findings)
+	}
 	switch q.kind {
+	case "type-at":
+		return q.typeAt(findings)
+	case "ir", "asm":
+		return q.functionArtifact(findings)
 	case "symbol-at", "definition", "callers", "callee-at", "facts",
 		"noalloc-witness", "parameter-authority", "trusted-sites", "releases":
 	case "references", "view-loans":
 		if q.sel.position {
 			return q.unavailable("not_observable", findings)
 		}
-	default:
-		// D21: these kinds need evidence the toolchain does not produce yet.
-		return q.unavailable("not_observable", findings)
 	}
 	q.set = check.Facts(q.c.program, q.target)
 

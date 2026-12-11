@@ -157,6 +157,8 @@ type checkRun struct {
 	ruleSetID     string
 	missingPins   map[string]bool
 	targetInputs  map[string]toolchain.TargetInputs
+	stdlibPin     string
+	toolchain     *toolchain.Toolchain
 	missingSource bool
 	failed        map[string]bool
 	checked       map[string]bool

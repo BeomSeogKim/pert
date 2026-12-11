@@ -209,15 +209,25 @@ measurement protocol, including the margin. `--instrument allocation`
 requests allocation counters and gives the instrumented build a distinct
 identity. The native harness has a 60-second deadline for each reply.
 
-`pert query` supports ten kinds: `symbol-at`, `definition`, `callers`,
-`callee-at`, `facts`, `noalloc-witness`, `parameter-authority`, `releases`,
-`trusted-sites`, and `test-ids`. Run `pert query test-ids` without a
-selector to list the plan's test and compile fixture IDs. `references`
-and `view-loans` have no row evidence in stage 0, so they return
-`answered` with `end.complete=false` when the subject is found.
-`type-at`, `std`, `ir` and `asm` return `unavailable`.
-A selector is a declaration or module ID such as `app::codec::hot::decode`,
-or `--path P --digest D --offset N` for a position in a source file.
+Most `pert query` kinds take a declaration or module ID such as
+`app::codec::hot::decode`, or `--path P --digest D --offset N` for a position
+in a source file.
+`pert query type-at` uses a position to find the innermost recorded type.
+`pert query ir` takes a function ID and shows its pre-optimization typed IR.
+`pert query asm` takes a function ID and disassembles its private query object
+on arm64 macOS using the selected configuration. Its address ranges are
+relative to the object's text section. Inline origins are unavailable.
+`pert query std` takes a qualified name. An installed toolchain can provide
+offline query evidence through a pinned `stdlib` component. Its
+`query.json` is a UTF-8 array with one record per qualified `name`. Each
+record carries `declarations`, `signatures` and `examples` string arrays,
+a `contracts` object with the operation's contract evidence, and a
+`documentation` string. Without the catalog, `std` returns `unavailable`.
+
+Run `pert query test-ids` without a selector to list the plan's test and
+compile fixture IDs. `references` and `view-loans` have no row evidence
+in stage 0, so they return `answered` with `end.complete=false` when
+the subject is found.
 `trusted-sites` lists every trusted declaration, unchecked operation and
 foreign call under the selector; [`docs/site-identity.md`](docs/site-identity.md)
 describes its rows. `pert explain TOOL.0015` prints a registry entry.

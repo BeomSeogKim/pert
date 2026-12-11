@@ -30,6 +30,8 @@ func (c *checkRun) verifyLock(lock *plan.Lock) ([]string, []diag.Occurrence) {
 		}
 		return nil, ds
 	}
+	c.toolchain = tc
+	c.stdlibPin = lock.Toolchains[c.plan.Toolchain].Components["stdlib"]
 
 	p := *c.plan
 	p.Bindings = logicalBindings(c.plan)

@@ -11,9 +11,12 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"pert/internal/plan"
 )
 
 const (
@@ -38,6 +41,32 @@ func TestCLIConformance(t *testing.T) {
 	const policy = "sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"
 
 	simple := func(t *testing.T) { cliPackage(t, cliMac, cliSource, "") }
+	const typedSource = "fn sample(x: u32) -> u32 { return x + 2; }\n"
+	typed := func(t *testing.T) { cliPackage(t, cliMac, typedSource, "") }
+	typeAt := func(source, digest, token string) []string {
+		if digest == "" {
+			digest = plan.FileDigest([]byte(source))
+		}
+		return []string{"query", "type-at", "--path", "app/src/sample.pert", "--digest", digest,
+			"--offset", strconv.Itoa(strings.Index(source, token))}
+	}
+	const illTypedSource = "fn sample() -> u8 { return missing(); }\n"
+	const typeMismatch = "fn sample() -> u8 { return true; }\n"
+	illTyped := func(t *testing.T) { cliPackage(t, cliMac, illTypedSource, "") }
+	stdCatalog := func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.CopyFS(root, os.DirFS(filepath.Join(data, "toolchain"))); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PERT_TOOLCHAIN_ROOT", root)
+		cliWrite(t, filepath.Join(root, "components.json"), `{"compiler":"bin","stdlib":"stdlib"}`)
+		cliWrite(t, filepath.Join(root, "stdlib", "query.json"), `[{"name":"thread::join",
+			"declarations":["thread::join(move(task))"],"signatures":["thread::join(move(task)) -> T"],
+			"contracts":{"trap_conditions":"none directly","allocation":"adapter and cleanup costs (H18)",
+				"authority":"no grant required","constant_eligible":false,"trusted_only":false},
+			"documentation":"Wait for and consume a scoped task.","examples":["thread::join(move(task))"]}]`)
+		simple(t)
+	}
 	violated := func(t *testing.T) {
 		cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n", "")
 	}
@@ -410,6 +439,40 @@ fn main() -> u8 { stop(); return 0; }
 		}},
 		{"query/unknown_deadline_id", []string{"query", "test-ids"}, "invalid_invocation", 2, invalidDeadline},
 		{"query/answered", []string{"query", "definition", "app::sample::sample"}, "answered", 0, simple},
+		{"query/type_at_expr", typeAt(typedSource, "", "2;"), "answered", 0, typed},
+		{"query/type_at_binding", typeAt(typedSource, "", "x:"), "answered", 0, typed},
+		{"query/absent_type_at", typeAt(typedSource, "", "fn"), "absent", 1, typed},
+		{"query/type_at_ill_typed", typeAt(illTypedSource, "", "missing"), "unavailable", 2, illTyped},
+		{"query/type_at_uncertain", typeAt(typeMismatch, "", "true"), "answered", 0, func(t *testing.T) {
+			cliPackage(t, cliMac, typeMismatch, "")
+		}},
+		{"query/type_at_stale", typeAt(typedSource, plan.FileDigest(nil), "2"), "invalid_invocation", 2, typed},
+		{"query/type_at_id", []string{"query", "type-at", "app::sample::sample"}, "invalid_invocation", 2, simple},
+		{"query/ir", []string{"query", "ir", "--config", "release", "app::sample::sample"}, "answered", 0, typed},
+		{"query/absent_ir", []string{"query", "ir", "app::sample::missing"}, "absent", 1, typed},
+		{"query/ir_ill_typed", []string{"query", "ir", "app::sample::sample"}, "unavailable", 2, illTyped},
+		{"query/asm", []string{"query", "asm", "--config", "release", "app::sample::sample"}, "answered", 0, func(t *testing.T) {
+			native(t)
+			if err := exec.Command("xcrun", "--find", "llvm-objdump").Run(); err != nil {
+				t.Skip("llvm-objdump unavailable")
+			}
+			typed(t)
+		}},
+		{"query/asm_cross_target", []string{"query", "asm", "app::sample::sample"}, "unavailable", 2, func(t *testing.T) {
+			cliPackage(t, cliLinux, cliSource, "")
+		}},
+		{"query/asm_missing_sdk", []string{"query", "asm", "app::sample::sample"}, "missing_prerequisite", 2, func(t *testing.T) {
+			typed(t)
+			t.Setenv("PATH", t.TempDir())
+		}},
+		{"query/std", []string{"query", "std", "thread::join"}, "answered", 0, stdCatalog},
+		{"query/absent_std", []string{"query", "std", "thread::missing"}, "absent", 1, stdCatalog},
+		{"query/std_unpinned", []string{"query", "std", "thread::join"}, "unavailable", 2, simple},
+		{"query/std_tampered", []string{"query", "std", "thread::join"}, "missing_prerequisite", 2, func(t *testing.T) {
+			stdCatalog(t)
+			cliWrite(t, filepath.Join(os.Getenv("PERT_TOOLCHAIN_ROOT"), "stdlib", "query.json"), "[]")
+		}},
+		{"query/std_invalid", []string{"query", "std", "load_be"}, "invalid_invocation", 2, simple},
 		{"query/empty_collection", []string{"query", "callers", "app::sample::sample"}, "answered", 0, simple},
 		{"query/test_ids", []string{"query", "test-ids"}, "answered", 0, func(t *testing.T) {
 			cliWrite(t, "fixtures/negative/build.plan.json",
@@ -675,7 +738,7 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 		}
 	case "query/test_ids", "query/empty_test_ids", "query/incomplete_test_ids", "query/incomplete_references",
 		"query/incomplete_member_references", "query/empty_collection", "query/absent_references", "query/absent_view_loans",
-		"query/absent_member_references":
+		"query/absent_member_references", "query/absent_type_at", "query/absent_ir", "query/absent_std":
 		var rows []struct{ ID string }
 		cliDecode(t, evidence["rows"], &rows)
 		if name == "query/test_ids" {
@@ -687,6 +750,9 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 		}
 		cliEqual(t, "end.complete", end["complete"], !strings.HasPrefix(name, "query/incomplete_") &&
 			!strings.HasPrefix(name, "query/absent_"))
+	case "query/type_at_expr", "query/type_at_binding", "query/type_at_ill_typed", "query/type_at_uncertain",
+		"query/ir", "query/ir_ill_typed", "query/asm", "query/asm_cross_target", "query/std", "query/std_unpinned":
+		cliLookupEvidence(t, name, evidence["rows"], end["complete"])
 	case "fmt/not_canonical", "fmt/syntax_error":
 		var diagnostics []struct{ Code string }
 		cliDecode(t, envelope["diagnostics"], &diagnostics)
@@ -812,6 +878,77 @@ func cliText(t *testing.T, out []byte, args []string, outcome string, envelope m
 				cliSameValue(t, tag+" "+key, records[tag][i][key], value)
 			}
 		}
+	}
+}
+
+func cliLookupEvidence(t *testing.T, name string, raw, complete json.RawMessage) {
+	t.Helper()
+	var rows []struct {
+		Kind, Scope string
+		ID, Span    json.RawMessage
+		Data        map[string]json.RawMessage
+	}
+	cliDecode(t, raw, &rows)
+	if len(rows) != 1 || !strings.HasPrefix(rows[0].Scope, "sha256:") {
+		t.Fatalf("D20, V24 query row: %s", raw)
+	}
+	row := rows[0]
+	data := row.Data
+	switch name {
+	case "query/type_at_expr", "query/type_at_binding":
+		if row.Kind != "type-at" {
+			t.Errorf("V24 row kind: %s", raw)
+		}
+		cliEqual(t, "type", data["type"], "u32")
+	case "query/type_at_ill_typed":
+		cliEqual(t, "type", data["type"], map[string]any{"unavailable": "not_observable"})
+		cliEqual(t, "end.complete", complete, false)
+	case "query/type_at_uncertain":
+		cliEqual(t, "type", data["type"], "bool")
+		cliEqual(t, "uncertainty", data["uncertainty"], "ill_typed_region")
+		cliEqual(t, "end.complete", complete, false)
+	case "query/ir":
+		cliEqual(t, "stage", data["stage"], "pre_optimization")
+		cliEqual(t, "id", row.ID, "app::sample::sample")
+		var fn struct {
+			Result string
+			Params []struct{ Type string }
+			Blocks []struct {
+				Ops        []struct{ Op string }
+				Terminator struct{ Op string }
+			}
+		}
+		cliDecode(t, data["ir"], &fn)
+		if fn.Result != "u32" || len(fn.Params) != 1 || fn.Params[0].Type != "u32" || len(fn.Blocks) != 1 ||
+			len(fn.Blocks[0].Ops) != 2 || fn.Blocks[0].Ops[0].Op != "const" || fn.Blocks[0].Ops[1].Op != "add" ||
+			fn.Blocks[0].Terminator.Op != "return" || !strings.HasSuffix(row.Scope, " "+cliMac+" release") {
+			t.Errorf("C15 typed function IR: %s", raw)
+		}
+	case "query/ir_ill_typed":
+		cliEqual(t, "reason", data["reason"], "check_failed")
+	case "query/asm":
+		cliEqual(t, "stage", data["stage"], "object_disassembly")
+		cliEqual(t, "symbol", data["symbol"], "_app::sample::sample")
+		var assembly string
+		var ranges [][2]uint64
+		cliDecode(t, data["assembly"], &assembly)
+		cliDecode(t, data["instruction_ranges"], &ranges)
+		if !strings.Contains(assembly, "ret") || len(ranges) == 0 || ranges[0][1] <= ranges[0][0] ||
+			!strings.HasSuffix(row.Scope, " "+cliMac+" release") {
+			t.Errorf("C15 addressed disassembly: %s", raw)
+		}
+	case "query/asm_cross_target":
+		cliEqual(t, "reason", data["reason"], "unsupported_target")
+	case "query/std":
+		cliEqual(t, "id", row.ID, "thread::join")
+		cliEqual(t, "documentation", data["documentation"], "Wait for and consume a scoped task.")
+		for _, key := range []string{"declarations", "signatures", "contracts", "examples"} {
+			if len(data[key]) == 0 {
+				t.Errorf("D16 std row is missing %s: %s", key, raw)
+			}
+		}
+	case "query/std_unpinned":
+		cliEqual(t, "id", row.ID, map[string]any{"unavailable": "not_observable"})
 	}
 }
 

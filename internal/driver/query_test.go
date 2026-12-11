@@ -64,7 +64,7 @@ func TestQueryGoldens(t *testing.T) {
 		{"noalloc-witness", "mutant", "query", "answered", []string{"noalloc-witness", "app::os::decoder_abi::decode_c"}, false},
 		{"trusted-sites", "clean", "query", "answered", []string{"trusted-sites", "app"}, true},
 		{"absent", "mutant", "query", "absent", []string{"facts", "app::codec::hot::missing"}, false},
-		{"unavailable", "mutant", "query", "unavailable", append([]string{"type-at"}, at("520")...), true},
+		{"unavailable", "mutant", "query", "unavailable", []string{"std", "thread::join"}, true},
 		{"stale", "mutant", "query", "invalid_invocation", []string{"symbol-at", "--path", "app/src/os/decoder_abi.pert", "--digest", milestoneDigest(t, "clean", "src/codec/hot.pert"), "--offset", "520"}, false},
 		{"explain-code", "mutant", "explain", "explained", []string{"TYPE.0001"}, true},
 		{"explain-occurrence", "mutant", "explain", "explained", []string{typeError}, true},
@@ -100,25 +100,6 @@ func TestQueryGoldens(t *testing.T) {
 				golden.Check(t, filepath.Join("testdata", "query", tc.name+".json"), b.Bytes())
 			}
 		})
-	}
-}
-
-// D19, D21, V4: a kind whose evidence the toolchain does not produce is
-// unavailable, with the reason in its row, and never an empty answer.
-func TestQueryUnavailableKinds(t *testing.T) {
-	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(milestoneDir, "toolchain"))
-	dir := filepath.Join(milestoneDir, "clean")
-	for _, args := range [][]string{
-		{"type-at", "--path", "app/src/codec/hot.pert", "--digest", milestoneDigest(t, "clean", "src/codec/hot.pert"), "--offset", "0"},
-		{"std", "load_be"},
-		{"ir", "app::codec::hot::decode"},
-		{"asm", "app::codec::hot::decode"},
-	} {
-		r := Query(dir, args)
-		e := r.Evidence.(queryEvidence)
-		if r.Outcome != "unavailable" || r.End.Complete || len(e.Rows) != 1 || e.Rows[0].ID != unavailable("not_observable") {
-			t.Errorf("query %v: outcome %s, end %+v, rows %+v", args, r.Outcome, r.End, e.Rows)
-		}
 	}
 }
 
