@@ -289,6 +289,30 @@ To write all the elements, call `fill(write r.items[..], 0)` and drop the
 `zeros` parameter; then `pert check` ends with `satisfied`. Assigning to one
 element, `r.items[i] = v`, is unchanged.
 
+### A write parameter cannot hold a view
+
+A `write` parameter lends the caller's storage, and no rule yet says how
+long a view stored into that storage lives. So the type of a `write`
+parameter cannot be a view, or contain one in an array, a slice, a struct
+field or a variant payload (spec O39). Checked: this function is appended
+to the end of `examples/ring/src/ring.pert` in a copy of the example (it
+starts at line 111):
+
+```pert
+fn keep(out: write [View<Bytes>; 1], v: View<Bytes>) {
+    out[0] = v;
+}
+```
+
+`pert check` ends with `violated`, and its only diagnostic is:
+
+```text
+diag	code="TYPE.0029"	targets=["aarch64-apple-darwin"]	at="ring/src/ring.pert:111:20"	span=["ring/src/ring.pert",2398,2414]	msg="a write parameter cannot have a view-bearing type"	id=["occ:sha256:6096e44ba893ae04a3f68ec2e318d6715301445f7fe4acb20d283168068b6f8a"]
+```
+
+The diagnostic is at the parameter's type. The same parameter declared
+`read` instead of `write` is accepted: `pert check` ends with `satisfied`.
+
 ## 4. Ownership and loans
 
 Two rules do most of the work. A value that owns something (a `Buffer`, for
@@ -417,6 +441,47 @@ span=["buffer/src/text.pert",3616,3748]	data={"evidence_class":"static_estimate"
 
 The first row is the closing brace of the `for`, the one release site, of a
 `[Buffer; 2]`.
+
+The loop may also run over a field of such a temporary. Checked: this block
+replaces the one above at the end of `examples/buffer/src/text.pert` (it
+starts at line 124):
+
+```pert
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+
+struct Pair {
+    items: [Buffer; 2],
+}
+
+fn pair(a: read Allocator) -> Pair {
+    return Pair(items: [make(a, 65), make(a, 66)]);
+}
+
+fn total(a: read Allocator) -> u32 {
+    var sum: u32 = 0;
+    for b in pair(a).items {
+        sum += checksum(b);
+    }
+    return sum;
+}
+
+@test
+fn the_loop_sums_both_buffers(a: read Allocator) {
+    assert_eq(total(a), 131u32);
+}
+```
+
+`pert check` ends with `satisfied` and `pert test` with `passed`. The
+whole `Pair` that `pair` returns is the temporary: the compiler releases it
+once, at the end of the loop, and the same query lists one release site, of
+a `Pair`:
+
+```text
+span=["buffer/src/text.pert",3784,3785]	data={"implicit":true,"type":"Pair"}
+span=["buffer/src/text.pert",3664,3803]	data={"evidence_class":"static_estimate","implicit_release_sites":1}
+```
 
 ## 5. Result and `?`
 

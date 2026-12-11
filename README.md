@@ -263,30 +263,45 @@ are the evidence for each item.
 - **Types and expressions.** Integers, floats, `bool`, `char`, arrays,
   slices, views, structs (named-field construction), enums whose variants
   carry several payloads, `Option` and `Result`, `@repr(C)` structs, and the
-  layout queries `sizeof`, `alignof` and `offsetof`.
+  layout queries `sizeof`, `alignof` and `offsetof`. A path that names
+  only a type, a module or a built-in operation without a value form, used
+  as a value (`let g = len;`), is `NAME.0001`.
 - **Constants.** A constant of array or struct type lives in static storage,
   so a view of it, written `View<Bytes> from static`, stays valid after the
   function that formed it returns. `len` and element selection work in
   constant expressions, and a constant that depends on the target is
-  evaluated for the target being built.
+  evaluated for the target being built. The built-in scalar operations,
+  such as `wrapping_add`, are evaluated in constant expressions.
 - **Control flow.** `if`, `match` (with shared arms such as
-  `E::A(x) | E::B(x)`, and integer, `char`, `bool` and unit patterns),
+  `E::A(x) | E::B(x)`, and integer, `char`, `bool` and unit patterns; a
+  float or text literal is not a pattern and is `SYN.0005`),
   `while`, `break`, `continue`, and `for` over ranges, slices, views, and
   arrays: one held in a binding, a parameter or a constant, one reached from
   those through a field or an element, and a temporary such as a call
   result, also when its elements do not copy or need cleanup (each element
-  is released once, whichever way the loop ends). The subject of a `match`
+  is released once, whichever way the loop ends). The array may also be a
+  field or an element of such a temporary; the whole temporary is then
+  released once, at the end of its full expression. The subject of a `match`
   may be a named or computed constant, which selects its arm. Whether a
   function can complete normally is decided for each target of the plan: a
   path that a target constant excludes does not count on that target. The
   `?` operator propagates a `Result`.
+- **Large arrays.** An array of more than 8,192 elements (`[7u8; 70000]`,
+  a 1 MiB buffer) lives in memory and is filled in place. Element access,
+  `[..]`, iteration, `len`, and a `read` or `write` argument use that
+  storage. A use of the array as a whole value stays `TOOL.0015` (see
+  below).
 - **Places.** Assignment and compound assignment to a local, a field, an
   element or a projection of them. A destination of slice type, such as
   `a[..]`, is rejected with `TYPE.0028`; `fill` and element assignment are
   the ways to write through a slice.
 - **Ownership.** Explicit moves (`move(x)`), parameter modes (`read`, `write`), views with
   origins and live loans, and implicit cleanup of cleanup-bearing values at
-  the end of their scope (spec O34).
+  the end of their scope (spec O34). A `write` parameter whose type holds a
+  view, directly or in an array, slice, struct field or variant payload, is
+  rejected with `TYPE.0029` (spec O39). A value that may hold a pending
+  `Result`, such as a call result of type `Option<Result<..>>`, is
+  `RESULT.0001` when it is discarded, overwritten or abandoned (spec E31).
 - **Function values.** `fn` values, indirect calls and C callback pointers.
 - **Threads.** Scoped `thread::spawn` and `thread::join`, with a joined
   `Result` bound, passed, returned, propagated or matched later, and
@@ -322,29 +337,18 @@ are the evidence for each item.
 - **Language.** The checker reports `TOOL.0015` for constructs that the
   specification defines and stage 0 does not support yet. The message names
   the construct. Known cases, each with a test in `internal/check`:
-  - iteration over a field or an element of a temporary whose elements
-    need cleanup or hold a `Result` (`for x in g(move(b)).a` where `.a`
-    is `[Buffer; 1]`, `TestIterationDiagnostics`); the temporary itself,
-    such as `for b in g(move(b))`, is supported;
-  - a value whose `Result` obligations stage 0 cannot know, such as the
-    result of a call that returns `Option<Result<..>>`, in three cases:
-    projecting a field or element of a fresh temporary of that kind
-    (`_ = [mk(), mk()][1usize];`, oracle cell `R06-05-indexed-discard`,
-    which allows `RESULT.0001` or `TOOL.0015`); a `return` in a later
-    operand of a call whose earlier operand moves such a value
-    (`TestTryOwnership`); and a store into a field whose pending `Result`
-    became unknown through a `write` borrow of that field
-    (`TestOwnershipUses`);
-  - a `write` parameter whose type holds a view
-    (`internal/check/write_params_test.go`);
+  - a whole value of an array with more than 8,192 elements (TOOL.0015),
+    such as `let b = a;` for `a: [u8; 70000]`, or one returned by value
+    (`internal/check/large_values.go`); the uses through its storage,
+    listed above, are supported;
   - a function value that stands for a function with a caller obligation
     (`@unsafe_call`) or a bare built-in, and a `@noalloc` contract
     inferred for or proved through an indirect call
     (`internal/check/indirect_calls_test.go`);
   - array lengths and enum discriminants that use a layout query or a
     target constant (`sizeof(u32)`, `target::os`);
-  - a constant expression that applies a scalar intrinsic such as
-    `wrapping_add`, or float arithmetic
+  - a constant expression that applies a checked intrinsic such as
+    `checked_add`, or float arithmetic
     (`internal/check/bodies_const_forms_test.go`);
   - intrinsics outside the supported set, such as `atomic_u32`.
 
