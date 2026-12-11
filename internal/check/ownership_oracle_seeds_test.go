@@ -275,5 +275,37 @@ func oracleSeeds() []oracleRow {
 	add("R07-02-unselected-continuation", "binding", "short-circuit", next, flow, "constant-pruned", "G10,O4,I2",
 		uses+"fn tk(p: Pair) -> bool { _ = p.x; return true; } fn f() -> bool { let p = Pair(x: 1u8); return false && tk(move(p)) && tk(move(p)); }")
 	rows[len(rows)-1].vote = "G10: does the end of an unselected operand reach the code a true value would reach (literal reading: OWN.0002; isolated reading: accept)?"
+	// T113, T34: every operand and arm of a required constant uses T29
+	// forms, also one I2 skips (R07-3 k10, k11); evaluation errors only
+	// where evaluation reaches. Q32: one CONST.0003 per failing operation.
+	const g = "fn g() -> usize { return 2usize; } "
+	add("T113-skipped-call-const", "binding", "const-init", next, plain, "constant-pruned", "T29,T34,I19",
+		g+"const N: usize = if true { 2usize } else { g() }; fn f() -> usize { return N; }", "CONST.0002")
+	add("T113-skipped-call-length", "element", "const-length", next, plain, "constant-pruned", "T9,T29,T34,I19",
+		g+"struct S { a: [u8; if true { 2usize } else { g() }] } fn f(s: read S) -> u8 { return s.a[0usize]; }", "CONST.0002")
+	add("T113-skipped-call-match", "binding", "const-init", next, plain, "constant-pruned", "T29,T34,I19",
+		g+"const N: usize = match true { true => 1usize, false => g() }; fn f() -> usize { return N; }", "CONST.0002")
+	add("T113-skipped-call-operand", "binding", "const-init", next, plain, "constant-pruned", "T29,T34,I2",
+		"fn h() -> bool { return true; } const B: bool = false && h(); fn f() -> bool { return B; }", "CONST.0002")
+	add("T113-skipped-call-repeat", "element", "const-length", next, plain, "constant-pruned", "T9,T29,T34",
+		g+"fn f() -> [u8; 2] { return [0u8; if true { 2usize } else { g() }]; }", "CONST.0002")
+	add("T113-skipped-division", "element", "const-length", next, plain, "constant-pruned", "T29,T34,Q5",
+		"const N: usize = if true { 2usize } else { 1usize / 0usize }; struct S { a: [u8; if false { 1usize / 0usize } else { N }] } fn f(s: read S) -> usize { return len(s.a); }")
+	add("T113-one-invalid-operation", "element", "const-length", next, plain, ordinary, "D6,Q32,T29",
+		"const N: usize = 1usize / 0usize; const M: usize = N + 1usize; struct S { a: [u8; N] } fn f(s: read S) -> usize { return M + len(s.a) + len([0u8; N]); }", "CONST.0003")
+	// T113, R06-9, B-11: a nested or element store replaces only its part.
+	add("T113-nested-pending-overwrite", "nested-field", "assignment-rhs", next, result, ordinary, "E4,E5",
+		resultFields+"struct Outer { h: Pair } fn f() -> Outer { var p = Outer(h: Pair(a: None, b: Ok(1))); p.h.b = Ok(2); return move(p); }", "RESULT.0001")
+	add("T113-element-pending-overwrite", "element", "assignment-rhs", next, result, ordinary, "E4,E5",
+		"fn f() -> [Option<Result<u8,u8>>; 2] { var p: [Option<Result<u8,u8>>; 2] = [None, Some(Ok(1))]; p[1usize] = None; return move(p); }", "RESULT.0001")
+	add("T113-nested-exit-keeps-sibling", "nested-field", "assignment-rhs", next, result, ordinary, "E4,E5",
+		resultFields+"struct Outer { h: Pair } fn f() { var p = Outer(h: Pair(a: None, b: Ok(1))); p.h.a = None; }", "RESULT.0001")
+	// T113, I2, S11, T24: only selectable arms and operands decide divergence.
+	add("T113-selected-arm-completes", "binding", "match", "never", plain, "shadowed", "I2,S11,S16,T24",
+		"fn f() -> never { match () { () => {}, _ => { unreachable(); } } }", "FLOW.0001")
+	add("T113-const-skips-never", "binding", "binary-left-to-right", "never", plain, "constant-pruned", "I2,S11,T24,T29",
+		"const D: bool = false; fn stop() -> never { unreachable(); } fn f() -> never { _ = D && stop(); }", "FLOW.0001")
+	add("T113-length-float-selects", "element", "const-length", next, plain, "constant-pruned", "T3,T29,E24,I19",
+		"fn f(x: read [u8; if 2.0f64 > 1.0f64 { 1usize / 0usize } else { 1usize }]) -> usize { return len(x); }", "CONST.0003")
 	return rows
 }

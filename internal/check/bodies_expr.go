@@ -322,9 +322,9 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 		if x == bodyNever {
 			return bodyNever
 		}
-		// I2, T24: a literal can require the never-returning right operand.
+		// I2, T24: a constant can require the never-returning right operand.
 		if y == bodyNever {
-			if value, known := ownershipBool(e.X); known && value == (e.Op == "&&") {
+			if value, known := c.constantBool(e.X); known && value == (e.Op == "&&") {
 				return bodyNever
 			}
 		}

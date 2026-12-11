@@ -1,12 +1,4 @@
 # The known-mismatch list may only shrink. Remove an entry when the cell
 # agrees with the spec. Never add an entry to make a regression pass.
 # Cell ID followed by mismatch kind.
-TestOwnershipOracle/seed/R04-10-length-float rejects-valid
-TestOwnershipOracle/seed/R04-23-constant-cascade wrong-diagnostic
-TestOwnershipOracle/seed/R05-12-const-never rejects-valid
-TestOwnershipOracle/seed/R05-12-unit-never rejects-valid
 TestOwnershipOracle/seed/R06-01-projected-iteration-source rejects-valid
-TestOwnershipOracle/seed/R06-09-element-sibling rejects-valid
-TestOwnershipOracle/seed/R06-09-nested-sibling rejects-valid
-TestOwnershipOracle/seed/R06-15-const-never rejects-valid
-TestOwnershipOracle/seed/R06-15-unit-never rejects-valid

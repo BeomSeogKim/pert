@@ -252,6 +252,7 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		return 0, false
 	}
 	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
+	c.reportConstForms(t.Len, "array length uses a form outside constant expressions")
 	if fail == nil && value.typ != types.Typ[types.Usize] {
 		fail = &lengthFailure{code: "CONST.0002", expr: t.Len}
 	}
@@ -265,6 +266,9 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 // reportDeclConst reports a failed declaration constant at the failing
 // subexpression when it is in the module being checked, else at e.
 func (c *typeChecker) reportDeclConst(fail *lengthFailure, e syntax.Expr, message string) {
+	if !reportedHere(fail, e) {
+		return
+	}
 	sp := bodySpan(fail.expr)
 	if sp.File != c.mod.Src {
 		sp = bodySpan(e)
@@ -454,6 +458,7 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		}
 	} else {
 		v, fail := c.declConst(variant.Discr, types.ByName[backing])
+		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
 		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
 			fail = &lengthFailure{code: "CONST.0002", expr: variant.Discr}
 		}

@@ -1,6 +1,10 @@
 package check
 
 import (
+	"fmt"
+	"strings"
+
+	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
@@ -125,9 +129,9 @@ func (c *ownershipChecker) dischargeResult(subject syntax.Expr, pats []syntax.Pa
 	}
 	// A field whose obligation is known is discharged on its own; its
 	// siblings keep theirs.
-	if part, n, ok := c.fieldPart(subject); ok {
-		if _, known := c.state[part]; known {
-			c.updateResultPart(part, n, status)
+	if root, levels, ok := c.fieldPart(subject); ok && len(levels) > 1 {
+		if _, known := c.state[resultPart{root: root, path: levels[len(levels)-1].path}]; known {
+			c.updateResultPart(root, levels, status)
 			return
 		}
 	}
@@ -227,17 +231,18 @@ func ownershipContains(t types.Type, test func(types.Type) bool, active map[*typ
 	return false
 }
 
-// resultPart keys the Result obligation of one field of a tracked struct
-// owner. The owner's own status stays the obligation of the whole value;
-// a part, while present, refines it for that field. Any change to the
-// whole value through setResult removes its parts, and a join keeps a
-// part only where both edges know it.
+// resultPart keys the Result obligation of one part of a tracked owner:
+// a field or a constant-indexed element, at any depth, as `.h.a` or
+// `[0]` selects it. The owner's own status stays the obligation of the
+// whole value; a part, while present, refines it for that part. Any
+// change to the whole value through setResult removes its parts, and a
+// join keeps a part only where both edges know it.
 type resultPart struct {
-	root  Object
-	field string
+	root Object
+	path string
 }
 
-func (p resultPart) Name() string      { return p.root.Name() + "." + p.field }
+func (p resultPart) Name() string      { return p.root.Name() + p.path }
 func (p resultPart) Span() source.Span { return p.root.Span() }
 
 func (c *ownershipChecker) clearResultParts(root Object) {
@@ -259,71 +264,182 @@ func setPartResult(state ownershipState, part resultPart, status argumentResult)
 	state[part] = ownershipStatus{flags: flags}
 }
 
-// fieldPart returns the part a field destination of a tracked owned
-// struct selects, as `p.a` selects field a of p.
-func (c *ownershipChecker) fieldPart(e syntax.Expr) (resultPart, *types.Named, bool) {
-	sel, ok := ungroupOwnership(e).(*syntax.SelectExpr)
-	if !ok {
-		return resultPart{}, nil, false
-	}
-	if _, ok := ungroupOwnership(sel.X).(*syntax.PathExpr); !ok {
-		return resultPart{}, nil, false
-	}
-	root := c.placeObject(sel.X)
-	n, ok := c.info.Types[sel.X].(*types.Named)
-	if root == nil || c.borrowed[root] || !ok || n.Obj.Kind != types.StructType {
-		return resultPart{}, nil, false
-	}
-	return resultPart{root: root, field: sel.Name.Name}, n, true
+// resultLevel is one part on the way from an owner to a destination,
+// with its type: the owner itself has the empty path.
+type resultLevel struct {
+	path string
+	typ  types.Type
 }
 
-// E4, E5: a struct construction records the obligation of each field
-// it initializes.
+// fieldPart returns the levels from a tracked owner to the part that a
+// destination selects through fields of structs and constant indices of
+// arrays, as `p.h.a` or `p[0]`; the last level is the destination.
+func (c *ownershipChecker) fieldPart(e syntax.Expr) (Object, []resultLevel, bool) {
+	switch x := ungroupOwnership(e).(type) {
+	case *syntax.PathExpr:
+		root := c.placeObject(x)
+		if _, tracked := c.state[root]; !tracked || root == nil || c.borrowed[root] {
+			return nil, nil, false
+		}
+		return root, []resultLevel{{typ: c.info.Types[x]}}, true
+	case *syntax.SelectExpr:
+		n, ok := c.info.Types[x.X].(*types.Named)
+		if !ok || n.Obj.Kind != types.StructType {
+			return nil, nil, false
+		}
+		root, levels, ok := c.fieldPart(x.X)
+		if !ok {
+			return nil, nil, false
+		}
+		return root, append(levels, resultLevel{levels[len(levels)-1].path + "." + x.Name.Name, c.info.Types[x]}), true
+	case *syntax.IndexExpr:
+		a, ok := c.info.Types[x.X].(*types.Array)
+		i, known := constantIndex(x.Index)
+		if !ok || !known || i >= a.Len {
+			return nil, nil, false
+		}
+		root, levels, ok := c.fieldPart(x.X)
+		if !ok {
+			return nil, nil, false
+		}
+		return root, append(levels, resultLevel{fmt.Sprintf("%s[%d]", levels[len(levels)-1].path, i), a.Elem}), true
+	}
+	return nil, nil, false
+}
+
+// constantIndex returns the value of an integer literal index.
+func constantIndex(e syntax.Expr) (uint64, bool) {
+	l, ok := ungroupOwnership(e).(*syntax.Lit)
+	if !ok || l.Kind != "int" {
+		return 0, false
+	}
+	n, _ := lit.Int(l.Text)
+	return n.Uint64(), n.IsUint64()
+}
+
+// resultChildren returns the parts directly inside a value of type t at
+// path: the fields of a struct and the elements of an array.
+func resultChildren(path string, t types.Type) []resultLevel {
+	var children []resultLevel
+	switch t := t.(type) {
+	case *types.Named:
+		if t.Obj.Kind == types.StructType {
+			for _, f := range t.Obj.Fields {
+				children = append(children, resultLevel{path + "." + f.Name, f.Type})
+			}
+		}
+	case *types.Array:
+		for i := range t.Len {
+			children = append(children, resultLevel{fmt.Sprintf("%s[%d]", path, i), t.Elem})
+		}
+	}
+	return children
+}
+
+// E4, E5: a construction records the obligation of each field and
+// element it initializes, at every depth.
 func (c *ownershipChecker) initResultParts(root Object, value syntax.Expr) {
-	call, ok := ungroupOwnership(value).(*syntax.CallExpr)
-	if _, tracked := c.state[root]; !ok || !tracked || len(call.Fields) == 0 {
-		return
-	}
-	if _, ok := c.placeObject(call.Fun).(*TypeObj); !ok {
-		return
-	}
-	for _, init := range call.Fields {
-		setPartResult(c.state, resultPart{root: root, field: init.Name.Name}, c.argumentResult(init.Value))
+	if _, tracked := c.state[root]; tracked {
+		c.initResultPath(root, "", value)
 	}
 }
 
-// E4, E5: storing into a field replaces that field's obligation. The
-// whole value's obligation is the largest of its fields' when every
-// field that can hold a Result is known, and otherwise unknown.
+func (c *ownershipChecker) initResultPath(root Object, path string, value syntax.Expr) {
+	switch v := ungroupOwnership(value).(type) {
+	case *syntax.CallExpr:
+		if _, ok := c.placeObject(v.Fun).(*TypeObj); !ok {
+			return
+		}
+		for _, init := range v.Fields {
+			part := path + "." + init.Name.Name
+			setPartResult(c.state, resultPart{root: root, path: part}, c.argumentResult(init.Value))
+			c.initResultPath(root, part, init.Value)
+		}
+	case *syntax.ArrayExpr:
+		for i, elem := range v.Elems {
+			part := fmt.Sprintf("%s[%d]", path, i)
+			setPartResult(c.state, resultPart{root: root, path: part}, c.argumentResult(elem))
+			c.initResultPath(root, part, elem)
+		}
+	}
+}
+
+// E4, E5: storing into a part replaces that part's obligation. Each
+// enclosing value's obligation is the largest of its parts' when every
+// part that can hold a Result is known, and otherwise unknown.
 func (c *ownershipChecker) storeResultPart(target, value syntax.Expr) bool {
-	part, n, ok := c.fieldPart(target)
-	if !ok {
+	root, levels, ok := c.fieldPart(target)
+	if !ok || len(levels) < 2 {
 		return false
 	}
-	c.updateResultPart(part, n, c.argumentResult(value))
+	c.updateResultPart(root, levels, c.argumentResult(value))
 	return true
 }
 
-// updateResultPart gives one field of a struct owner a new obligation and
-// recomputes the obligation of the whole value from its fields.
-func (c *ownershipChecker) updateResultPart(part resultPart, n *types.Named, status argumentResult) {
-	parts := make(map[resultPart]argumentResult)
+// replacedResult returns the known obligation of the part a destination
+// selects.
+func (c *ownershipChecker) replacedResult(target syntax.Expr) (argumentResult, bool) {
+	root, levels, ok := c.fieldPart(target)
+	if !ok {
+		return 0, false
+	}
+	for i := len(levels) - 1; i >= 1; i-- {
+		state, known := c.state[resultPart{root: root, path: levels[i].path}]
+		if !known {
+			continue
+		}
+		if status := resultFromState(state); status == noArgumentResult || i == len(levels)-1 {
+			// A part without a Result holds none in its own parts.
+			return status, true
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
+// updateResultPart gives one part of an owner a new obligation, drops
+// what was known of the parts inside it and recomputes the obligation of
+// every enclosing value from its parts.
+func (c *ownershipChecker) updateResultPart(root Object, levels []resultLevel, status argumentResult) {
+	parts := make(map[string]argumentResult)
 	for key, state := range c.state {
-		if p, ok := key.(resultPart); ok && p.root == part.root {
-			parts[p] = resultFromState(state)
+		if p, ok := key.(resultPart); ok && p.root == root {
+			parts[p.path] = resultFromState(state)
 		}
 	}
-	parts[part] = status
-	whole := noArgumentResult
-	for _, f := range n.Obj.Fields {
-		status, known := parts[resultPart{root: part.root, field: f.Name}]
-		if !known && ownsResult(f.Type) {
-			status = unknownArgumentResult
+	parts[""] = resultFromState(c.state[root])
+	// A part of a value known to hold no Result holds none either.
+	for _, level := range levels[:len(levels)-1] {
+		if parts[level.path] == noArgumentResult {
+			for _, child := range resultChildren(level.path, level.typ) {
+				if _, known := parts[child.path]; !known {
+					parts[child.path] = noArgumentResult
+				}
+			}
 		}
-		whole = max(whole, status)
 	}
-	c.setResult(part.root, whole)
-	for p, status := range parts {
-		setPartResult(c.state, p, status)
+	target := levels[len(levels)-1].path
+	for path := range parts {
+		if strings.HasPrefix(path, target+".") || strings.HasPrefix(path, target+"[") {
+			delete(parts, path)
+		}
+	}
+	parts[target] = status
+	for i := len(levels) - 2; i >= 0; i-- {
+		whole := noArgumentResult
+		for _, child := range resultChildren(levels[i].path, levels[i].typ) {
+			status, known := parts[child.path]
+			if !known && ownsResult(child.typ) {
+				status = unknownArgumentResult
+			}
+			whole = max(whole, status)
+		}
+		parts[levels[i].path] = whole
+	}
+	whole := parts[""]
+	delete(parts, "")
+	c.setResult(root, whole)
+	for path, status := range parts {
+		setPartResult(c.state, resultPart{root: root, path: path}, status)
 	}
 }

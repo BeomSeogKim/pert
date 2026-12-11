@@ -28,7 +28,7 @@ func TestDeclConstDiagnostics(t *testing.T) {
 		{"length zero divisor", "fn f(x: read [u8; 1 / (2 - 2)]) {}", "CONST.0003"},
 		{"length zero remainder", "fn f(x: read [u8; 1 % 0]) {}", "CONST.0003"},
 		{"length signed operations", "const M: i8 = -128;\nconst Z: i8 = M % -1;\nfn f(x: read [u8; if Z + (~M) - 127 + (M >> 7) + 1 == 0 { 1 } else { 2 }]) {}", ""},
-		{"length signed division overflow", "const M: i8 = -128;\nconst Q: i8 = M / -1;\nfn f(x: read [u8; convert<usize>(Q)]) {}", "CONST.0003"},
+		{"length signed division overflow", "const M: i8 = -128;\nfn f(x: read [u8; convert<usize>(M / -1)]) {}", "CONST.0003"},
 		{"length negation overflow", "const M: i8 = -128;\nfn f(x: read [u8; convert<usize>(-M)]) {}", "CONST.0003"},
 		{"length unsigned negation", "const M: u8 = 1;\nfn f(x: read [u8; convert<usize>(-M)]) {}", "CONST.0002"},
 		{"length unsigned complement", "const M: u8 = 250;\nfn f(x: read [u8; convert<usize>(~M)]) {}", ""},

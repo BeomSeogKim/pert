@@ -15,9 +15,13 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	c.acceptJoinedResult(e.Subject)
 	p := newBodyPatterns(subject)
 	allEnd := len(e.Arms) != 0
+	key := matchKey(c.info, e.Subject)
 	for i, arm := range e.Arms {
 		c.pattern(p, arm.Pats, i == len(e.Arms)-1)
-		if !c.block(arm.Body) {
+		// S11, S12, I2: an arm that an earlier arm shadows for a known
+		// subject is checked but never completes the statement.
+		shadowed := matchShadowed(key, i, func(j int) []syntax.Pattern { return e.Arms[j].Pats })
+		if !c.block(arm.Body) && !shadowed {
 			allEnd = false
 		}
 	}
