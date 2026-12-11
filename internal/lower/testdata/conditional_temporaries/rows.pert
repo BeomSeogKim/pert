@@ -1,0 +1,108 @@
+// O37, E4, E5, E30 (T161): a temporary projected in a conditional operand
+// (an if or match arm, the right operand of &&) is released at the end of
+// its full expression only on a path that made it; a match on a part
+// moved out of an owner discharges that part, and the rest is released. The allocator prints each released
+// Buffer's byte and mark() prints '!'.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+
+struct S { b: Buffer, n: u8 }
+struct N { s: S, m: u8 }
+struct H { b: Buffer, r: Result<u8, u8> }
+fn mks(a: read Allocator, byte: u8) -> S { return S(b: make(a, byte), n: 7u8); }
+fn mkn(a: read Allocator, byte: u8) -> N { return N(s: mks(a, byte), m: 2u8); }
+fn mkarr(a: read Allocator, x: u8, y: u8) -> [Buffer; 2] { return [make(a, x), make(a, y)]; }
+fn mkh(a: read Allocator, byte: u8) -> H { return H(b: make(a, byte), r: Ok(1u8)); }
+
+fn arm_field(a: read Allocator, flag: bool) -> u8 {
+    return if flag { first(mks(a, 65u8).b) } else { 0u8 };
+}
+fn arm_nested(a: read Allocator, k: u8) -> u8 {
+    return match k { 0 => first(mkn(a, 66u8).s.b), _ => 1u8 };
+}
+fn and_element(a: read Allocator, flag: bool) -> u8 {
+    if flag && first(mkarr(a, 67u8, 68u8)[1usize]) == 68u8 { return 1u8; }
+    return 0u8;
+}
+fn arm_loop(a: read Allocator) -> u8 {
+    var n = 0u8;
+    for i in 0u8..3u8 { n += if i == 1u8 { first(mks(a, 69u8).b) } else { 1u8 }; }
+    return n;
+}
+fn arm_copied(a: read Allocator, flag: bool) -> u8 {
+    return if flag { mks(a, 70u8).n } else { 2u8 };
+}
+fn and_copied(a: read Allocator, flag: bool) -> bool {
+    return flag && mks(a, 76u8).n == 7u8;
+}
+fn fail(n: u8) -> Result<u8, u8> { return Err(n); }
+fn arm_try(a: read Allocator, flag: bool) -> Result<u8, u8> {
+    let n = if flag { first(mks(a, 75u8).b) + fail(3u8)? } else { 0u8 };
+    return Ok(n);
+}
+fn rest_param(h: H) { match move(h).r { Ok(_) => {}, Err(_) => {} } }
+fn rest_local(a: read Allocator) {
+    let h = mkh(a, 72u8);
+    match move(h).r { Ok(_) => {}, Err(_) => {} }
+}
+fn rest_bound(a: read Allocator) -> u8 {
+    let h = mkh(a, 73u8);
+    return match move(h).r { Ok(v) => v, Err(_) => 0u8 };
+}
+fn rest_moved_element(a: read Allocator) {
+    let hs = [mkh(a, 74u8)];
+    match move(hs)[0usize].r { Ok(_) => {}, Err(_) => {} }
+}
+fn dynamic_store(i: usize) -> bool {
+    var rs: [Option<Result<u8, u8>>; 3] = [None, None, None];
+    rs[i] = None;
+    return match rs[i] { Some(_) => false, None => true };
+}
+
+fn conditional(a: read Allocator) {
+    if arm_field(a, true) != 65u8 { unreachable(); }
+    mark();
+    if arm_field(a, false) != 0u8 { unreachable(); }
+    mark();
+    if arm_nested(a, 0u8) != 66u8 { unreachable(); }
+    mark();
+    if arm_nested(a, 1u8) != 1u8 { unreachable(); }
+    mark();
+    if and_element(a, true) != 1u8 { unreachable(); }
+    mark();
+    if and_element(a, false) != 0u8 { unreachable(); }
+    mark();
+    if arm_loop(a) != 71u8 { unreachable(); }
+    mark();
+    if arm_copied(a, true) != 7u8 { unreachable(); }
+    mark();
+    if arm_copied(a, false) != 2u8 { unreachable(); }
+    mark();
+    rest_param(mkh(a, 71u8));
+    mark();
+    rest_local(a);
+    mark();
+    if rest_bound(a) != 1u8 { unreachable(); }
+    mark();
+    rest_moved_element(a);
+    mark();
+    if !dynamic_store(2usize) { unreachable(); }
+    mark();
+    match arm_try(a, true) { Ok(_) => { unreachable(); }, Err(e) => { if e != 3u8 { unreachable(); } } }
+    mark();
+    if !and_copied(a, true) { unreachable(); }
+    mark();
+    if and_copied(a, false) { unreachable(); }
+    mark();
+    match arm_try(a, false) { Ok(n) => { if n != 0u8 { unreachable(); } }, Err(_) => { unreachable(); } }
+    mark();
+}

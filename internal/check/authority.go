@@ -137,10 +137,50 @@ func (c *authorityChecker) reprC(d *syntax.StructDecl) {
 	}
 	fields := obj.Named.Obj.Fields
 	for i, f := range d.Fields {
-		if i < len(fields) && !cField(fields[i].Type, map[*types.TypeName]bool{obj.Named.Obj: true}) {
+		if i < len(fields) && !cField(fields[i].Type, map[*types.TypeName]bool{obj.Named.Obj: true}) &&
+			!nestedReprC(fields[i].Type, map[*types.TypeName]bool{obj.Named.Obj: true}) {
 			c.report("TYPE.0011", f.Sp, fmt.Sprintf("field %s of type %s has no C-compatible layout", f.Name.Name, fields[i].Type))
 		}
 	}
+}
+
+// nestedReprC reports a field type that is, through arrays, a nonempty
+// @repr(C) struct whose own declaration, or one nested in it, reports a
+// field without a C layout: that is the one premise (D6, Q2; T161). A
+// cycle of by-value layouts is no such premise.
+func nestedReprC(t types.Type, visited map[*types.TypeName]bool) bool {
+	n, ok := reprCElem(t)
+	if !ok || visited[n.Obj] {
+		return false
+	}
+	visited[n.Obj] = true
+	for _, f := range n.Obj.Fields {
+		if _, nested := reprCElem(f.Type); nested {
+			if nestedReprC(f.Type, visited) {
+				return true
+			}
+		} else if !cField(f.Type, map[*types.TypeName]bool{}) {
+			return true
+		}
+	}
+	return false
+}
+
+// reprCElem returns the nonempty @repr(C) struct a type is, through
+// arrays of positive length.
+func reprCElem(t types.Type) (*types.Named, bool) {
+	for {
+		a, ok := t.(*types.Array)
+		if !ok {
+			break
+		}
+		if a.Len == 0 {
+			return nil, false
+		}
+		t = a.Elem
+	}
+	n, ok := t.(*types.Named)
+	return n, ok && isReprC(n) && len(n.Obj.Fields) > 0
 }
 
 func cField(t types.Type, enclosing map[*types.TypeName]bool) bool {

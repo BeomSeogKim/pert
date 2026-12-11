@@ -139,6 +139,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			}
 			b.current = b.block()
 			b.current.Params = fn.Params
+			b.conditionalFlags()
 			for i, p := range params {
 				if lent[i] != nil {
 					if p.Name.Name != "_" {
@@ -234,6 +235,11 @@ type builder struct {
 	// of its owned arms, the slot recording that an owned arm made its
 	// value (T142).
 	mixedFlags map[syntax.Expr]*ir.Slot
+	// condFlags holds, for each temporary of CleanupPlan.Conditional, the
+	// slot recording that it was made and not yet released (T161).
+	condFlags map[syntax.Expr]*ir.Slot
+	// condValues holds each such temporary's value once a path made it.
+	condValues map[syntax.Expr]*ir.Slot
 	// addrArms holds the conditionals lent as places: their arms yield
 	// addresses (addrOf, O36, B-14, T145).
 	addrArms map[syntax.Expr]bool

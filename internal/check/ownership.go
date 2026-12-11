@@ -93,6 +93,10 @@ type ownershipChecker struct {
 	// their arms, read where they end: a read call argument or a discard
 	// (T142, O36, O37). A mixed one there is released by its flag.
 	mixedOK, mixedInner map[syntax.Expr]bool
+	// matched is the match subject being evaluated; projectedAway maps
+	// the base of a matched projection to it (tempResult, T161).
+	matched       syntax.Expr
+	projectedAway map[syntax.Expr]syntax.Expr
 	// fullTemps are the temporaries with cleanup that a projection read in
 	// place; each ends with its full expression (O37, E4).
 	fullTemps []syntax.Expr
@@ -301,7 +305,7 @@ func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 			return
 		}
 		c.replace(s)
-		if s.Op == "=" && c.storeResultPart(target, s.Value) {
+		if s.Op == "=" && (c.storeResultPart(target, s.Value) || c.storeDynamicPart(target, s.Value)) {
 			return
 		}
 		if ownershipContains(c.info.Types[target], ownershipResultType, make(map[*types.TypeName]bool)) {
@@ -402,7 +406,9 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 	}
 	depth := len(c.fullTemps)
 	c.allowMixed(subject) // T153: a mixed subject lives through the arms
+	c.matched = ungroupOwnership(subject)
 	c.expr(subject, ownershipRead)
+	c.matched = nil
 	if subject == c.fullCond {
 		c.endFull(subject, depth) // O37: a statement subject is a full expression
 	}

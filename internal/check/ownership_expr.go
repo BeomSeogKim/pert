@@ -34,6 +34,14 @@ func (c *ownershipChecker) typedSubject(e syntax.Expr) bool {
 // conditional value to each value-producing arm.
 func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 	if c.state == nil || !c.typed(e) && !c.typedSubject(e) {
+		if call, ok := e.(*syntax.CallExpr); ok && c.state != nil {
+			if local := calledTask(c.info, call); local != nil {
+				// H3, D6, Q2 (T161): a rejected drop or join (THREAD.0002)
+				// still consumes the handle, so the exit does not report
+				// the same premise again.
+				c.joinTask(local, call.Sp)
+			}
+		}
 		return
 	}
 	switch e := e.(type) {
@@ -395,13 +403,13 @@ func (c *ownershipChecker) readPlace(e syntax.Expr) bool {
 	case *syntax.PathExpr:
 		return c.readObject(c.placeObject(e), e.Sp)
 	case *syntax.IndexExpr:
-		moved := c.endProjectedBefore(e.X)
+		moved := c.endProjectedBefore(e, e.X)
 		ready := c.readPlace(e.X)
 		c.endProjectedAfter(e.X, moved)
 		c.expr(e.Index, ownershipRead)
 		return ready && c.state != nil
 	case *syntax.SelectExpr:
-		moved := c.endProjectedBefore(e.X)
+		moved := c.endProjectedBefore(e, e.X)
 		ready := c.readPlace(e.X)
 		c.endProjectedAfter(e.X, moved)
 		return ready
@@ -426,7 +434,17 @@ func (c *ownershipChecker) readObject(obj Object, span source.Span) bool {
 // endProjectedBefore ends the temporary a projection reads (O36, E4),
 // except a move(x) base: its obligation is x's, known only once the move
 // is evaluated, so endProjectedAfter ends it (E31, T148; R13-delta 3).
-func (c *ownershipChecker) endProjectedBefore(base syntax.Expr) bool {
+func (c *ownershipChecker) endProjectedBefore(projection, base syntax.Expr) bool {
+	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved && onChain(c.matched, projection) {
+		// E5, E30 (T161): a match subject handles the part it projects
+		// out of a moved value; only the rest can abandon an obligation
+		// where it ends. A fresh temporary's stays whole (oracle r12
+		// c24/p12).
+		if c.projectedAway == nil {
+			c.projectedAway = make(map[syntax.Expr]syntax.Expr)
+		}
+		c.projectedAway[base] = c.matched
+	}
 	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved {
 		return true
 	}
@@ -437,5 +455,66 @@ func (c *ownershipChecker) endProjectedBefore(base syntax.Expr) bool {
 func (c *ownershipChecker) endProjectedAfter(base syntax.Expr, moved bool) {
 	if moved && c.state != nil {
 		c.endProjectedTemporary(base)
+	}
+}
+
+// tempResult is the obligation a temporary abandons where it ends: a moved
+// value with a part projected out of it abandons only what its other
+// parts can hold (E4, E30, E31; T161).
+func (c *ownershipChecker) tempResult(temp syntax.Expr) argumentResult {
+	if p := c.projectedAway[temp]; p != nil && !c.restOwnsResult(p) {
+		return noArgumentResult
+	}
+	return c.argumentResult(temp)
+}
+
+// onChain reports whether projection is matched or a base it projects
+// from.
+func onChain(matched, projection syntax.Expr) bool {
+	for p := matched; p != nil; {
+		if p == projection {
+			return true
+		}
+		switch x := ungroupOwnership(p).(type) {
+		case *syntax.SelectExpr:
+			p = x.X
+		case *syntax.IndexExpr:
+			p = x.X
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// restOwnsResult reports whether, at some level of the projection chain
+// from matched to its moved base, a part other than the projected one can
+// hold a Result: another field, or another element of an array of more
+// than one.
+func (c *ownershipChecker) restOwnsResult(matched syntax.Expr) bool {
+	for p := matched; ; {
+		switch x := ungroupOwnership(p).(type) {
+		case *syntax.SelectExpr:
+			n, ok := c.info.Types[x.X].(*types.Named)
+			if !ok {
+				return true
+			}
+			for _, f := range n.Obj.Fields {
+				if f.Name != x.Name.Name && ownsResult(f.Type) {
+					return true
+				}
+			}
+			p = x.X
+		case *syntax.IndexExpr:
+			a, ok := c.info.Types[x.X].(*types.Array)
+			if !ok || a.Len > 1 && ownsResult(a.Elem) {
+				return true
+			}
+			p = x.X
+		case *syntax.MoveExpr:
+			return false
+		default:
+			return true
+		}
 	}
 }

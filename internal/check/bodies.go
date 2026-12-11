@@ -70,6 +70,7 @@ type bodyChecker struct {
 	targetControl bool
 	trusted       bool // the body being checked is @trusted (A11)
 	inTest        bool // the body being checked is a @test function (X1)
+	declConstant  bool // a declaration-level constant expression is typed (T34)
 	decl          bool // evaluating a declaration constant (declConst)
 }
 
@@ -118,6 +119,8 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 	case *syntax.ConstDecl:
 		c.result = nil
 		c.trusted, c.inTest = false, false
+		c.declConstant = true
+		defer func() { c.declConstant = false }()
 		if k, ok := c.info.Defs[d.Name].(*Const); ok {
 			start := len(c.diagnostics[c.mod])
 			c.expect(d.Value, k.Type, "TYPE.0001")
@@ -150,6 +153,8 @@ func (c *bodyChecker) requiredLengths() {
 	}
 	slices.SortFunc(lengths, func(a, b *syntax.ArrayType) int { return a.Sp.Start - b.Sp.Start })
 	c.result, c.trusted = nil, false
+	c.declConstant = true
+	defer func() { c.declConstant = false }()
 	for _, a := range lengths {
 		start := len(c.diagnostics[c.mod])
 		c.expect(a.Len, bodySize, "TYPE.0001")

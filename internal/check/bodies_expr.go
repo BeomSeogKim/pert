@@ -98,7 +98,9 @@ func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
 		return invalid
 	}
 	if !returnsResult {
-		c.report("RESULT.0002", e.Sp, "propagation requires an enclosing function returning Result")
+		if !c.declConstant {
+			c.report("RESULT.0002", e.Sp, "propagation requires an enclosing function returning Result")
+		} // else T34, Q2 (T161): CONST.0002 reports the form, the one premise
 		return invalid
 	}
 	if operand == bodyNever {

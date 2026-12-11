@@ -35,6 +35,10 @@ type CleanupPlan struct {
 	// of the conditional releases its value only after one of them made it
 	// (T142, O36, F1, O37). Keys and arms are ungrouped.
 	Mixed map[syntax.Expr][]syntax.Expr
+	// Conditional holds the temporaries read in place in a conditional
+	// operand: each is released at its full expression's end only on a
+	// path that made it (O37, T161).
+	Conditional map[syntax.Expr]bool
 }
 
 func FunctionCleanup(prog *Program, target string, fn *syntax.FnDecl) CleanupPlan {
@@ -179,7 +183,7 @@ func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 	// O37: an exit inside a full expression ends its pending temporaries.
 	for _, temp := range slices.Backward(c.fullTemps) {
 		if !propagation {
-			c.checkCleanupResult(c.argumentResult(temp), at)
+			c.checkCleanupResult(c.tempResult(temp), at)
 		}
 		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp], Value: temp})
 	}
@@ -455,17 +459,20 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 			return // the temporary this projects is the one that ends
 		}
 		if c.conditional > 0 {
-			// The temporary exists on some paths of its full expression
-			// only; ending it there needs a per-path cleanup.
-			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand not supported in stage 0")
-			return
+			// O37 (T161): the temporary exists on the paths of its operand
+			// only; it ends with the full expression, released on the path
+			// that made it (CleanupPlan.Conditional).
+			if c.cleanup.Conditional == nil {
+				c.cleanup.Conditional = make(map[syntax.Expr]bool)
+			}
+			c.cleanup.Conditional[base] = true
 		}
 		if !slices.Contains(c.fullTemps, base) {
 			c.fullTemps = append(c.fullTemps, base)
 		}
 		return
 	}
-	c.checkCleanupResult(c.argumentResult(base), bodySpan(base))
+	c.checkCleanupResult(c.tempResult(base), bodySpan(base))
 }
 
 // MatchEnd keys the edge after a match statement's arms, where the owned
@@ -491,7 +498,7 @@ func (c *ownershipChecker) endFull(node any, depth int) {
 	for i := len(c.fullTemps) - 1; i >= depth; i-- {
 		temp := c.fullTemps[i]
 		if c.state != nil {
-			c.checkCleanupResult(c.argumentResult(temp), bodySpan(temp))
+			c.checkCleanupResult(c.tempResult(temp), bodySpan(temp))
 			c.recordCleanup(FullExpression{node}, Cleanup{Span: bodySpan(temp), Type: c.info.Types[temp], Value: temp})
 		}
 	}

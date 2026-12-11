@@ -52,11 +52,17 @@ func TestR13Delta(t *testing.T) {
 		{"p04 field", mk + "struct S { a: Result<u8, u8>, b: Result<u8, u8> } fn f() { let s = S(a: mk(1u8), b: mk(2u8)); match move(s).a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
 		{"p05 expression", mk + "fn f() -> u8 { let rs = [mk(1u8), mk(2u8)]; return match move(rs)[1usize] { Ok(v) => v, Err(_) => 0u8 }; }", []string{"RESULT.0001"}},
 		{"p06 option elements", mk + "fn f(i: usize) -> u8 { let rs = [Some(mk(1u8)), None]; return match move(rs)[i] { Some(r) => match r { Ok(v) => v, Err(_) => 0u8 }, None => 0u8 }; }", []string{"RESULT.0001"}},
-		// The whole moved value's obligation ends with the subject, also
-		// where the matched part was its only Result, as for a fresh
-		// constructor (pre-existing, conservative).
-		{"single part moved", mk + "struct S { a: Result<u8, u8>, n: u8 } fn f() { let s = S(a: mk(1u8), n: 2u8); match move(s).a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		// Where the matched part of a moved value was its only Result, the
+		// match handles it and the rest abandons nothing (E5, E30; T161).
+		{"single part moved", mk + "struct S { a: Result<u8, u8>, n: u8 } fn f() { let s = S(a: mk(1u8), n: 2u8); match move(s).a { Ok(_) => {}, Err(_) => {} } }", nil},
+		{"single element moved", mk + "fn f() { let rs = [mk(1u8)]; match move(rs)[0usize] { Ok(_) => {}, Err(_) => {} } }", nil},
+		{"nested part moved", mk + "struct S { a: Result<u8, u8>, n: u8 } fn f() { let ss = [S(a: mk(1u8), n: 2u8)]; match move(ss)[0usize].a { Ok(_) => {}, Err(_) => {} } }", nil},
+		{"nested rest pending", mk + "struct S { a: Result<u8, u8>, b: Result<u8, u8> } fn f() { let ss = [S(a: mk(1u8), b: mk(2u8))]; match move(ss)[0usize].a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		{"nested sibling element pending", mk + "struct S { a: Result<u8, u8>, n: u8 } fn f() { let ss = [S(a: mk(1u8), n: 2u8), S(a: mk(2u8), n: 3u8)]; match move(ss)[0usize].a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		// A fresh constructor's obligation ends whole with the subject
+		// (pre-existing, conservative; oracle r12 c24/p12).
 		{"single part literal", mk + "struct S { a: Result<u8, u8>, n: u8 } fn f() { match S(a: mk(1u8), n: 2u8).a { Ok(_) => {}, Err(_) => {} } }", []string{"RESULT.0001"}},
+		{"single part read", mk + "struct S { a: Result<u8, u8>, n: u8 } fn r(x: read Result<u8, u8>) { _ = x; } fn f() { let s = S(a: mk(1u8), n: 2u8); r(move(s).a); }", []string{"RESULT.0001"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

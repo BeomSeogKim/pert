@@ -428,10 +428,19 @@ func (c *typeChecker) enum(d *syntax.EnumDecl, enum *types.TypeName) {
 		}
 	}
 	seen := make(map[string]bool)
+	missing := false
 	for _, variant := range d.Variants {
 		switch {
 		case repr == nil && variant.Discr != nil:
-			c.report("TYPE.0016", variant.Sp, "an explicit discriminant requires @repr with an unsigned integer type")
+			if !missing {
+				// T21, Y8, Q2 (T161): the missing @repr is one premise,
+				// reported once per enum.
+				c.report("TYPE.0016", variant.Sp, "an explicit discriminant requires @repr with an unsigned integer type")
+				missing = true
+			}
+			// T34: a form outside constant expressions is reported
+			// whatever the backing type.
+			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
 		case repr == nil:
 		case variant.Discr == nil:
 			if len(variant.Payload) == 0 {

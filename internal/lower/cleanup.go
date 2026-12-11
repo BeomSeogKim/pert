@@ -22,6 +22,21 @@ func (b *builder) cleanups(edge any) {
 		case site.Task != nil:
 			b.closeTask(site.Task, site.Span)
 			continue
+		case site.Binding == nil && b.condFlags[site.Value] != nil:
+			// O37 (T161): release a temporary of a conditional operand
+			// only after a path that made it, and once.
+			slot, held := b.condFlags[site.Value], b.condValues[site.Value]
+			if held == nil {
+				continue // no path evaluated it
+			}
+			flag := b.emit(ir.Op{Kind: ir.Load, Slot: slot}, boolean, site.Span)
+			b.ifArms(flag, nil, func() *ir.Value {
+				b.temporaries[site.Value] = b.emit(ir.Op{Kind: ir.Load, Slot: held}, held.Type, site.Span)
+				b.release(b.lentValue(site), site.Span)
+				b.setFlag(slot, false, site.Value)
+				return nil
+			}, func() *ir.Value { return nil })
+			continue
 		case site.Binding == nil && b.mixedFlags[ungroup(site.Value)] != nil:
 			// T142, O36, O37: release a conditional's value only on the
 			// paths where an owned arm made it.
@@ -100,4 +115,21 @@ func (b *builder) lentValue(site check.Cleanup) *ir.Value {
 		return value
 	}
 	return b.emit(ir.Op{Kind: ir.LoadAddr, Args: []*ir.Value{value}}, site.Type, site.Span)
+}
+
+// conditionalFlags makes, at function entry, a cleared flag slot for each
+// temporary of a conditional operand (CleanupPlan.Conditional, T161).
+func (b *builder) conditionalFlags() {
+	for _, site := range b.cleanup.Sites {
+		if site.Value == nil || !b.cleanup.Conditional[site.Value] || b.condFlags[site.Value] != nil {
+			continue
+		}
+		if b.condFlags == nil {
+			b.condFlags = make(map[syntax.Expr]*ir.Slot)
+		}
+		slot := &ir.Slot{ID: len(b.fn.Slots), Type: boolean}
+		b.fn.Slots = append(b.fn.Slots, slot)
+		b.condFlags[site.Value] = slot
+		b.setFlag(slot, false, site.Value)
+	}
 }

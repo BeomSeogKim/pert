@@ -453,6 +453,56 @@ func (c *ownershipChecker) storeResultPart(target, value syntax.Expr) bool {
 	return true
 }
 
+// storeDynamicPart records a store through an index that is not a
+// constant: the value goes into some element of the part before that
+// index, so the part holds what it held or the value (E30, E31, S14;
+// T161). It reports false where that part is not tracked.
+func (c *ownershipChecker) storeDynamicPart(target, value syntax.Expr) bool {
+	var prefix syntax.Expr
+	for cur := target; ; {
+		switch x := ungroupOwnership(cur).(type) {
+		case *syntax.IndexExpr:
+			if _, known := constantIndex(x.Index); !known {
+				prefix = x.X
+			}
+			cur = x.X
+			continue
+		case *syntax.SelectExpr:
+			cur = x.X
+			continue
+		}
+		break
+	}
+	if prefix == nil {
+		return false
+	}
+	root, levels, ok := c.fieldPart(prefix)
+	if !ok {
+		return false
+	}
+	old := resultFromState(c.state[root])
+	if len(levels) > 1 {
+		state, known := c.partState(root, levels[len(levels)-1].path)
+		if !known {
+			return false
+		}
+		old = resultFromState(state)
+	}
+	joined := unknownArgumentResult
+	switch written := c.argumentResult(value); {
+	case written == pendingArgumentResult:
+		joined = pendingArgumentResult
+	case written == noArgumentResult && old == noArgumentResult:
+		joined = noArgumentResult
+	}
+	if len(levels) == 1 {
+		c.setResult(root, joined)
+	} else {
+		c.updateResultPart(root, levels, joined)
+	}
+	return true
+}
+
 // replacedResult returns the known obligation of the part a destination
 // selects.
 func (c *ownershipChecker) replacedResult(target syntax.Expr) (argumentResult, bool) {

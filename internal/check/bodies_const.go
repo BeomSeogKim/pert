@@ -596,6 +596,8 @@ func (c *typeChecker) outsideForm(e syntax.Expr) bool {
 		}
 	case *syntax.IndexExpr:
 		return e.Index == nil // T35, O18: a whole-array borrow
+	case *syntax.TryExpr:
+		return true // T29 (T161): propagation is no constant form
 	}
 	return false
 }

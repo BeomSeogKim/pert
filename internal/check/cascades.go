@@ -15,6 +15,14 @@ var cascades = []cascade{
 	// D6, O8, O12: a loan escapes only through the transfer that OWN.0008
 	// rejects, so the escape's only evidence is that failed premise.
 	{outer: "LOAN.0004", inner: "OWN.0008", drop: "LOAN.0004"},
+	// D6, Q2, O7 (T161): a move rejected because a loan of its place is
+	// live leaves the place moved on the next iteration; that state is
+	// the rejected move's consequence.
+	{outer: "LOAN.0007", inner: "OWN.0003", drop: "OWN.0003"},
+	// D6, Q2, O19 (T161): a returned view whose origin ended inside the
+	// returned expression fails the declared origin; the ending is the
+	// same problem.
+	{outer: "LOAN.0006", inner: "LOAN.0007", drop: "LOAN.0007"},
 }
 
 // Cascades removes each occurrence that is the consequence of another
@@ -35,6 +43,19 @@ func Cascades(ds []diag.Occurrence) []diag.Occurrence {
 						drop[j] = true
 					}
 				}
+			}
+		}
+	}
+	// D6, V4 (T161): a stage-0 fence reports a valid program the
+	// implementation cannot build; where an error lies inside the fenced
+	// expression the program is invalid, and that error is its verdict.
+	for i, fence := range ds {
+		if fence.Code != UnsupportedCode {
+			continue
+		}
+		for _, d := range ds {
+			if d.Code != UnsupportedCode && d.Sev == diag.Error && spanContains(fence.Span, d.Span) {
+				drop[i] = true
 			}
 		}
 	}
