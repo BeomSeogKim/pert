@@ -1,0 +1,16 @@
+// G8, I19, V4: a constant whose initializer reads a pinned target constant
+// is evaluated for the target being built (R10-1); on aarch64-apple-darwin.
+const OSM: bool = target::os == target::Os::Macos;
+const LINUX: bool = target::os == target::Os::Linux;
+const WIDTH: u8 = if target::arch == target::Arch::Aarch64 { 64u8 } else { 32u8 };
+const BOTH: bool = OSM && !LINUX;
+const TABLE: [u8; 2] = [if OSM { 7u8 } else { 1u8 }, WIDTH];
+
+@export("p_value") fn value() -> bool { return OSM; }
+@export("p_branch") fn branch() -> u8 { if OSM { return 1u8; } return 2u8; }
+@export("p_completion") fn completion() -> u8 { if OSM { return 3u8; } }
+@export("p_width") fn width() -> u8 { return WIDTH; }
+@export("p_through") fn through() -> bool { return BOTH; }
+@export("p_table") fn table() -> u8 { return TABLE[0usize] + TABLE[1usize]; }
+const DIRECT: [u8; 2] = [if target::os == target::Os::Macos { 5u8 } else { 6u8 }, 1u8];
+@export("p_direct") fn direct() -> u8 { return DIRECT[0usize] * 10u8 + DIRECT[1usize]; }

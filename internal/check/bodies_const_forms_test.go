@@ -209,3 +209,32 @@ func TestConstantBoolsTargetDependent(t *testing.T) {
 		t.Errorf("established %v, want only D=true", got)
 	}
 }
+
+// I19, T9, R10-2: a repeated constant array keeps one element and its
+// count, so check memory does not grow with the declared length; the
+// elements lowering must write out are bounded, with CONST.0004 beyond.
+func TestRepeatedConstants(t *testing.T) {
+	const n = "65537"
+	prog := program(t, map[string]string{"app::a": "const Z: [u8; " + n + "] = [0u8; " + n + "];\nconst W: [u16; 4] = [7u16; 4];\n"})
+	Collect(prog)
+	Resolve(prog)
+	DeclTypes(prog)
+	if ds := Bodies(prog, 64); len(ds) != 0 {
+		t.Fatalf("bodies: %v", ds)
+	}
+	for _, name := range []string{"Z", "W"} {
+		k := prog.Packages[0].Modules[0].Scope.Names[name].(*Const)
+		if k.Value == nil || k.Value.Repeat == 0 || len(k.Value.Elems) != 1 {
+			t.Errorf("%s: want one repeated element, got %+v", name, k.Value)
+		}
+	}
+	for _, tc := range []struct{ src, want string }{
+		{"const B: [u8; 1048577] = [3u8; 1048577];", "CONST.0004@[3u8; 1048577]"},
+		{"const S: [u8; 4] = [3u8; 4];", ""},
+		{"const L: [u8; 4194304] = [0u8; 4194304];", ""}, // zero: one zero initializer
+	} {
+		if got := requiredConstCodes(t, map[string]string{"app::a": tc.src}); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

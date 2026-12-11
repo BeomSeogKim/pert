@@ -53,3 +53,9 @@ fn cell(want: u8) -> View<Bytes> from static {
 	for c in K { for a in c.a { t += convert<u32>(a); } }
 	return t;
 }
+
+// T9, I19 (R10-2): a zero repeat is one zero initializer whatever its
+// length; a small repeat of another value is written out.
+const BIG: [u8; 1000000] = [0u8; 1000000];
+const SEVENS: [u16; 5] = [7u16; 5];
+@export("p_repeat") fn repeated(i: usize) -> u32 { return convert<u32>(BIG[i]) + convert<u32>(SEVENS[4usize]) + (if len(BIG) == 1000000usize { 1u32 } else { 0u32 }); }

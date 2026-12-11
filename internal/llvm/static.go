@@ -27,8 +27,16 @@ func (e *emitter) static(s *ir.Slot) {
 func (e *emitter) constInit(c *ir.StaticValue) string {
 	typ := e.storageType(c.Type)
 	switch {
-	case unit(c.Type):
+	case unit(c.Type), c.Zero && isAggregate(c.Type):
 		return typ + " zeroinitializer"
+	case c.Repeat != 0:
+		// T9: check bounded the elements written out (CONST.0004).
+		elem := e.constInit(c.Elems[0])
+		parts := make([]string, c.Repeat)
+		for i := range parts {
+			parts[i] = elem
+		}
+		return typ + " [" + strings.Join(parts, ", ") + "]"
 	case c.Elems != nil || isAggregate(c.Type):
 		if len(c.Elems) == 0 {
 			return typ + " zeroinitializer"

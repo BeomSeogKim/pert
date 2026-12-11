@@ -27,6 +27,8 @@ type Program struct {
 	// G10: the arms excluded from each declared target's checking, by
 	// target ID; set by SelectTargetArms.
 	excludedArms map[string]targetArms
+	// targetConsts caches TargetConstValue by target ID.
+	targetConsts map[string]map[*Const]*ConstValue
 }
 
 // Package is one package: its unique local name (S20) and its modules in
@@ -90,6 +92,9 @@ type ConstValue struct {
 	Bool    bool     // bool constants
 	Variant *types.Variant
 	Elems   []*ConstValue // array elements; struct fields in declared order
+	// Repeat, when not zero, is an array's length and Elems holds its one
+	// repeated element (T9), never expanded (I19).
+	Repeat  uint64
 	PtrBits int
 }
 

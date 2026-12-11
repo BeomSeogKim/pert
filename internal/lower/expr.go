@@ -201,7 +201,7 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 			// B1, T35: an aggregate constant is read from its static storage.
 			return b.emit(ir.Op{Kind: ir.Load, Slot: slot}, slot.Type, site)
 		}
-		if v := obj.Value; v != nil && v.PtrBits == b.target.PointerBits {
+		if v := b.constValue(obj); v != nil {
 			switch {
 			case v.Variant != nil:
 				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: v.Variant.Index}, v.Type, site)
@@ -633,8 +633,8 @@ func (b *builder) constSlot(k *check.Const) *ir.Slot {
 	if got := b.bindings[k].slot; got != nil {
 		return got
 	}
-	v := k.Value
-	if v == nil || !v.Aggregate() || v.PtrBits != b.target.PointerBits {
+	v := b.constValue(k)
+	if v == nil || !v.Aggregate() {
 		return nil
 	}
 	slot := &ir.Slot{ID: len(b.fn.Slots), Name: k.Module.Path + "::" + k.Name(), Type: v.Type, Static: staticValue(v)}
@@ -644,7 +644,7 @@ func (b *builder) constSlot(k *check.Const) *ir.Slot {
 }
 
 func staticValue(v *check.ConstValue) *ir.StaticValue {
-	s := &ir.StaticValue{Type: v.Type}
+	s := &ir.StaticValue{Type: v.Type, Repeat: v.Repeat, Zero: v.Zero()}
 	switch {
 	case v.Aggregate():
 		s.Elems = make([]*ir.StaticValue, len(v.Elems))
@@ -713,4 +713,14 @@ func (b *builder) storagePlace(e syntax.Expr) bool {
 		return x.Index != nil && array && b.storagePlace(x.X)
 	}
 	return false
+}
+
+// constValue is k's value on the target being lowered: Bodies' value when
+// it was evaluated at this width, else an evaluation with the target's
+// pinned constants and layout (G8, I19).
+func (b *builder) constValue(k *check.Const) *check.ConstValue {
+	if v := k.Value; v != nil && v.PtrBits == b.target.PointerBits {
+		return v
+	}
+	return b.program.TargetConstValue(k, b.target)
 }

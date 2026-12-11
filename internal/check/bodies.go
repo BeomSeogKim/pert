@@ -271,6 +271,11 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		c.loops++
 		c.block(s.Body)
 		c.loops--
+		// S11, S15, I2, G30: a loop whose condition is established true
+		// completes normally only through a break that targets it.
+		if value, known := c.constantBool(s.Cond); known && value && !loopBreaks(s.Body) {
+			return true
+		}
 		return cond == bodyNever
 	case *syntax.SplitStmt:
 		return c.split(s)

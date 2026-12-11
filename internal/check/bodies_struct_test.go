@@ -85,7 +85,10 @@ func TestBodiesSubsetDiagnostics(t *testing.T) {
 		{"break outside a loop", "fn f() { break; }", "FLOW.0002"},
 		{"continue outside a loop", "fn f() { continue; }", "FLOW.0002"},
 		{"while condition", "fn f() { while 1u8 {} }", "TYPE.0001"},
-		{"while completes normally", "fn f() -> u8 { while true { return 1; } }", "FLOW.0001"},
+		// S11, S15, G31 (T128): a loop established true without a break
+		// never completes normally; an unknown condition does.
+		{"while true never completes normally", "fn f() -> u8 { while true { return 1; } }", ""},
+		{"while completes normally", "fn f(c: bool) -> u8 { while c { return 1; } }", "FLOW.0001"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

@@ -1,0 +1,16 @@
+// S11, S15, G30, G31 (R10-3): a loop whose condition is established true
+// completes only through a break that targets it; these return from
+// inside it, on aarch64-apple-darwin.
+const T: bool = true;
+const M: bool = target::os == target::Os::Macos;
+
+@export("p_literal") fn literal(n: u8) -> u8 { var i = 0u8; while true { i += 1u8; if i == n { return i; } } }
+@export("p_named") fn named(n: u8) -> u8 { var i = 0u8; while T { i += 1u8; if i == n { return i * 2u8; } } }
+@export("p_inner") fn inner(n: u8) -> u8 {
+	var i = 0u8;
+	while true {
+		while true { i += 1u8; if i % 3u8 == 0u8 { break; } }
+		if i >= n { return i; }
+	}
+}
+@export("p_target") fn on_target(n: u8) -> u8 { var i = 0u8; while M { i += 1u8; if i == n { return 40u8 + i; } } }

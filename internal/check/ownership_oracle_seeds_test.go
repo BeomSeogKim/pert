@@ -467,5 +467,40 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T126-if-"+tc.name, "binding", "if", "return", plain, "constant-pruned", "S11,I2,G30", tc.src, tc.codes...)
 	}
+	// T128, S11, S13, S15, I2, G30, G31 (R10-3): a while loop whose
+	// condition is established true completes normally only through a
+	// break that targets it.
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"empty", "fn f() -> u8 { while true { } }", nil},
+		{"return-inside", "fn f(flag: bool) -> u8 { while true { if flag { return 1u8; } } }", nil},
+		{"named", "const T: bool = true; fn f(flag: bool) -> u8 { while T { if flag { return 1u8; } } }", nil},
+		{"inner-break", "fn f(flag: bool) -> u8 { while true { while flag { break; } } }", nil},
+		{"inner-for-break", "fn f() -> u8 { while true { for i in 0u8..3u8 { if i == 1u8 { break; } } } }", nil},
+		{"break", "fn f() -> u8 { while true { break; } }", []string{"FLOW.0001"}},
+		{"conditional-break", "fn f(flag: bool) -> u8 { while true { if flag { break; } } }", []string{"FLOW.0001"}},
+		{"arm-break", "fn f(flag: bool) -> u8 { while true { let x = match flag { true => break, false => 1u8 }; _ = x; } }", []string{"FLOW.0001"}},
+		{"unknown", "fn f(flag: bool) -> u8 { while flag { return 1u8; } }", []string{"FLOW.0001"}},
+		{"false", "fn f() -> u8 { while false { return 1u8; } }", []string{"FLOW.0001"}},
+	} {
+		add("T128-while-"+tc.name, "binding", "while-body", "return", plain, "constant-pruned", "S11,S13,S15,I2,G30", tc.src, tc.codes...)
+	}
+	const targetLoop = "const M: bool = target::os == target::Os::Macos; fn f(flag: bool) -> u8 { while M { if flag { return 1u8; } } }"
+	add("T128-while-target-darwin", "binding", "while-body", "return", plain, "target-excluded", "S11,G31", targetLoop)
+	add("T128-while-target-linux", "binding", "while-body", "return", plain, "target-excluded", "S11,G31", targetLoop, "FLOW.0001")
+	rows[len(rows)-1].target = linuxTarget
+	// T128, G8, I19, V4 (R10-1): a target-dependent constant is evaluated
+	// for each declared target; an invalid operation on that target is
+	// CONST.0003 there, and a value lowering cannot keep is TOOL.0015.
+	const overflow = "const W: u8 = if target::os == target::Os::Macos { 255u8 + 1u8 } else { 1u8 }; fn f() -> u8 { return W; }"
+	add("T128-target-const-darwin", "binding", "const-init", next, plain, "target-excluded", "G8,I19",
+		"const OSM: bool = target::os == target::Os::Macos; fn f() -> u8 { if OSM { return 1u8; } }")
+	add("T128-target-const-overflow-darwin", "binding", "const-init", next, plain, "target-excluded", "G8,I19,Q5", overflow, "CONST.0003")
+	add("T128-target-const-overflow-linux", "binding", "const-init", next, plain, "target-excluded", "G8,I19,Q5", overflow)
+	rows[len(rows)-1].target = linuxTarget
+	add("T128-target-const-float", "binding", "const-init", next, plain, "target-excluded", "G8,I19,V4",
+		"const F: f64 = if target::os == target::Os::Macos { 1.0f64 } else { 2.0f64 }; fn f() -> f64 { return F; }", "TOOL.0015")
 	return rows
 }

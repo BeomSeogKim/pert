@@ -6,6 +6,7 @@ import (
 
 	"pert/internal/lit"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 	"pert/internal/types"
 )
 
@@ -124,7 +125,10 @@ func (c *bodyChecker) constValue(k *Const) {
 		case fail.gap && within(fail.expr, e):
 			// V4: a permitted form the stage-0 evaluator lacks.
 			message = gapMessage
-		case fail.code == "CONST.0002" && !fail.outside && aggregateType(k.Type) && within(fail.expr, e):
+		case fail.code == "CONST.0002" && !fail.outside && aggregateType(k.Type) && within(fail.expr, e) &&
+			!c.targetDependent(e, make(map[*Const]bool)):
+			// A target-dependent aggregate is evaluated per target in
+			// lowering (TargetConstValue); any other one lowering cannot keep.
 			// B1, V4: lowering cannot keep an aggregate it cannot evaluate.
 			fail.code, message = UnsupportedCode, "constant "+k.Name()+" of this aggregate form not supported in stage 0"
 		default:
@@ -144,6 +148,13 @@ func (c *bodyChecker) constValue(k *Const) {
 		return // lowering evaluates a float constant
 	}
 	k.Value = c.toConstValue(v, k.Type)
+	if k.Value != nil && k.Value.written() > maxWrittenElements {
+		// I19: lowering writes every element of a repeat that is not
+		// zero; beyond this many the evaluator reaches its limit.
+		k.Value = nil
+		c.report("CONST.0004", bodySpan(e), fmt.Sprintf("constant %s needs more than %d written elements", k.Name(), maxWrittenElements))
+		return
+	}
 	if k.Value == nil && aggregateType(k.Type) {
 		// B1, V4: lowering keeps an aggregate constant only as a value of
 		// the forms toConstValue converts.
@@ -161,6 +172,15 @@ func (c *bodyChecker) toConstValue(v lengthValue, t types.Type) *ConstValue {
 	value := &ConstValue{Type: t, PtrBits: c.ptrBits}
 	switch t := t.(type) {
 	case *types.Array:
+		if v.repeat != nil {
+			// T9, I19: one element and its count, whatever the length.
+			cv := c.toConstValue(*v.repeat, t.Elem)
+			if cv == nil {
+				return nil
+			}
+			value.Elems, value.Repeat = []*ConstValue{cv}, t.Len
+			return value
+		}
 		for i := range t.Len {
 			elem, ok := v.element(i)
 			if !ok {
@@ -875,4 +895,79 @@ func (c *bodyChecker) lengthBits(e *syntax.BinaryExpr, x, y lengthValue) (length
 		}
 	}
 	return c.lengthRange(e, n, x.typ, false)
+}
+
+// TargetConstValue evaluates k for the declared target d, with its pinned
+// constants and layout (G8, I19), for a constant whose value Bodies could
+// not establish target-neutrally. It returns nil when evaluation fails or
+// the value is not one lowering keeps.
+func (prog *Program) TargetConstValue(k *Const, d targetfile.Descriptor) *ConstValue {
+	if prog.targetConsts == nil {
+		prog.targetConsts = make(map[string]map[*Const]*ConstValue)
+	}
+	cache := prog.targetConsts[d.ID]
+	if cache == nil {
+		cache = make(map[*Const]*ConstValue)
+		prog.targetConsts[d.ID] = cache
+	}
+	if v, done := cache[k]; done {
+		return v
+	}
+	c := &bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: d.PointerBits, target: d}
+	c.mod = k.Module
+	var value *ConstValue
+	if k.Type != nil && d.ID != "" {
+		v, fail := c.evalLength(k.Decl.Value, k.Type, map[*Const]bool{k: true})
+		if fail == nil && types.Identical(v.typ, k.Type) && !isFloat(v.typ) {
+			value = c.toConstValue(v, k.Type)
+		}
+	}
+	cache[k] = value
+	return value
+}
+
+// maxWrittenElements bounds the scalar elements lowering writes out for
+// one constant (I19, CONST.0004).
+const maxWrittenElements = 1 << 20
+
+// Zero reports a value whose storage is all zero bytes: lowering writes a
+// zero repeat, of any length, as one zero initializer.
+func (v *ConstValue) Zero() bool {
+	for _, e := range v.Elems {
+		if !e.Zero() {
+			return false
+		}
+	}
+	switch {
+	case v.Variant != nil:
+		return v.Variant.Index == 0
+	case v.Number != nil:
+		return v.Number.Sign() == 0
+	}
+	return !v.Bool
+}
+
+// written counts the scalar elements lowering writes for v, saturating
+// above maxWrittenElements.
+func (v *ConstValue) written() uint64 {
+	if v.Zero() {
+		return 0
+	}
+	if len(v.Elems) == 0 {
+		return 1
+	}
+	var n uint64
+	for _, e := range v.Elems {
+		n += e.written()
+		if n > maxWrittenElements {
+			return n
+		}
+	}
+	if v.Repeat != 0 {
+		if n > maxWrittenElements/v.Repeat+1 {
+			return maxWrittenElements + 1
+		}
+		n *= v.Repeat
+	}
+	return n
 }

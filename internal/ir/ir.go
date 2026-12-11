@@ -56,6 +56,10 @@ type StaticValue struct {
 	Type  types.Type
 	Lit   string
 	Elems []*StaticValue
+	// Repeat, when not zero, is an array's length; Elems holds its one
+	// repeated element. Zero marks a value of all zero bytes.
+	Repeat uint64
+	Zero   bool
 }
 
 // Value is an SSA value: a block parameter or the result of an Op.

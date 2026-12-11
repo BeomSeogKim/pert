@@ -10,6 +10,7 @@ extern uint32_t p_struct(void);
 extern uint32_t p_view(void);
 extern uint32_t p_cell(uint8_t);
 extern uint32_t p_projected(void);
+extern uint32_t p_repeat(size_t);
 
 static int failures;
 
@@ -30,5 +31,6 @@ int main(void) {
 	expect("cell", p_cell(6), 67);
 	expect("cell fallback", p_cell(9), 45);
 	expect("projected", p_projected(), 21 + 22);
+	expect("repeat", p_repeat(999999), 8);
 	return failures != 0;
 }
