@@ -64,15 +64,10 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type, valueRequired boo
 	case *syntax.IfExpr:
 		cond := c.expect(e.Cond, bodyBool, "TYPE.0001")
 		c.noteConstantBool(e.Cond)
-		if c.decl && cond == bodyBool {
-			// G9, G10: declaration typing must establish the type on this
-			// target before the declaration's required constant can be used.
-			if value, known := (&armWalk{c: c}).condition(e.Cond); known {
-				arm := e.Else
-				if value {
-					arm = e.Then
-				}
-				return c.expectInContext(arm, want, "TYPE.0001", valueRequired)
+		if cond == bodyBool {
+			// G10, S12: the selected arm supplies the type used by enclosing expressions.
+			if arm := (&armWalk{c: c}).ifValueArm(e); arm != nil {
+				return c.common([]syntax.Expr{arm}, want, valueRequired)
 			}
 		}
 		result := c.common([]syntax.Expr{e.Then, e.Else}, want, valueRequired)
@@ -630,8 +625,14 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 			return &types.Array{Elem: elem, Len: uint64(len(e.Elems))}
 		}
 	case *syntax.IfExpr:
+		if arm := (&armWalk{c: c}).ifValueArm(e); arm != nil {
+			return c.hint(arm)
+		}
 		return c.firstHint([]syntax.Expr{e.Then, e.Else})
 	case *syntax.MatchExpr:
+		if i := (&armWalk{c: c}).valueArm(e); i >= 0 {
+			return c.hint(e.Arms[i].Value)
+		}
 		for _, arm := range e.Arms {
 			if t := c.hint(arm.Value); t != nil && t != invalid && t != bodyNever {
 				return t
@@ -758,10 +759,10 @@ func (c *bodyChecker) comparedOperandHoldsResult(e syntax.Expr) bool {
 // valueArms returns the arm values of a conditional, leaving out the
 // arms that never yield a value.
 func (c *bodyChecker) valueArms(e syntax.Expr) ([]syntax.Expr, bool) {
-	// G10: target arms are excluded after Bodies, when the target is known.
 	arms, ok := selectedArms(c.info, nil, e)
 	return slices.DeleteFunc(arms, func(arm syntax.Expr) bool {
-		return c.info.Types[arm] == bodyNever
+		t := c.info.Types[arm]
+		return t == nil || t == bodyNever // G10, T24: no value from an excluded or diverging arm.
 	}), ok
 }
 

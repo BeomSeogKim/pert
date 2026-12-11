@@ -244,6 +244,18 @@ func (w *armWalk) condition(cond syntax.Expr) (value, ok bool) {
 	return v.boolean, true
 }
 
+// G10: the selected value arm of an if, or nil if the target excludes neither.
+func (w *armWalk) ifValueArm(e *syntax.IfExpr) syntax.Expr {
+	value, known := w.condition(e.Cond)
+	if !known {
+		return nil
+	}
+	if value {
+		return e.Then
+	}
+	return e.Else
+}
+
 // subject returns the index of the arm that a target-dependent subject
 // selects, or -1 when it selects none (G10).
 func (w *armWalk) subject(subject syntax.Expr, arms [][]syntax.Pattern) int {
@@ -265,6 +277,9 @@ func (w *armWalk) subject(subject syntax.Expr, arms [][]syntax.Pattern) int {
 }
 
 func (w *armWalk) valueArm(e *syntax.MatchExpr) int {
+	if w.c.target.ID == "" {
+		return -1
+	}
 	pats := make([][]syntax.Pattern, len(e.Arms))
 	for i, arm := range e.Arms {
 		pats[i] = arm.Pats
