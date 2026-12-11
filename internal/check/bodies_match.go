@@ -35,10 +35,16 @@ func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type, valueRequi
 	c.noteConstantBool(e.Subject)
 	c.noteConstantKey(e.Subject)
 	p := newBodyPatterns(subject)
+	selected := -1
+	if c.decl && !p.bad {
+		selected = (&armWalk{c: c}).valueArm(e) // G9, G10, S16: check all patterns.
+	}
 	arms := make([]syntax.Expr, 0, len(e.Arms))
 	for i, arm := range e.Arms {
 		c.pattern(p, arm.Pats, i == len(e.Arms)-1)
-		arms = append(arms, arm.Value)
+		if selected < 0 || i == selected {
+			arms = append(arms, arm.Value)
+		}
 	}
 	c.coverage(p, e.Sp)
 	got := c.common(arms, want, valueRequired)

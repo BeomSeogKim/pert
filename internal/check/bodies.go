@@ -20,7 +20,10 @@ import (
 // offset order.
 func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits, target: prog.declarationTarget}
-	c.info.Types = make(map[syntax.Expr]types.Type)
+	// T36: declaration elaboration may have typed enum discriminants.
+	if c.info.Types == nil {
+		c.info.Types = make(map[syntax.Expr]types.Type)
+	}
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
 	c.info.ConstantKeys = make(map[syntax.Expr]string)
 	c.info.atomicSites, c.info.atomicTargetSites = nil, nil

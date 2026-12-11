@@ -233,6 +233,10 @@ func (l layouts) roundUp(n, align uint64) (uint64, bool) {
 // name, and evaluates no operand; its value is a target-specific usize.
 func (c *bodyChecker) layoutExpr(e *syntax.LayoutExpr) types.Type {
 	t := c.annotation(e.Type)
+	if c.decl && c.target.ID != "" && !c.prepareLayout(t, make(map[*types.TypeName]bool)) {
+		c.layoutCycle(e) // I19: a required query re-entered a declaration type.
+		return invalid
+	}
 	_, _, state := Layout(t, c.ptrBits)
 	switch state {
 	case Unknown:

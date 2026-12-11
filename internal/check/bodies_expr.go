@@ -64,6 +64,17 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type, valueRequired boo
 	case *syntax.IfExpr:
 		cond := c.expect(e.Cond, bodyBool, "TYPE.0001")
 		c.noteConstantBool(e.Cond)
+		if c.decl && cond == bodyBool {
+			// G9, G10: declaration typing must establish the type on this
+			// target before the declaration's required constant can be used.
+			if value, known := (&armWalk{c: c}).condition(e.Cond); known {
+				arm := e.Else
+				if value {
+					arm = e.Then
+				}
+				return c.expectInContext(arm, want, "TYPE.0001", valueRequired)
+			}
+		}
 		result := c.common([]syntax.Expr{e.Then, e.Else}, want, valueRequired)
 		if cond == bodyNever {
 			return bodyNever

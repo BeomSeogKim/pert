@@ -33,6 +33,10 @@ fn record_length() -> u32 {
 `
 
 func declarationLayoutPackage(t *testing.T) string {
+	return packageWithDeclarationLayout(t, declarationLayoutSource)
+}
+
+func packageWithDeclarationLayout(t *testing.T, src string) string {
 	t.Helper()
 	tc := fixtureToolchain(t)
 	dir := packageCopy(t, "ok", func(name, text string) string {
@@ -42,7 +46,7 @@ func declarationLayoutPackage(t *testing.T) string {
                 "targets":[{"id":"x86_64-unknown-linux-gnu"},{"id":"aarch64-apple-darwin"}],
                 "products":[{"kind":"static_library","name":"layout","entry":"app::a"}]}`
 		case "src/a.pert":
-			return declarationLayoutSource
+			return src
 		}
 		return text
 	})

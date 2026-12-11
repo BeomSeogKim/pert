@@ -264,6 +264,14 @@ func (w *armWalk) subject(subject syntax.Expr, arms [][]syntax.Pattern) int {
 	return -1
 }
 
+func (w *armWalk) valueArm(e *syntax.MatchExpr) int {
+	pats := make([][]syntax.Pattern, len(e.Arms))
+	for i, arm := range e.Arms {
+		pats[i] = arm.Pats
+	}
+	return w.subject(e.Subject, pats)
+}
+
 // constant reports whether e has only the forms of a constant expression
 // (T29), in every operand and arm, evaluated or not. seen holds the
 // constants already visited; a cycle fails evaluation instead (I19).
@@ -558,11 +566,7 @@ func (w *armWalk) expr(expr syntax.Expr) {
 		}
 	case *syntax.MatchExpr:
 		w.expr(e.Subject)
-		pats := make([][]syntax.Pattern, len(e.Arms))
-		for i, arm := range e.Arms {
-			pats[i] = arm.Pats
-		}
-		selected := w.subject(e.Subject, pats)
+		selected := w.valueArm(e)
 		for i, arm := range e.Arms {
 			w.arm(arm, arm.Sp, bodySpan(arm.Value), selected >= 0 && i != selected, func() { w.expr(arm.Value) })
 		}

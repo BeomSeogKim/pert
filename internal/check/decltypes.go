@@ -517,6 +517,11 @@ func unsignedRepr(a *syntax.Attr) string {
 // T21, T29, I19: a discriminant is a constant of the backing type; a
 // literal, negated or not, outside that type is TYPE.0019.
 func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen map[string]bool) {
+	target := c.declarationTarget
+	width := target.PointerBits
+	if width == 0 {
+		width = 64 // G1: the target-neutral pass uses the v0 width.
+	}
 	e := variant.Discr
 	if u, ok := e.(*syntax.UnaryExpr); ok && u.Op == "-" {
 		e = u.X
@@ -530,8 +535,7 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, suffix))
 			return
 		}
-		// usize is taken as 64 bits wide; every v0 target has 64-bit usize (G1).
-		if !lit.IntFits(value, e != variant.Discr, backing, 64) {
+		if !lit.IntFits(value, e != variant.Discr, backing, width) {
 			c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
 			return
 		}
@@ -539,18 +543,18 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			value = new(big.Int).Neg(value)
 		}
 	} else {
-		// T21, T36: evaluate explicit discriminants in the target-neutral pass.
-		if !c.discriminantOperators(variant.Discr, types.ByName[backing]) {
+		want := types.ByName[backing]
+		if !c.discriminantType(variant.Discr, want, width) {
 			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
 			return
 		}
-		v, fail := c.declConst(variant.Discr, types.ByName[backing], targetfile.Descriptor{})
+		v, fail := c.declConst(variant.Discr, want, target)
 		if fail != nil && fail.premise {
 			c.reportArity(fail.expr) // S26, B4, D6 (T157)
 			return
 		}
 		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
-		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
+		if fail == nil && !types.Identical(v.typ, want) {
 			// T36: a well-typed discriminant of another type.
 			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, v.typ))
 			return
@@ -569,9 +573,12 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 	seen[key] = true
 }
 
-// Q37, T36: type binary operators in a required enum discriminant with
-// ordinary contextual typing, including arms that evaluation skips (T34).
-func (c *typeChecker) discriminantOperators(e syntax.Expr, backing types.Type) bool {
+// T17, T34, T36, G9, G10, Q37: use ordinary contextual typing for a
+// target-dependent discriminant on its target, or for binary operators
+// in any required discriminant. Check arms that G10 does not exclude.
+func (c *typeChecker) discriminantType(e syntax.Expr, backing types.Type, width int) bool {
+	target := c.declarationTarget
+	targetTyped := target.ID != "" && c.targetDependent(e, make(map[*Const]bool))
 	hasBinary := false
 	var references []Object
 	walkConstExpr(e, func(e syntax.Expr) bool {
@@ -583,7 +590,7 @@ func (c *typeChecker) discriminantOperators(e syntax.Expr, backing types.Type) b
 		}
 		return !c.outsideForm(e)
 	})
-	if !hasBinary {
+	if !hasBinary && !targetTyped {
 		return true
 	}
 	// Discriminants are typed during declaration elaboration, so the
@@ -604,7 +611,7 @@ func (c *typeChecker) discriminantOperators(e syntax.Expr, backing types.Type) b
 	if c.info.Types == nil {
 		c.info.Types = make(map[syntax.Expr]types.Type)
 	}
-	b := &bodyChecker{typeChecker: c, ptrBits: 64, decl: true, declConstant: true}
+	b := &bodyChecker{typeChecker: c, ptrBits: width, target: target, decl: true, declConstant: true}
 	start := len(c.diagnostics[c.mod])
 	result := b.expect(e, backing, "TYPE.0001")
 	return result != invalid && len(c.diagnostics[c.mod]) == start
