@@ -83,6 +83,10 @@ names, modules, operators and the attributes of a declaration.
   advises `_` alone.
 - **S18.** Assignment and compound assignment (`+=` and the like) are
   statements, not expressions; there is no `++` or `--`.
+- **S38.** The checker rejects a simple or compound assignment whose
+  resolved destination place has type `Slice<T>`, including `Bytes`,
+  with `TYPE.0028` at the destination (T10, T11, T32, Y13, Y23, O18,
+  O35, I3, I4).
 - **S33.** Where a value is required, the braces of an `if` branch and the
   right side of a `match` arm hold exactly one expression, or one of `return
   [expression]`, `break` or `continue` written without `;` and subject to S11

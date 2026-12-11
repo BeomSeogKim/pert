@@ -129,6 +129,7 @@ contracts of the other chapters.
 | TYPE.0025 | error | M | A named payload binding is unused. | F12, S16 |
 | TYPE.0026 | error | M | Shared-arm alternatives are not variants or disagree on binding names, types or ownership modes. | Y14, Y15 |
 | TYPE.0027 | error | M | A resolved intrinsic has operands outside its declared domain, absent a more specific trigger. | K3, K12, K14 |
+| TYPE.0028 | error | M | The destination of a simple or compound assignment has slice type, including Bytes. | S38, T10, T32, Y23 |
 | FLOW.0001 | error | M | A non-unit function has a normally completing path without a returned value. | S11, S12, S33 |
 | FLOW.0002 | error | M | A break or continue has no enclosing loop in this function. | S15, S33 |
 | FLOW.0003 | error | M | A match fails to cover a possible value or required variant. | S16, S17 |
