@@ -89,13 +89,13 @@ layout.
 - **T17.** `sizeof(T)` and `alignof(T)` require a sized type and `offsetof(T,
   field)` an accessible field of a sized struct; all three are target-specific
   `usize` constants.
-- **T32.** For layout queries, bare `Slice<T>` (including `Bytes`) and `Text`
-  are unsized, `never` has size zero and alignment one, an array even of length
-  zero, struct or enum including `Option` and `Result` is sized exactly when
-  its by-value component types have sized layouts without a by-value recursion
-  cycle and its size and alignment fit the target's `usize`, and every other
-  well-formed v0 type is sized independently of storage reached only through a
-  view or pointer.
+- **T32.** For layout queries, bare `Slice<T>` (including `Bytes`), `Text`
+  and the opaque capability types of A27 are unsized, `never` has size zero
+  and alignment one, an array even of length zero, struct or enum including
+  `Option` and `Result` is sized exactly when its by-value component types
+  have sized layouts without a by-value recursion cycle and its size and
+  alignment fit the target's `usize`, and every other well-formed v0 type is
+  sized independently of storage reached only through a view or pointer.
 - **T18.** A struct is constructed by name with every field given exactly once
   by name, written `Name(field: value, ...)` and `Name()` for a struct without
   fields (Y21, Y22); initializers are evaluated in written order; there are no

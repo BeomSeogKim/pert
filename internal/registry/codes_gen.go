@@ -101,7 +101,7 @@ func init() {
 		{"TYPE.0009", "error", "M", "A borrow, slice, view or sequence projection has an inadmissible source type or lacks the explicit array-to-slice form.", []string{"T11", "T12", "O17", "O18", "B7", "K6"}},
 		{"TYPE.0010", "error", "M", "An index has the wrong type or indexes a non-indexable type, including Text.", []string{"T1", "T13", "T14"}},
 		{"TYPE.0011", "error", "M", "A repr(C) struct contains a field without a C-compatible layout.", []string{"T16", "A19"}},
-		{"TYPE.0012", "error", "M", "A layout query requires a sized type or, for offsetof, a struct with the named direct field.", []string{"T17", "K12"}},
+		{"TYPE.0012", "error", "M", "A layout query requires a sized type or, for offsetof, a struct with the named direct field.", []string{"T17", "T32", "K12"}},
 		{"TYPE.0013", "error", "M", "Struct construction lacks a field.", []string{"T18", "Y21"}},
 		{"TYPE.0014", "error", "M", "Struct construction specifies a field twice.", []string{"T18", "Y21"}},
 		{"TYPE.0015", "error", "M", "A constructor names an undeclared field or uses a constructor form incompatible with its resolved declaration.", []string{"T18", "Y21"}},
