@@ -119,6 +119,18 @@ define zeroext i8 @unit_on_error_fixture() {
   %v = call i8 @"app::threads::joined_on_error"({} zeroinitializer)
   ret i8 %v
 }
+define void @owned_payload_fixture(ptr %allocator) {
+  call void @"app::threads::owned_payload"({} zeroinitializer, ptr %allocator)
+  ret void
+}
+define void @borrowed_payloads_fixture(ptr %allocator) {
+  call void @"app::threads::borrowed_payloads"({} zeroinitializer, ptr %allocator)
+  ret void
+}
+define void @joined_payloads_fixture(ptr %allocator) {
+  call void @"app::threads::joined_payloads"({} zeroinitializer, ptr %allocator)
+  ret void
+}
 define void @trap_fixture() {
   call void @"app::threads::worker_trap"({} zeroinitializer)
   ret void

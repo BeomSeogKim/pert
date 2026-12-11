@@ -381,10 +381,7 @@ are the evidence for each item.
   - `split_write` on a projected array whose elements hold views, such as
     `split_write(write h.v[..], 1usize)`. Even for a plain local array of
     views, passing a split half to `checked_slice` hits the limit.
-  - A worker returning `never`, a worker argument or result containing an
-    enum payload, a worker argument borrowing a `Result` (including a
-    `write Slice<Result<u8, bool>>`), or a worker result containing a nested
-    `Result`.
+  - A worker returning `never`.
 
   In the following cases `pert check` succeeds, and lowering stops
   `pert build` with `build_failed` and `TARGET.0007`.

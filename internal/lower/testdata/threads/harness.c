@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern uint32_t run_fixture(bool early);
@@ -15,12 +16,33 @@ extern uint8_t view_fixture(void);
 extern uint8_t result_fixture(void);
 extern uint32_t joined_fixture(void);
 extern uint8_t unit_on_error_fixture(void);
+extern void owned_payload_fixture(void *allocator);
+extern void borrowed_payloads_fixture(void *allocator);
+extern void joined_payloads_fixture(void *allocator);
 extern void trap_fixture(void);
 extern uint8_t split_control(uint8_t reach);
 
 static pthread_t parent;
 static bool fail_reservation;
 static _Atomic unsigned reservations, arguments, workers, joins;
+static _Atomic unsigned allocations, releases[12];
+
+static void *allocate_payload(void *identity, size_t size) {
+    assert(identity == &allocations && size == 1);
+    atomic_fetch_add(&allocations, 1);
+    return malloc(size);
+}
+
+static void release_payload(void *identity, void *data, size_t size) {
+    assert(identity == &allocations && size == 1);
+    uint8_t byte = *(uint8_t *)data;
+    assert(byte >= 'A' && byte <= 'L');
+    bool in_worker = !pthread_equal(pthread_self(), parent);
+    assert(in_worker == (byte <= 'B' && !fail_reservation));
+    unsigned previous = atomic_fetch_add(&releases[byte - 'A'], 1);
+    assert(previous == (unsigned)(byte <= 'B' && fail_reservation));
+    free(data);
+}
 
 int fixture_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                            void *(*start)(void *), void *arg) {
@@ -84,5 +106,21 @@ int main(int argc, char **argv) {
     assert(joined_fixture() == 4445);
     assert(unit_on_error_fixture() == 6);
     assert(split_control(0) == 6 && split_control(1) == 7);
+
+    struct {
+        void *identity;
+        void *(*allocate)(void *, size_t);
+        void (*release)(void *, void *, size_t);
+    } allocator = { &allocations, allocate_payload, release_payload };
+    owned_payload_fixture(&allocator);
+    fail_reservation = true;
+    owned_payload_fixture(&allocator);
+    fail_reservation = false;
+    borrowed_payloads_fixture(&allocator);
+    joined_payloads_fixture(&allocator);
+    assert(atomic_load(&allocations) == 14);
+    for (unsigned i = 0; i < 12; ++i) {
+        assert(atomic_load(&releases[i]) == (i < 2 ? 2u : 1u));
+    }
     return 0;
 }

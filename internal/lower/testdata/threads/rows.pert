@@ -161,3 +161,117 @@ fn joined_all(t: read Threads) -> u32 {
 	let d = match joined_propagate(t) { Ok(n) => n, Err(_) => 0u8 };
 	return convert<u32>(a) * 1000 + convert<u32>(b) * 100 + convert<u32>(c) * 10 + convert<u32>(d);
 }
+
+enum Payload { Empty, Bytes(u8, Buffer, Buffer) }
+enum PayloadError { Bytes(Buffer) }
+
+fn payload_buffer(a: read Allocator, byte: u8) -> Buffer {
+	return match alloc_bytes(a, 1, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+
+fn consume_payload(p: Payload) {
+	match move(p) {
+		Payload::Empty => {},
+		Payload::Bytes(tag, a, b) => { assert(tag == 1 && a.bytes[0] == 65 && b.bytes[0] == 66); },
+	}
+}
+
+fn owned_payload(t: read Threads, a: read Allocator) {
+	let p = Payload::Bytes(1, payload_buffer(a, 65), payload_buffer(a, 66));
+	thread::spawn(t, consume_payload(move(p))) as _ {} else (_) { consume_payload(move(p)); }
+}
+
+fn inspect_payload(p: read Payload) -> u8 {
+	return match p { Payload::Empty => 0u8, Payload::Bytes(tag, a, b) => tag + a.bytes[0] + b.bytes[0] };
+}
+
+fn inspect_result(r: read Result<Buffer, u8>) -> u8 {
+	return match r { Ok(b) => b.bytes[0], Err(n) => n };
+}
+
+fn inspect_exclusive(r: write Result<Buffer, u8>) -> u8 { return inspect_result(r); }
+fn inspect_slice(rs: write Slice<Result<Buffer, u8>>) -> u8 {
+	return inspect_result(rs[0usize]) + inspect_result(rs[1usize]);
+}
+
+fn borrowed_payloads(t: read Threads, a: read Allocator) {
+	let p = Payload::Bytes(2, payload_buffer(a, 67), payload_buffer(a, 68));
+	thread::spawn(t, inspect_payload(p)) as task {
+		assert(thread::join(move(task)) == 137);
+	} else (_) { unreachable(); }
+	assert(inspect_payload(p) == 137);
+
+	var r: Result<Buffer, u8> = Ok(payload_buffer(a, 69));
+	thread::spawn(t, inspect_result(r)) as task {
+		assert(thread::join(move(task)) == 69);
+	} else (_) { unreachable(); }
+	thread::spawn(t, inspect_exclusive(write r)) as task {
+		assert(thread::join(move(task)) == 69);
+	} else (_) { unreachable(); }
+	match move(r) { Ok(b) => { assert(b.bytes[0] == 69); }, Err(_) => { unreachable(); } }
+
+	var rs: [Result<Buffer, u8>; 2] = [Ok(payload_buffer(a, 70)), Err(2)];
+	thread::spawn(t, inspect_slice(write rs[..])) as task {
+		assert(thread::join(move(task)) == 72);
+	} else (_) { unreachable(); }
+	match rs[0usize] { Ok(b) => { assert(b.bytes[0] == 70); }, Err(_) => { unreachable(); } }
+	match rs[1usize] { Ok(_) => { unreachable(); }, Err(n) => { assert(n == 2); } }
+}
+
+fn produce_payload(a: read Allocator) -> Payload {
+	return Payload::Bytes(3, payload_buffer(a, 71), payload_buffer(a, 72));
+}
+
+fn produce_optional(a: read Allocator, present: bool) -> Option<Result<Buffer, u8>> {
+	return if present { Some(Ok(payload_buffer(a, 73))) } else { None };
+}
+
+fn consume_optional(o: Option<Result<Buffer, u8>>) -> u8 {
+	return match move(o) {
+		Some(r) => match move(r) { Ok(b) => b.bytes[0], Err(n) => n },
+		None => 0u8,
+	};
+}
+
+fn produce_nested(a: read Allocator, outer_ok: bool, inner_ok: bool) -> Result<Result<Buffer, Buffer>, u8> {
+	return if outer_ok {
+		if inner_ok { Ok(Ok(payload_buffer(a, 74))) } else { Ok(Err(payload_buffer(a, 75))) }
+	} else { Err(6) };
+}
+
+fn forward_nested(t: read Threads, a: read Allocator, outer_ok: bool, inner_ok: bool) -> Result<u8, u8> {
+	thread::spawn(t, produce_nested(a, outer_ok, inner_ok)) as task {
+		let inner = thread::join(move(task))?;
+		return Ok(match move(inner) { Ok(b) | Err(b) => b.bytes[0] });
+	} else (_) { unreachable(); }
+}
+
+fn produce_error(a: read Allocator) -> Result<u8, PayloadError> {
+	return Err(PayloadError::Bytes(payload_buffer(a, 76)));
+}
+
+fn forward_error(t: read Threads, a: read Allocator) -> Result<u8, PayloadError> {
+	thread::spawn(t, produce_error(a)) as task { return thread::join(move(task)); }
+	else (_) { unreachable(); }
+}
+
+fn joined_payloads(t: read Threads, a: read Allocator) {
+	thread::spawn(t, produce_payload(a)) as task {
+		match thread::join(move(task)) {
+			Payload::Empty => { unreachable(); },
+			Payload::Bytes(tag, x, y) => { assert(tag == 3 && x.bytes[0] == 71 && y.bytes[0] == 72); },
+		}
+	} else (_) { unreachable(); }
+	for i in 0usize..2usize {
+		thread::spawn(t, produce_optional(a, i == 0)) as task {
+			assert(consume_optional(thread::join(move(task))) == if i == 0 { 73u8 } else { 0u8 });
+		} else (_) { unreachable(); }
+	}
+	assert(match forward_nested(t, a, true, true) { Ok(n) => n, Err(_) => 0u8 } == 74);
+	assert(match forward_nested(t, a, true, false) { Ok(n) => n, Err(_) => 0u8 } == 75);
+	assert(match forward_nested(t, a, false, false) { Ok(_) => 0u8, Err(n) => n } == 6);
+	match forward_error(t, a) {
+		Ok(_) => { unreachable(); },
+		Err(error) => { match move(error) { PayloadError::Bytes(b) => { assert(b.bytes[0] == 76); } } },
+	}
+}

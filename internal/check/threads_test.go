@@ -135,6 +135,164 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 			} } else (_) {} }`, ""},
 		{"worker result handling obligation", `fn w() -> Result<u8, bool> { return Ok(1); }
 			fn f(t: Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, "RESULT.0001"},
+		// H2, H7-H9, T20: transfer and share enum payloads.
+		{"owned enum argument", `
+			enum Message { Idle, Data(u8, bool) }
+			fn w(m: Message) { match move(m) { Message::Idle => {}, Message::Data(_, _) => {} } }
+			fn f(t: read Threads, m: Message) {
+				thread::spawn(t, w(move(m))) as _ {} else (_) { w(move(m)); }
+			}`, ""},
+		{"shared enum argument", `
+			enum Message { Data(u8, bool) }
+			fn w(m: read Message) { match m { Message::Data(_, _) => {} } }
+			fn f(t: read Threads, m: read Message) { thread::spawn(t, w(m)) as _ {} else (_) {} }`, ""},
+		{"shared enum with a confined payload", `
+			enum Message { Idle, Data(u8, Network) }
+			fn w(m: read Message) { _ = m; }
+			fn f(t: read Threads, m: read Message) { thread::spawn(t, w(m)) as _ {} else (_) {} }`, "THREAD.0005"},
+		{"temporary shared enum argument", `
+			enum Message { Data(u8) }
+			fn w(m: read Message) { _ = m; }
+			fn f(t: read Threads) { thread::spawn(t, w(Message::Data(1))) as _ {} else (_) {} }`, "THREAD.0006"},
+		// H9, E4, E30, E31: worker inspection leaves the parent's obligation pending.
+		{"shared Result argument", `
+			fn w(r: read Result<u8, bool>) { match r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads, r: Result<u8, bool>) {
+				thread::spawn(t, w(r)) as _ {} else (_) {}
+				match r { Ok(_) => {}, Err(_) => {} }
+			}`, ""},
+		{"exclusive Result argument", `
+			fn w(r: write Result<u8, bool>) { match r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads) {
+				var r: Result<u8, bool> = Ok(1);
+				thread::spawn(t, w(write r)) as task { thread::join(move(task)); match r { Ok(_) => {}, Err(_) => {} } }
+				else (_) { match r { Ok(_) => {}, Err(_) => {} } }
+			}`, ""},
+		{"exclusive Result slice argument", `
+			fn w(rs: write Slice<Result<u8, bool>>) { match rs[0usize] { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads) {
+				var rs: [Result<u8, bool>; 1] = [Ok(1)];
+				thread::spawn(t, w(write rs[..])) as _ {} else (_) {}
+				match rs[0usize] { Ok(_) => {}, Err(_) => {} }
+			}`, ""},
+		{"parent abandons a shared Result after worker inspection", `
+			fn w(r: read Result<u8, bool>) { match r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads, r: Result<u8, bool>) {
+				thread::spawn(t, w(r)) as task { thread::join(move(task)); } else (_) { match r { Ok(_) => {}, Err(_) => {} } }
+			}`, "RESULT.0001"},
+		{"parent abandons an exclusive Result after worker inspection", `
+			fn w(r: write Result<u8, bool>) { match r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads) {
+				var r: Result<u8, bool> = Ok(1);
+				thread::spawn(t, w(write r)) as _ { return; } else (_) { match r { Ok(_) => {}, Err(_) => {} } }
+			}`, "RESULT.0001"},
+		{"parent abandons a lent Result slice element after worker inspection", `
+			fn w(rs: write Slice<Result<u8, bool>>) { match rs[0usize] { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads) {
+				var rs: [Result<u8, bool>; 1] = [Ok(1)];
+				thread::spawn(t, w(write rs[..])) as task { thread::join(move(task)); }
+				else (_) { match rs[0usize] { Ok(_) => {}, Err(_) => {} } }
+			}`, "RESULT.0001"},
+		{"parent inspects a Result during an exclusive worker loan", `
+			fn w(r: write Result<u8, bool>) { match r { Ok(_) => {}, Err(_) => {} } }
+			fn f(t: read Threads) {
+				var r: Result<u8, bool> = Ok(1);
+				thread::spawn(t, w(write r)) as _ { match r { Ok(_) => {}, Err(_) => {} } }
+				else (_) { match r { Ok(_) => {}, Err(_) => {} } }
+			}`, "LOAN.0010"},
+		// H3, H5, T20, T22, E4, E30, E31: join transfers every owned obligation.
+		{"joined enum is a match subject", `
+			enum Message { Data(u8, bool) }
+			fn w() -> Message { return Message::Data(1, true); }
+			fn f(t: read Threads) -> u8 {
+				thread::spawn(t, w()) as task { return match thread::join(move(task)) { Message::Data(n, _) => n }; }
+				else (_) { return 0; }
+			}`, ""},
+		{"joined optional Result is a call argument", `
+			fn w() -> Option<Result<u8, bool>> { return Some(Ok(1)); }
+			fn consume(o: Option<Result<u8, bool>>) {
+				match move(o) { Some(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } }, None => {} }
+			}
+			fn f(t: read Threads) { thread::spawn(t, w()) as task { consume(thread::join(move(task))); } else (_) {} }`, ""},
+		{"joined nested Result propagates and retains the inner obligation", `
+			fn w() -> Result<Result<u8, bool>, bool> { return Ok(Ok(1)); }
+			fn f(t: read Threads) -> Result<u8, bool> {
+				thread::spawn(t, w()) as task { return thread::join(move(task))?; } else (_) { return Err(false); }
+			}`, ""},
+		{"joined Result with an enum error transfers by return", `
+			enum Error { Data(u8) }
+			fn w() -> Result<u8, Error> { return Err(Error::Data(1)); }
+			fn f(t: read Threads) -> Result<u8, Error> {
+				thread::spawn(t, w()) as task { return thread::join(move(task)); } else (_) { return Ok(0); }
+			}`, ""},
+		{"joined optional Result transfers into another spawn", `
+			fn w() -> Option<Result<u8, bool>> { return Some(Ok(1)); }
+			fn consume(o: Option<Result<u8, bool>>) {
+				match move(o) { Some(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } }, None => {} }
+			}
+			fn f(t: read Threads) {
+				thread::spawn(t, w()) as first {
+					thread::spawn(t, consume(thread::join(move(first)))) as _ {}
+					else (_) { consume(thread::join(move(first))); }
+				} else (_) {}
+			}`, ""},
+		{"joined enum with scalar payloads can be discarded", `
+			enum Message { Data(u8) }
+			fn w() -> Message { return Message::Data(1); }
+			fn f(t: read Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, ""},
+		{"joined payloads in a condition, range bound and index", `
+			enum Bound { At(usize) }
+			fn w() -> Bound { return Bound::At(1); }
+			fn value(b: Bound) -> usize { return match b { Bound::At(n) => n }; }
+			fn f(t: read Threads) -> u8 {
+				thread::spawn(t, w()) as condition {
+					if value(thread::join(move(condition))) == 0 { return 0; }
+				} else (_) { return 0; }
+				thread::spawn(t, w()) as bound {
+					for i in 0usize..value(thread::join(move(bound))) { _ = i; }
+				} else (_) { return 0; }
+				thread::spawn(t, w()) as index {
+					let a = [2u8, 3u8];
+					return a[value(thread::join(move(index)))];
+				} else (_) { return 0; }
+			}`, ""},
+		{"joined enum transfers a nested Result to the parent", `
+			enum Message { Data(Result<u8, bool>) }
+			fn w() -> Message { return Message::Data(Ok(1)); }
+			fn f(t: read Threads) {
+				thread::spawn(t, w()) as task {
+					match thread::join(move(task)) { Message::Data(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } } }
+				} else (_) {}
+			}`, ""},
+		{"discarded joined optional Result remains pending", `
+			fn w() -> Option<Result<u8, bool>> { return None; }
+			fn f(t: read Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, "RESULT.0001"},
+		{"outer match cannot discard a nested joined Result", `
+			fn w() -> Result<u8, Result<u8, bool>> { return Err(Ok(1)); }
+			fn f(t: read Threads) {
+				thread::spawn(t, w()) as task { match thread::join(move(task)) { Ok(_) => {}, Err(_) => {} } } else (_) {}
+			}`, "RESULT.0001"},
+		{"joined enum pending Result cannot be abandoned on propagation", `
+			enum Message { Data(Result<u8, bool>) }
+			fn w() -> Message { return Message::Data(Ok(1)); }
+			fn f(t: read Threads, input: Result<u8, bool>) -> Result<u8, bool> {
+				thread::spawn(t, w()) as task {
+					let joined = thread::join(move(task));
+					let n = move(input)?;
+					match move(joined) { Message::Data(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } } }
+					return Ok(n);
+				} else (_) { return move(input); }
+			}`, "RESULT.0001"},
+		{"overwriting a joined aggregate with a pending Result", `
+			struct Holder { r: Option<Result<u8, bool>> }
+			fn w() -> Option<Result<u8, bool>> { return Some(Ok(1)); }
+			fn f(t: read Threads) {
+				thread::spawn(t, w()) as task {
+					var h = Holder(r: thread::join(move(task)));
+					h.r = None;
+					_ = h;
+				} else (_) {}
+			}`, "RESULT.0001"},
 		// H1, H2, E4: only successful dispatch transfers the obligation.
 		{"worker takes a Result", `
 			fn w(r: Result<u8, bool>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
