@@ -19,6 +19,7 @@ var cascades = []cascade{
 	// live leaves the place moved on the next iteration; that state is
 	// the rejected move's consequence.
 	{outer: "LOAN.0007", inner: "OWN.0003", drop: "OWN.0003"},
+	{outer: "LOAN.0010", inner: "OWN.0003", drop: "OWN.0003"},
 	// D6, Q2, O19 (T161): a returned view whose origin ended inside the
 	// returned expression fails the declared origin; the ending is the
 	// same problem.

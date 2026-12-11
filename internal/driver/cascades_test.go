@@ -43,6 +43,7 @@ func diagnosticCodes(r *result.Result) string {
 // once, under the code D6 designates; independent problems stay reported.
 func TestCascades(t *testing.T) {
 	const take = "fn take(b: Bytes) { _ = b; } "
+	const eatArray = "fn eat(a: [u8; 2]) { _ = a; } "
 	cases := []struct {
 		name string
 		mods map[string]string
@@ -68,6 +69,15 @@ func TestCascades(t *testing.T) {
 		{"borrowed value bound", map[string]string{"a.pert": "fn f(x: read Bytes) { let y = move(x); _ = y; }"}, "OWN.0008"},
 		{"borrowed value wrapped", map[string]string{"a.pert": "fn f(x: read Bytes) -> Option<Bytes> { return Some(x); }"}, "OWN.0008"},
 		{"borrowed payload returned", map[string]string{"a.pert": "fn f(o: read Option<Bytes>) -> Bytes { return match o { Some(p) => p, None => return f(o) }; }"}, "OWN.0008"},
+		// D6, Q2, O7: the rejected move is the premise of the next
+		// iteration's OWN.0003, for traversal loans and worker loans alike.
+		{"move during a traversal loan", map[string]string{
+			"a.pert": eatArray + "fn f() { let a = [1u8, 2u8]; for x in a { eat(move(a)); _ = x; } }",
+		}, "LOAN.0010"},
+		{"move during a worker loan", map[string]string{
+			"a.pert": eatArray + "fn w(a: read [u8; 2]) { _ = a[0usize]; } " +
+				"fn f(t: Threads, c: bool) { let a = [1u8, 2u8]; thread::spawn(t, w(a)) as h { while c { eat(move(a)); } thread::join(move(h)); } else (_) {} }",
+		}, "LOAN.0010"},
 		// TYPE.0001 and RESULT.0001: a match expression whose arm fails to
 		// type still moves its subject, so no pending Result is abandoned.
 		{"failed arm of a Result match", map[string]string{"a.pert": "fn f(r: Result<u8, Buffer>) -> bool { return match move(r) { Ok(b) => b, Err(_) => false }; }"}, "TYPE.0001"},

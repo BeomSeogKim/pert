@@ -22,10 +22,8 @@ func oracleSeeds() []oracleRow {
 	add("R04-02-unit", "binding", "match", next, plain, "shadowed", "S16,Y24",
 		"@export(\"p_unit\") fn f() -> u32 { return match () { () => 1, _ => 2 }; }")
 	for _, edge := range []string{"break", "return", "continue"} {
-		add("R04-03-bare-array-"+edge, "binding", "iteration", edge, view, ordinary, "S14,O13,O21,Q4",
-			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; "+edge+"; } }")
-		rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
-		rows[len(rows)-1].vote = "S14/Q4: does implicit iteration count as a view for LOAN.0001, or use LOAN.0010?"
+		add("R04-03-bare-array-"+edge, "binding", "iteration", edge, view, ordinary, "S14,O13,O21,Q4,VOTE11 Q3",
+			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; "+edge+"; } }", "LOAN.0010")
 		add("R04-03-explicit-view-"+edge, "element", "iteration", edge, view, ordinary, "S14,O18,O21,Q4",
 			"fn f() { var a: [u8; 1] = [1]; for b in a[..] { _ = b; a[0] = 2; "+edge+"; } }", "LOAN.0001")
 	}
@@ -120,10 +118,8 @@ func oracleSeeds() []oracleRow {
 		"app::z":    "pub const N: usize = 1 / 0;",
 		"app::test": "import app::z; fn f(x: read [u8; z::N]) -> usize { return len(x); }",
 	}
-	add("R05-01-conditional-array", "if-place", "iteration", "break", view, ordinary, "S14,O36,O21,Q4",
-		"fn f(flag: bool) { var a = [1u8]; var b = [2u8]; for x in if flag { a } else { b } { _ = x; a[0] = 2; break; } }")
-	rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
-	rows[len(rows)-1].vote = "S14/Q4: exact code for the implicit iteration loan"
+	add("R05-01-conditional-array", "if-place", "iteration", "break", view, ordinary, "S14,O36,O21,Q4,VOTE11 Q3",
+		"fn f(flag: bool) { var a = [1u8]; var b = [2u8]; for x in if flag { a } else { b } { _ = x; a[0] = 2; break; } }", "LOAN.0010")
 	add("R05-01-conditional-view-control", "if-place", "iteration", "break", view, ordinary, "S14,O36,O21,Q4",
 		"fn f(flag: bool) { var a = [1u8]; var b = [2u8]; for x in if flag { a[..] } else { b[..] } { _ = x; a[0] = 2; break; } }", "LOAN.0001")
 	const observe = "fn observe(x: read Option<Result<u8,u8>>) { _ = x; } "
