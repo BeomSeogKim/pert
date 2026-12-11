@@ -71,7 +71,7 @@ result := {
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
 | every | `invalid_invocation` | 2 | invalid arguments, a malformed or ambiguous selector, a malformed plan or lock, or an invalid bench protocol (C25) |
-| every | `missing_prerequisite` | 2 | a pinned input, signature set or SDK that a requested stage of some target needs is absent (J17, G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| every | `missing_prerequisite` | 2 | source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38), a computed digest differs from its pin (J17), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
 | check, build, run, test, bench | `unsupported` | 2 | the checked source uses a construct that this specification defines and this toolchain does not support (TOOL.0015) |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |

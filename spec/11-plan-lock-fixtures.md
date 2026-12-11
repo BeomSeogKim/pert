@@ -154,6 +154,14 @@ lock := {
   depends on it and the command exits with status 2 (X14), while the checks of
   unaffected targets and the unavailable stages are recorded separately (G13,
   G14); none of these commands writes the lock (G6).
+- **J38.** For a package binding path with a valid written form (J3,
+  G25), pin verification (J17) and lock creation (J36) resolve each
+  component below the package directory by exact directory-entry
+  spelling, report `PLAN.0020` when such an entry is absent and
+  `PLAN.0008` when the exact entry is a symbolic link, an intermediate
+  entry other than a directory, or a final entry other than a regular
+  file, and treat either kind of filesystem resolution failure as a
+  missing prerequisite (V4).
 - **J18.** `components` names every component in the manifest of the pinned
   toolchain, `compiler` among them, each with the tree digest (J20) of that
   component; `version` is informational and never selects or accepts a
@@ -219,6 +227,13 @@ lock := {
   in a JSON file or in bytes that a marker cannot quote (Q17), and gives its
   code, its rule ID where one applies and optionally one target, with the
   meanings of J29; reports are not compared, and no fixture code is executed.
+- **J39.** If source acquisition for an attempted rule fixture fails
+  with `PLAN.0022` after validation of its plan and source root
+  (J21–J23), every affected item has `entered: true`, outcome
+  `unavailable` and reason `missing_prerequisite` and keeps that
+  occurrence among its own diagnostics (V20), and the result has
+  `end.complete: false`, with neither a J24 or J25 verdict nor a
+  `RULE.0006` occurrence for that item (Q9, V4).
 
 Marker syntax, in a `.pert` file or a policy file of a negative fixture:
 

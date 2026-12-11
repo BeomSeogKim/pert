@@ -95,6 +95,17 @@ and linking.
   without that target's SDK; missing signature evidence makes the affected
   checking stage unavailable, and a missing native SDK or sysroot independently
   prevents any link that needs it.
+- **G28.** A key naming a target in a binding catalog must be an exact
+  G1 target ID, with an unknown target key invalidating the whole
+  catalog and a signature-validation failure within a successfully
+  decoded catalog making that section's evidence unavailable only
+  for the target it names (G11, G13).
+- **G29.** A target descriptor or binding catalog in JSON form is
+  invalid as a whole if it contains a JSON `null` value at any depth,
+  and a present field giving an operating-system or libc availability
+  version must be a JSON string in the `dotted` form of chapter 11
+  (J7), with omission of an optional signature availability field
+  imposing no additional minimum for that field.
 - **G14.** Per product and target the result records check, object emission,
   link and execution separately, each with its outcome and with the file digest
   of what that stage produced, or an unavailable reason, in its `artifact`

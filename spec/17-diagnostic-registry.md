@@ -47,7 +47,7 @@ contracts of the other chapters.
 | PLAN.0005 | error | J | A field has the wrong JSON type, spelling, range or permitted value. | G4, J1, J7, J11, J14, X28 |
 | PLAN.0006 | error | N | The plan or lock schema version is unsupported. | J2 |
 | PLAN.0007 | error | J | A list repeats a target, path, product name, feature or benchmark ID that must be unique. | G4, J3, J6, J8, J13 |
-| PLAN.0008 | error | J | An input path violates its root, component, kind or spelling constraints. | G5, G7, G25, J3 |
+| PLAN.0008 | error | J | An input path violates its written form, allowed root, component or kind constraints. | G5, G7, G25, J3, J38 |
 | PLAN.0009 | error | J | A dependency name differs from its package name or one resolved name and directory do not identify each other uniquely. | S20, G7, J4 |
 | PLAN.0010 | error | J | Package dependencies contain a cycle. | G7, J4 |
 | PLAN.0011 | error | J | A dependency does not support a requested root target. | G1, J5 |
@@ -59,7 +59,7 @@ contracts of the other chapters.
 | PLAN.0017 | error | J | A benchmark names no qualifying benchmark function of the root package. | C18, J13 |
 | PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16 |
 | PLAN.0019 | error | J | A pinned toolchain manifest or dependency tree enumerates incompatible components. | G7, J18, J19 |
-| PLAN.0020 | error | N | A required pinned input is missing locally. | G6, J17 |
+| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38 |
 | PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17 |
 | PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained. | G5, J3, P1 |
 | PLAN.0023 | error | J | A fixture plan uses a prohibited key, incompatible package, target, grant of inputs or toolchain. | G5, J22, J23 |
