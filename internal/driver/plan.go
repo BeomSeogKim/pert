@@ -101,14 +101,20 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		return outcome, nil, nil, ds
 	}
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
-	files, err := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
-	if err != nil {
-		c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
-		return "missing_prerequisite", nil, nil, declaredInputError(err)
-	}
+	files, inputErrs := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
 	ruleSetID, err := policyDigest(c.fs, c.plan, c.lockDigest)
+	// J21, J36, V4: a malformed fixture plan invalidates resolution.
+	var fixturePlanErr *ruleFixturePlanError
+	if errors.As(err, &fixturePlanErr) {
+		findings := append(fixturePlanErr.diagnostics, declaredInputErrors(inputErrs...)...)
+		return "invalid_invocation", nil, nil, findings
+	}
+	if len(inputErrs) != 0 {
+		c.ruleSetID = ruleSetID
+		return "missing_prerequisite", nil, nil, declaredInputErrors(inputErrs...)
+	}
 	if err != nil {
-		return "missing_prerequisite", nil, nil, declaredInputError(err)
+		return "missing_prerequisite", nil, nil, declaredInputErrors(err)
 	}
 	if writeLock {
 		if outcome, ds := c.writeLock(candidate); len(ds) != 0 {

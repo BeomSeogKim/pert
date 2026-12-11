@@ -250,8 +250,8 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	verified, pins := c.verifyLock(lock)
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
 	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
-	var inputErr error
-	c.inputHash, inputErr = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
+	var inputErrs []error
+	c.inputHash, inputErrs = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	if len(verified) == 0 && len(pins) != 0 {
 		return "missing_prerequisite", pins // V13: no later target stage was reached.
@@ -283,9 +283,10 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	}
 	c.complete = loaded && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
 		(len(policies) == 0 || c.policy != nil) && fixturesComplete
-	if inputErr != nil && !c.inputErrorReported(inputErr, ds) {
+	inputErrs = slices.DeleteFunc(inputErrs, func(err error) bool { return c.inputErrorReported(err, ds) })
+	if len(inputErrs) != 0 {
 		c.complete = false
-		return "missing_prerequisite", append(ds, declaredInputError(inputErr)...)
+		return "missing_prerequisite", append(ds, declaredInputErrors(inputErrs...)...)
 	}
 	if len(c.missingPins) != 0 || c.missingSource || c.missingFixtureSource {
 		return "missing_prerequisite", ds
@@ -448,8 +449,12 @@ func inputCode(err error, missing string) string {
 	return missing
 }
 
-func declaredInputError(err error) []diag.Occurrence {
-	return inputError(inputCode(err, "PLAN.0022"), "missing_prerequisite", "Cannot read a declared input: "+err.Error()+".")
+func declaredInputErrors(errs ...error) []diag.Occurrence {
+	var ds []diag.Occurrence
+	for _, err := range errs {
+		ds = append(ds, inputError(inputCode(err, "PLAN.0022"), "missing_prerequisite", "Cannot read a declared input: "+err.Error()+".")...)
+	}
+	return ds
 }
 
 func unreadableSource(d diag.Occurrence) bool {

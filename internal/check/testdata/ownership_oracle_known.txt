@@ -33,6 +33,3 @@ TestOwnershipOracle/seed/R06-11-shadowed-char rejects-valid
 TestOwnershipOracle/seed/R06-11-shadowed-unit rejects-valid
 TestOwnershipOracle/seed/R06-15-const-never rejects-valid
 TestOwnershipOracle/seed/R06-15-unit-never rejects-valid
-TestOwnershipOracleDriverSeeds/R06-12-two-missing-inputs wrong-diagnostic
-TestOwnershipOracleDriverSeeds/R06-13-malformed-fixture-plan accepts-invalid
-TestOwnershipOracleDriverSeeds/R06-14-ordinary-source-path accepts-invalid

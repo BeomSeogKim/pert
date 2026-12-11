@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -93,6 +94,45 @@ func TestMissingDeclaredInputWithSourceError(t *testing.T) {
 	t.Run("source-input-error", func(t *testing.T) { assertMissing(t, "PLAN.0022") })
 }
 
+// J12, V4, V6, D6: a policy read occurrence cannot hide a missing test input.
+func TestMissingDeclaredInputWithMissingPolicy(t *testing.T) {
+	fixtureToolchain(t)
+	dir := t.TempDir()
+	makeRuleFixture(t, dir, ".", "fn f() {}\n")
+	writeFile(t, filepath.Join(dir, "build.plan.json"),
+		strings.TrimSuffix(fixturePlan, "}")+`,"policy":["policy.rules"],"tests":{"inputs":["data.txt"]}}`)
+	policy := filepath.Join(dir, "policy.rules")
+	data := filepath.Join(dir, "data.txt")
+	writeFile(t, policy, "schema 1.0;\n")
+	writeFile(t, data, "test data")
+	if r := Plan(dir, []string{"--write-lock"}); r.Outcome != "resolved" {
+		t.Fatalf("valid plan: %s %v", r.Outcome, r.Diagnostics)
+	}
+	for _, name := range []string{policy, data} {
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertMissing := func(t *testing.T, paths ...string) {
+		t.Helper()
+		r := Check(dir)
+		if r.Outcome != "missing_prerequisite" || r.End.Complete || len(r.Diagnostics) != len(paths) {
+			t.Fatalf("check: %s, end %+v, diagnostics %v", r.Outcome, r.End, r.Diagnostics)
+		}
+		for _, path := range paths {
+			if !slices.ContainsFunc(r.Diagnostics, func(d diag.Occurrence) bool {
+				return d.Code == "PLAN.0022" && strings.Contains(d.Msg, path)
+			}) {
+				t.Errorf("missing diagnostic for %s: %v", path, r.Diagnostics)
+			}
+		}
+	}
+	t.Run("both-missing", func(t *testing.T) { assertMissing(t, "policy.rules", "data.txt") })
+	writeFile(t, policy, "schema 1.0;\n")
+	t.Run("only-data-missing", func(t *testing.T) { assertMissing(t, "data.txt") })
+}
+
 // J36: a failed resolution cannot create or replace the lock.
 func TestPlanDoesNotWriteLockOnMissingDeclaredInput(t *testing.T) {
 	fixtureToolchain(t)
@@ -112,6 +152,116 @@ func TestPlanDoesNotWriteLockOnMissingDeclaredInput(t *testing.T) {
 				prior == "existing" && (err != nil || string(got) != "previous lock bytes") {
 				t.Fatalf("failed resolution changed %s lock: %q, %v", prior, got, err)
 			}
+		})
+	}
+}
+
+// J21, J36, P18, V7: a malformed rule-fixture plan prevents resolution.
+func TestPlanDoesNotWriteLockOnMalformedRuleFixturePlan(t *testing.T) {
+	fixtureToolchain(t)
+	for _, tc := range []struct {
+		name        string
+		hasLock     bool
+		missingData bool
+	}{
+		{name: "absent"},
+		{name: "existing", hasLock: true},
+		{name: "missing-data", hasLock: true, missingData: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := copyPolicyPackage(t)
+			lock := filepath.Join(dir, "build.lock.json")
+			var previous []byte
+			if !tc.hasLock {
+				if err := os.Remove(lock); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var err error
+				previous, err = os.ReadFile(lock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				previous = append(previous, '\n')
+				writeFile(t, lock, string(previous))
+			}
+			const path = "fixtures/hot-pass/build.plan.json"
+			writeFile(t, filepath.Join(dir, path), "{\n")
+			if tc.missingData {
+				ownerPlan := filepath.Join(dir, "build.plan.json")
+				data, err := os.ReadFile(ownerPlan)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, ownerPlan, strings.TrimSuffix(strings.TrimSpace(string(data)), "}")+
+					`,"tests":{"inputs":["data.txt"]}}`)
+			}
+			r := Plan(dir, []string{"--write-lock"})
+			if r.Outcome != "invalid_invocation" || r.End.Complete || !slices.ContainsFunc(r.Diagnostics, func(d diag.Occurrence) bool {
+				span, ok := d.Span.(diag.Span)
+				return d.Code == "PLAN.0001" && ok && span.Path == "app/"+path
+			}) {
+				t.Errorf("plan: %s, end %+v, diagnostics %v", r.Outcome, r.End, r.Diagnostics)
+			}
+			if tc.missingData && !slices.ContainsFunc(r.Diagnostics, func(d diag.Occurrence) bool {
+				return d.Code == "PLAN.0022" && strings.Contains(d.Msg, "data.txt")
+			}) {
+				t.Errorf("missing data diagnostic: %v", r.Diagnostics)
+			}
+			got, err := os.ReadFile(lock)
+			if !tc.hasLock && !errors.Is(err, os.ErrNotExist) ||
+				tc.hasLock && (err != nil || !bytes.Equal(got, previous)) {
+				t.Errorf("failed resolution changed the lock: %v", err)
+			}
+		})
+	}
+}
+
+// G25, J20, V6, V23: an invalid source path cannot be published or hashed.
+func TestOrdinarySourceRejectsInvalidDiscoveredPath(t *testing.T) {
+	fixtureToolchain(t)
+	for _, path := range []string{"first\tsecond.pert", "first\u0085second/sample.pert"} {
+		t.Run(path, func(t *testing.T) {
+			dir := t.TempDir()
+			makeRuleFixture(t, dir, ".", "fn f() {}\n")
+			if r := Plan(dir, []string{"--write-lock"}); r.Outcome != "resolved" {
+				t.Fatalf("valid plan: %s %v", r.Outcome, r.Diagnostics)
+			}
+			lock := filepath.Join(dir, "build.lock.json")
+			previous, err := os.ReadFile(lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.Join(dir, "src", path)
+			if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, name, "fn f() {}\n")
+			t.Run("plan", func(t *testing.T) {
+				assertInputDiagnostic(t, Plan(dir, nil), "PLAN.0008")
+			})
+			t.Run("plan-write-lock", func(t *testing.T) {
+				if err := os.Remove(lock); err != nil {
+					t.Fatal(err)
+				}
+				assertInputDiagnostic(t, Plan(dir, []string{"--write-lock"}), "PLAN.0008")
+				if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("failed resolution created a lock: %v", err)
+				}
+			})
+			writeFile(t, lock, string(previous))
+			t.Run("check", func(t *testing.T) {
+				r := Check(dir)
+				if r.Outcome != "violated" || len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "NAME.0011" {
+					t.Errorf("check: %s, diagnostics %v", r.Outcome, r.Diagnostics)
+				}
+				if _, ok := r.InputHash.(diag.Unavailable); !ok {
+					t.Errorf("input hash is available: %v", r.InputHash)
+				}
+				if _, ok := r.PlanID.(diag.Unavailable); !ok {
+					t.Errorf("plan ID is available: %v", r.PlanID)
+				}
+			})
 		})
 	}
 }

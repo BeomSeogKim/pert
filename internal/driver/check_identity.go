@@ -16,16 +16,16 @@ import (
 
 // V6, J20: this check slice resolves only the root package. Hash the source
 // tree before module-name filtering, and use owner paths for fixture trees.
-func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (string, error) {
-	files, err := inputFiles(fsys, p, planDigest, lockDigest)
-	if err != nil {
-		return "", err
+func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (string, []error) {
+	files, errs := inputFiles(fsys, p, planDigest, lockDigest)
+	if len(errs) != 0 {
+		return "", errs
 	}
 	return plan.TreeDigest(files), nil
 }
 
 // inputFiles maps the logical path of every V6 input file to its digest.
-func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[string]string, error) {
+func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[string]string, []error) {
 	prefix := p.Package + "/"
 	files := map[string]string{
 		prefix + "build.plan.json": planDigest,
@@ -35,24 +35,36 @@ func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[st
 	for _, b := range p.Benchmarks {
 		paths = append(paths, b.Fixture)
 	}
-	if err := addFileDigests(fsys, files, prefix, paths); err != nil {
-		return nil, err
+	// D6: a failed read must not hide other independent inputs.
+	var errs []error
+	unreadable := make(map[string]bool)
+	for _, path := range paths {
+		if unreadable[path] {
+			continue
+		}
+		if err := addFileDigest(fsys, files, prefix, path); err != nil {
+			unreadable[path] = true
+			errs = append(errs, err)
+		}
 	}
 	if err := addTreeDigests(fsys, files, prefix, p.SourceRoot, ".pert"); err != nil {
-		return nil, err
+		errs = append(errs, err)
 	}
 	for _, rule := range slices.Sorted(maps.Keys(p.Fixtures)) {
 		f := p.Fixtures[rule]
 		for _, dir := range []string{f.Pass, f.Fail} {
 			if err := addTreeDigests(fsys, files, prefix, dir, ""); err != nil {
-				return nil, err
+				errs = append(errs, err)
 			}
 		}
 	}
 	for _, f := range p.CompileFixtures {
 		if err := addTreeDigests(fsys, files, prefix, f.Path, ""); err != nil {
-			return nil, err
+			errs = append(errs, err)
 		}
+	}
+	if len(errs) != 0 {
+		return nil, errs
 	}
 	return files, nil
 }
@@ -118,6 +130,14 @@ func policyDigest(fsys fs.FS, p *plan.Plan, lockDigest string) (string, error) {
 	return plan.FileDigest([]byte(record.String())), nil
 }
 
+type ruleFixturePlanError struct {
+	diagnostics []diag.Occurrence
+}
+
+func (e *ruleFixturePlanError) Error() string {
+	return e.diagnostics[0].Msg
+}
+
 func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]string) (string, error) {
 	fixture, err := fs.Sub(fsys, dir)
 	if err != nil {
@@ -128,9 +148,11 @@ func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]st
 	if err != nil {
 		return "", fmt.Errorf("fixture %q: %w", dir, err)
 	}
-	p, ds := plan.Parse(&source.File{Path: name, Bytes: b})
+	// J21: diagnose the plan at its owner-relative path even though the
+	// isolated fixture digest uses the path relative to the fixture.
+	p, ds := plan.Parse(&source.File{Path: prefix + dir + "/build.plan.json", Bytes: b})
 	if len(ds) != 0 {
-		return "", nil
+		return "", &ruleFixturePlanError{diagnostics: ds}
 	}
 	files := map[string]string{name: plan.FileDigest(b)}
 	if err := addTreeDigests(fixture, files, prefix, p.SourceRoot, ".pert"); err != nil {
@@ -147,16 +169,23 @@ func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]st
 
 func addFileDigests(fsys fs.FS, files map[string]string, prefix string, paths []string) error {
 	for _, path := range paths {
-		logical := prefix + path
-		if _, ok := files[logical]; ok {
-			continue
-		}
-		b, err := fs.ReadFile(fsys, path)
-		if err != nil {
+		if err := addFileDigest(fsys, files, prefix, path); err != nil {
 			return err
 		}
-		files[logical] = plan.FileDigest(b)
 	}
+	return nil
+}
+
+func addFileDigest(fsys fs.FS, files map[string]string, prefix, path string) error {
+	logical := prefix + path
+	if _, ok := files[logical]; ok {
+		return nil
+	}
+	b, err := fs.ReadFile(fsys, path)
+	if err != nil {
+		return err
+	}
+	files[logical] = plan.FileDigest(b)
 	return nil
 }
 
@@ -171,11 +200,11 @@ func addTreeDigests(fsys fs.FS, files map[string]string, prefix, root, suffix st
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, suffix) {
 			return nil
 		}
-		// G25, J21: fixture trees include files whose names were not in the plan.
-		if suffix == "" && !plan.ValidPath(path) {
+		// G25, J20: a discovered path must be valid before it enters a digest.
+		if !plan.ValidPath(path) {
 			return &fs.PathError{Op: "validate", Path: path, Err: inputfs.ErrPath}
 		}
-		return addFileDigests(fsys, files, prefix, []string{path})
+		return addFileDigest(fsys, files, prefix, path)
 	})
 }
 
@@ -183,10 +212,16 @@ func addTreeDigests(fsys fs.FS, files map[string]string, prefix, root, suffix st
 // reports this path and failure. A rule fixture keeps its own occurrences.
 func (c *checkRun) inputErrorReported(err error, ds []diag.Occurrence) bool {
 	var pathErr *fs.PathError
-	if !errors.As(err, &pathErr) || pathErr.Op == "validate" {
+	if !errors.As(err, &pathErr) {
 		return false
 	}
 	logical := c.plan.Package + "/" + pathErr.Path
+	if pathErr.Op == "validate" {
+		moduleMsg := fmt.Sprintf("%q is not a module:", logical)
+		return slices.ContainsFunc(ds, func(d diag.Occurrence) bool {
+			return d.Code == "NAME.0011" && strings.HasPrefix(d.Msg, moduleMsg)
+		})
+	}
 	code := inputCode(err, "PLAN.0022")
 	sourceMsg := fmt.Sprintf("%q cannot be read: %v", logical, err)
 	policyMsg := "Cannot read policy file " + logical + "."
