@@ -1,0 +1,37 @@
+// S14, O22, O23, O34 (T129): an iterated array temporary is released once,
+// whole, when the for statement ends by any exit, elements in reverse
+// index order; continue keeps it, and body locals go first.
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+fn three(a: read Allocator, base: u8) -> [Buffer; 3] { return [make(a, base), make(a, base + 1u8), make(a, base + 2u8)]; }
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+fn fail(n: u8) -> Result<u8, u8> { return Err(n); }
+
+fn fall(a: read Allocator) { var n = 0usize; for b in three(a, 65u8) { n += len(b.bytes); } assert(n == 3usize); }
+fn stop(a: read Allocator) { var n = 0u8; for b in three(a, 68u8) { n += first(b) - 67u8; if n == 3u8 { break; } } }
+fn skip(a: read Allocator) {
+    for b in three(a, 71u8) {
+        if first(b) == 71u8 { continue; }
+        let x = make(a, 120u8);
+        _ = x;
+    }
+}
+fn early(a: read Allocator) -> u8 { for b in three(a, 74u8) { if first(b) == 75u8 { return 1u8; } } return 0u8; }
+fn propagate(a: read Allocator) -> Result<u8, u8> { for b in three(a, 77u8) { if first(b) == 78u8 { _ = fail(first(b))?; } } return Ok(0u8); }
+fn local_then_break(a: read Allocator) {
+    for b in three(a, 80u8) {
+        let y = make(a, 121u8);
+        _ = y;
+        if first(b) == 81u8 { break; }
+    }
+}
+
+fn loops(a: read Allocator) {
+    fall(a);
+    stop(a);
+    skip(a);
+    assert(early(a) == 1u8);
+    match propagate(a) { Ok(_) => { unreachable(); }, Err(n) => { assert(n == 78u8); } }
+    local_then_break(a);
+}

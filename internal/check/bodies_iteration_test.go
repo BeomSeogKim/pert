@@ -82,7 +82,8 @@ func TestIterationDiagnostics(t *testing.T) {
 		{"projected constant array", "struct P { a: [u8; 2] } const K: P = P(a: [1, 2]); fn f() { for x in K.a { _ = x; } }", ""},
 		{"call result projection that does not copy", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", "TOOL.0015"},
 		{"call result projection that copies", "struct P { a: [u8; 1] } fn g() -> P { return P(a: [1]); } fn f() { for x in g().a { _ = x; } }", ""},
-		{"temporary that does not copy", "fn g(b: Buffer) -> [Buffer; 1] { return [move(b)]; } fn f(b: Buffer) { for x in g(move(b)) { _ = x; } }", "TOOL.0015"},
+		// T129: a direct temporary is an owner of the for statement.
+		{"temporary that does not copy", "fn g(b: Buffer) -> [Buffer; 1] { return [move(b)]; } fn f(b: Buffer) { for x in g(move(b)) { _ = x; } }", ""},
 		{"validate_utf8 source", "fn f(t: read Text) { _ = validate_utf8(t); }", "TYPE.0001"},
 		{"validate_utf8 result", "fn f(s: read Bytes) -> Option<View<Bytes> from s> { return validate_utf8(s); }", "TYPE.0001"},
 		{"equal_text operand", "fn f(s: read Bytes) -> bool { return equal_text(s, \"a\"); }", "TYPE.0001"},

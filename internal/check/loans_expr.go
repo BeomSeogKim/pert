@@ -287,8 +287,18 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 		}
 	} else {
 		part := loanIndexPart(e.Index)
+		var rootSlot loanSlot = -1
+		if root := c.splitRoot(e.X); root != nil {
+			// O15, O20: an element of a split half is an element of the
+			// array split, at an index the half does not fix.
+			rootSlot = c.objectSlot(root)
+			event.uses = append(event.uses, rootSlot)
+		}
 		event.value = func(in loanState) loanRefs {
 			refs := loanProject(in[base], part)
+			if rootSlot >= 0 {
+				maps.Copy(refs, loanProject(in[rootSlot], "*"))
+			}
 			if _, view := c.info.Types[e.X].(*types.View); view {
 				refs = loanViewElement(in[base], part, c.info.Types[e])
 			}
@@ -692,4 +702,12 @@ func loanPointerOrigins(refs loanRefs) loanRefs {
 		}
 	}
 	return out
+}
+
+// splitRoot returns the local array that a split_write name in e splits.
+func (c *loanWalk) splitRoot(e syntax.Expr) Object {
+	if path, ok := ungroupOwnership(e).(*syntax.PathExpr); ok {
+		return c.splitRoots[c.object(path)]
+	}
+	return nil
 }

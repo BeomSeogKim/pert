@@ -21,8 +21,10 @@ func (c *bodyChecker) split(s *syntax.SplitStmt) bool {
 		c.report("TYPE.0001", bodySpan(s.Place), "split_write requires a writable slice")
 		seq = invalid
 	}
-	if writeHoldsView(seq) {
-		seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views")
+	if writeHoldsView(seq) && !splitViewsTracked(c.info, s) {
+		// The loan walker follows views stored through a split half into
+		// a whole local array, used only element-wise (O15, O20).
+		seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views outside element access of a local array")
 	}
 	c.setLocal(s.A, seq)
 	c.setLocal(s.B, seq)
@@ -253,4 +255,106 @@ func unsupportedThreadComponent(t types.Type, allowResult bool, active map[*type
 		}
 	}
 	return ""
+}
+
+// splitViewsTracked reports a split_write of a whole local var array whose
+// names are used in the body only as `name[i]` or `len(name)`: the loan
+// walker keeps the views stored through them as the array's elements and
+// reads them back from it (O15, O20, O21).
+func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
+	place := s.Place
+	if wholeArrayPlace(place) {
+		place = ungroupOwnership(place).(*syntax.IndexExpr).X
+	}
+	path, ok := ungroupOwnership(place).(*syntax.PathExpr)
+	if !ok {
+		return false
+	}
+	if local, ok := info.Uses[path.Path.Segs[len(path.Path.Segs)-1]].(*Local); !ok || !local.Var {
+		return false
+	}
+	names := map[Object]bool{}
+	for _, id := range []*syntax.Ident{s.A, s.B} {
+		if obj := info.Defs[id]; obj != nil {
+			names[obj] = true
+		}
+	}
+	isName := func(e syntax.Expr) bool {
+		p, ok := ungroupOwnership(e).(*syntax.PathExpr)
+		return ok && names[info.Uses[p.Path.Segs[len(p.Path.Segs)-1]]]
+	}
+	tracked := true
+	var expr func(e syntax.Expr)
+	expr = func(e syntax.Expr) {
+		walkConstExpr(e, func(x syntax.Expr) bool {
+			switch x := x.(type) {
+			case *syntax.IndexExpr:
+				if x.Index != nil && isName(x.X) {
+					expr(x.Index)
+					return false
+				}
+			case *syntax.CallExpr:
+				if b, ok := info.Uses[lengthCallee(x)].(*Builtin); ok && b.Ident == "len" && len(x.Args) == 1 && isName(x.Args[0].X) {
+					return false
+				}
+			case *syntax.PathExpr:
+				if isName(x) {
+					tracked = false
+				}
+			}
+			return tracked
+		})
+	}
+	var block func(b *syntax.Block)
+	var stmt func(st syntax.Stmt)
+	block = func(b *syntax.Block) {
+		if b != nil {
+			for _, st := range b.Stmts {
+				stmt(st)
+			}
+		}
+	}
+	stmt = func(st syntax.Stmt) {
+		switch st := st.(type) {
+		case *syntax.Block:
+			block(st)
+		case *syntax.LetStmt:
+			expr(st.Value)
+		case *syntax.DiscardStmt:
+			expr(st.Value)
+		case *syntax.ExprStmt:
+			expr(st.X)
+		case *syntax.ReturnStmt:
+			expr(st.Value)
+		case *syntax.AssignStmt:
+			expr(st.Target)
+			expr(st.Value)
+		case *syntax.IfStmt:
+			expr(st.Cond)
+			block(st.Then)
+			stmt(st.Else)
+		case *syntax.WhileStmt:
+			expr(st.Cond)
+			block(st.Body)
+		case *syntax.ForStmt:
+			expr(st.Iter)
+			expr(st.End)
+			block(st.Body)
+		case *syntax.MatchStmt:
+			expr(st.Subject)
+			for _, arm := range st.Arms {
+				block(arm.Body)
+			}
+		case *syntax.SplitStmt:
+			expr(st.Place)
+			expr(st.Index)
+			block(st.Body)
+			block(st.Else)
+		case nil, *syntax.BreakStmt, *syntax.ContinueStmt:
+		default:
+			tracked = false // a statement this walk does not read
+		}
+	}
+	block(s.Body)
+	return tracked
 }

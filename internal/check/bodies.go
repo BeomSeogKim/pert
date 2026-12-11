@@ -348,17 +348,13 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	case *types.Array:
 		// S14, Y23: a bare array place is traversed under a shared loan of
 		// its storage, as `a[..]` would lend it; a temporary is spilled and
-		// traversed in place, its elements lent to the loop variable.
-		switch {
-		case IterBorrows(c.info, s.Iter):
-			elem = t.Elem
-		case !bodyCopies(t.Elem) && (HasCleanup(t.Elem) || ownsResult(t.Elem)):
-			// A temporary whose elements need cleanup or hold a Result
-			// would need releasing at every loop exit; stage 0 lends a
-			// temporary only when its end releases nothing.
-			c.unsupported(s.Sp, "iteration over an array temporary whose elements need cleanup or hold a Result")
-		default:
-			elem = t.Elem
+		// traversed in place, its elements lent to the loop variable, and
+		// released when the statement ends (the ownership walker's owner).
+		elem = t.Elem
+		if projectedTemporary(c.info, s.Iter) && (HasCleanup(t.Elem) || ownsResult(t.Elem)) {
+			// The rest of the temporary that the projection leaves would
+			// need its own release and obligations at the statement end.
+			c.unsupported(s.Sp, "iteration over a projection of a temporary whose elements need cleanup or hold a Result")
 		}
 	default:
 		if iter != invalid && iter != bodyNever {
@@ -605,4 +601,14 @@ func bodySpan(e syntax.Expr) source.Span {
 		return e.Sp
 	}
 	return source.Span{}
+}
+
+// projectedTemporary reports a field or element projection of a value that
+// is not a place: the traversed array is part of a larger temporary.
+func projectedTemporary(info *Info, e syntax.Expr) bool {
+	switch e := ungroupOwnership(e).(type) {
+	case *syntax.SelectExpr, *syntax.IndexExpr:
+		return !IterBorrows(info, e)
+	}
+	return false
 }

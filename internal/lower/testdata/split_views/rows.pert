@@ -1,0 +1,26 @@
+// O15, O20 (T129): views stored through split_write halves are the split
+// array's elements, read back through the array and through a half.
+@export("p_store") fn store(at: usize) -> u64 {
+	let a = [1u8, 2u8];
+	let b = [30u8];
+	let c = [40u8, 50u8, 60u8];
+	var vs = [a[..], a[..], a[..]];
+	split_write(write vs[..], at) as left, right {
+		left[0usize] = b[..];
+		right[len(right) - 1usize] = c[..];
+	} else {
+		return 999u64;
+	}
+	return convert<u64>(vs[0usize][0usize]) * 100 + convert<u64>(vs[2usize][2usize]) + convert<u64>(len(vs[1usize]));
+}
+@export("p_read_back") fn read_back() -> u64 {
+	let a = [1u8];
+	let d = [7u8, 8u8];
+	var vs = [a[..], a[..]];
+	split_write(write vs[..], 1usize) as left, right {
+		right[0usize] = d[..];
+		let w = right[0usize];
+		return convert<u64>(w[1usize]) + convert<u64>(len(left));
+	} else {}
+	return 0u64;
+}

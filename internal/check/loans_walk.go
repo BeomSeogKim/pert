@@ -13,19 +13,22 @@ import (
 
 type loanWalk struct {
 	*loanContracts
-	contract loanContract
-	result   types.Type
-	origin   Object
-	objects  map[Object]loanSlot
-	nextSlot loanSlot
-	events   []loanEvent
-	tails    []int
-	locals   []Object
-	returned source.Span // the call whose value a return statement takes
-	loop     *loanLoop
-	tasks    []loanSlot
-	ds       []diag.Occurrence
-	reported map[struct {
+	// splitRoots maps each split_write name to the local array it splits
+	// (O15): views stored through it are that array's elements.
+	splitRoots map[Object]Object
+	contract   loanContract
+	result     types.Type
+	origin     Object
+	objects    map[Object]loanSlot
+	nextSlot   loanSlot
+	events     []loanEvent
+	tails      []int
+	locals     []Object
+	returned   source.Span // the call whose value a return statement takes
+	loop       *loanLoop
+	tasks      []loanSlot
+	ds         []diag.Occurrence
+	reported   map[struct {
 		code string
 		span source.Span
 	}]bool
@@ -289,7 +292,21 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
 		places: func(in loanState) loanRefs { return loanPlace(in[place]) },
 	}
-	if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
+	if root, parts := c.splitPath(s.Target); root != nil && s.Op == "=" {
+		// O15, O20: a store through a split half adds its views to the
+		// array split, at any element (a weak update).
+		slot, prefix := c.objectSlot(root), strings.Join(parts, "/")
+		store.def = slot
+		store.uses = append(store.uses, slot)
+		store.value = func(in loanState) loanRefs {
+			refs := maps.Clone(in[slot])
+			if refs == nil {
+				refs = make(loanRefs)
+			}
+			maps.Copy(refs, loanWrap(in[value], prefix))
+			return refs
+		}
+	} else if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
 		slot, prefix := c.objectSlot(root), strings.Join(fields, "/")+"/"
 		store.def = slot
 		store.uses = append(store.uses, slot)
@@ -306,6 +323,26 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		}
 	}
 	c.emit(store)
+}
+
+// splitPath returns the array that a destination through a split_write
+// name stores into and the path components that select the destination
+// within one of its elements ("*" for the element).
+func (c *loanWalk) splitPath(e syntax.Expr) (Object, []string) {
+	var parts []string
+	for {
+		switch x := ungroupOwnership(e).(type) {
+		case *syntax.SelectExpr:
+			parts = append([]string{x.Name.Name}, parts...)
+			e = x.X
+			continue
+		case *syntax.IndexExpr:
+			if root := c.splitRoot(x.X); root != nil && x.Index != nil {
+				return root, append([]string{"*"}, parts...)
+			}
+		}
+		return nil, nil
+	}
 }
 
 // fieldPath returns the root object of a projected destination, the path

@@ -558,6 +558,18 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	if entry == nil {
 		return
 	}
+	// S14, O22, O34, E4: a traversed array temporary is an owner of the
+	// for statement: break and continue leave it to the statement's end,
+	// return and ? release it with the other owners.
+	depth := len(c.owners)
+	if t, ok := c.info.Types[s.Iter].(*types.Array); ok && s.End == nil && !IterBorrows(c.info, s.Iter) &&
+		t.Len > 0 && (HasCleanup(t) || ownsResult(t)) {
+		c.owners = append(c.owners, cleanupOwner{typ: t, value: s.Iter})
+		defer func() {
+			c.releaseOwners(s, scopeEnd(s.Sp), depth)
+			c.owners = c.owners[:depth]
+		}()
+	}
 
 	outer, wasSolving := c.loop, c.solvingLoop
 	head := entry

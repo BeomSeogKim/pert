@@ -18,6 +18,18 @@ func (c *loanWalk) split(s *syntax.SplitStmt) {
 	}
 	base := c.expr(place, true)
 	c.expr(s.Index, false)
+	if root, ok := c.object(place).(*Local); ok {
+		// O15, O20: a split of a whole local array; its halves' element
+		// views are the array's (assignField, index).
+		if c.splitRoots == nil {
+			c.splitRoots = make(map[Object]Object)
+		}
+		for _, id := range []*syntax.Ident{s.A, s.B} {
+			if obj, ok := c.info.Defs[id].(*Local); ok {
+				c.splitRoots[obj] = root
+			}
+		}
+	}
 	failure := c.tails
 	if owner := (ownershipChecker{info: c.info}); owner.mutable(s.Place) {
 		backing := func(in loanState) loanRefs { return loanBacking(in[base]) }

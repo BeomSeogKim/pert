@@ -469,11 +469,14 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 		b.countedPlaces(s, zero, length, func(index *ir.Value) *ir.Value {
 			return b.emit(ir.Op{Kind: ir.ElemAddr, Args: []*ir.Value{view, index}}, &types.RawPtr{Elem: elem}, s.Binding.Sp)
 		})
-		return
+	} else {
+		b.counted(s, zero, length, func(index *ir.Value) *ir.Value {
+			return b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, elem, s.Binding.Sp)
+		})
 	}
-	b.counted(s, zero, length, func(index *ir.Value) *ir.Value {
-		return b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, elem, s.Binding.Sp)
-	})
+	// S14, O22, O23: the traversed temporary ends with the statement, after
+	// the loop's fall-through and break edges join.
+	b.cleanups(s)
 }
 
 // I1, S14: evaluate both bounds once, left to right; the loop variable

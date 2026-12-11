@@ -83,6 +83,10 @@ type cleanupOwner struct {
 	obj  Object
 	typ  types.Type
 	task *syntax.SpawnStmt
+	// value is an unnamed owner: the array temporary a for statement
+	// traverses (S14), initialized until the statement ends; its elements
+	// are only lent, so it is never moved.
+	value syntax.Expr
 }
 
 // E4, E5: an owner is tracked to its scope exit when it needs O34
@@ -117,6 +121,15 @@ func (c *ownershipChecker) releaseOwners(node any, at source.Span, depth int) {
 		return
 	}
 	for _, owner := range slices.Backward(c.owners[depth:]) {
+		if owner.value != nil {
+			// O22, O23, E4, E5: the whole temporary, elements in reverse
+			// index order; a pending Result in it is abandoned.
+			if _, propagation := node.(*syntax.TryExpr); !propagation {
+				c.checkCleanupResult(c.argumentResult(owner.value), at)
+			}
+			c.recordCleanup(node, Cleanup{Span: at, Type: owner.typ, Value: owner.value})
+			continue
+		}
 		status := c.state[owner.obj]
 		if owner.task != nil {
 			if owner.obj == nil || status.flags&ownershipInitialized != 0 {
@@ -235,7 +248,7 @@ func (p CleanupPlan) IgnoredPattern(pat syntax.Pattern) []Cleanup {
 func (c *ownershipChecker) join(at, leftAt, rightAt source.Span, a, b ownershipState) ownershipState {
 	if !c.solvingLoop && a != nil && b != nil {
 		for _, owner := range c.owners {
-			if owner.task != nil || !HasCleanup(owner.typ) {
+			if owner.task != nil || owner.value != nil || !HasCleanup(owner.typ) {
 				continue
 			}
 			left, right := a[owner.obj].flags, b[owner.obj].flags
@@ -270,7 +283,7 @@ func (c *ownershipChecker) checkLoopHead(at, body source.Span, entry, head owner
 	}
 	for _, owner := range c.owners {
 		const mask = ownershipInitialized | ownershipMoved
-		if owner.task != nil || !HasCleanup(owner.typ) {
+		if owner.task != nil || owner.value != nil || !HasCleanup(owner.typ) {
 			continue
 		}
 		if start := entry[owner.obj].flags & mask; start != mask && head[owner.obj].flags&mask == mask {

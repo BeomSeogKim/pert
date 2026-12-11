@@ -502,5 +502,46 @@ func oracleSeeds() []oracleRow {
 	rows[len(rows)-1].target = linuxTarget
 	add("T128-target-const-float", "binding", "const-init", next, plain, "target-excluded", "G8,I19,V4",
 		"const F: f64 = if target::os == target::Os::Macos { 1.0f64 } else { 2.0f64 }; fn f() -> f64 { return F; }", "TOOL.0015")
+	// T129, S14, O22, O23, O34, E4, E5, E30: an iterated array temporary is
+	// one owner of the for statement, released on every exit that leaves
+	// the statement and not on continue; its elements are only lent, so a
+	// pending Result in it is abandoned (a borrowed match discharges nothing).
+	const bufs = "fn make(a: read Allocator) -> Buffer { return match alloc_bytes(a, 1usize, 0u8) { Ok(b) => move(b), Err(_) => unreachable() }; } fn three(a: read Allocator) -> [Buffer; 3] { return [make(a), make(a), make(a)]; } fn fail(n: usize) -> Result<usize, usize> { return Err(n); } struct Pair { b: Buffer, n: u8 } fn pairs(a: read Allocator) -> [Pair; 2] { return [Pair(b: make(a), n: 1u8), Pair(b: make(a), n: 2u8)]; } "
+	for _, tc := range []struct {
+		name, edge, src string
+		codes           []string
+	}{
+		{"fall-through", next, "fn f(a: read Allocator) -> usize { var n = 0usize; for b in three(a) { n += len(b.bytes); } return n; }", nil},
+		{"break", "break", "fn f(a: read Allocator) -> usize { var n = 0usize; for b in three(a) { n += len(b.bytes); if n == 2usize { break; } } return n; }", nil},
+		{"continue", "continue", "fn f(a: read Allocator) -> usize { var n = 0usize; for b in three(a) { if len(b.bytes) == 1usize { continue; } n += 1usize; } return n; }", nil},
+		{"return", "return", "fn f(a: read Allocator) -> usize { for b in three(a) { if len(b.bytes) == 1usize { return 7usize; } } return 0usize; }", nil},
+		{"propagate", "propagate", "fn f(a: read Allocator) -> Result<usize, usize> { var n = 0usize; for b in three(a) { n += fail(len(b.bytes))?; } return Ok(n); }", nil},
+		{"struct-elements", next, "fn f(a: read Allocator) -> u8 { var n = 0u8; for p in pairs(a) { n += p.n; } return n; }", nil},
+		{"move-item", next, "fn f(a: read Allocator) { for b in three(a) { drop(move(b)); } }", []string{"OWN.0008"}},
+	} {
+		add("T129-temporary-buffers-"+tc.name, "fresh-temporary", "iteration", tc.edge, "cleanup", ordinary, "S14,O22,O23,O34", bufs+tc.src, tc.codes...)
+	}
+	const results = "fn rs() -> [Result<u8, u8>; 2] { return [Ok(1u8), Err(2u8)]; } "
+	add("T129-temporary-results-abandoned", "fresh-temporary", "iteration", next, result, ordinary, "S14,E4,E5",
+		results+"fn f() -> u8 { var n = 0u8; for r in rs() { n += 1u8; } return n; }", "RESULT.0001")
+	add("T129-temporary-results-borrowed-match", "fresh-temporary", "iteration", next, result, ordinary, "S14,E4,E30",
+		results+"fn f() -> u8 { var n = 0u8; for r in rs() { match r { Ok(x) => { n += x; }, Err(_) => {} } } return n; }", "RESULT.0001")
+	// T129, O15, O20, O21: views stored through a split half are the
+	// backing array's elements; their origins stay checked after the split
+	// and when read back through a half.
+	const split = "fn f(flag: bool) -> u8 { let keep = [1u8]; var tmp = [2u8]; var vs = [keep[..], keep[..]]; _ = flag; $body }"
+	for _, tc := range []struct {
+		name, body string
+		codes      []string
+	}{
+		{"store-sound", "split_write(write vs[..], 1usize) as l, r { l[0usize] = keep[..]; r[0usize] = tmp[..]; } else {} return vs[0usize][0usize] + vs[1usize][0usize];", nil},
+		{"read-back-sound", "split_write(write vs[..], 1usize) as l, r { l[0usize] = tmp[..]; let w = l[0usize]; _ = len(r); return w[0usize]; } else {} return 0u8;", nil},
+		{"dangling-after", "if flag { let short = [3u8]; split_write(write vs[..], 1usize) as l, r { l[0usize] = short[..]; _ = len(r); } else {} } return vs[0usize][0usize];", []string{"LOAN.0007"}},
+		{"dangling-inside", "split_write(write vs[..], 1usize) as l, r { if flag { let short = [3u8]; l[0usize] = short[..]; } _ = len(r); return l[0usize][0usize]; } else {} return 0u8;", []string{"LOAN.0007"}},
+		{"conflict-after", "split_write(write vs[..], 1usize) as l, r { l[0usize] = tmp[..]; _ = len(r); } else {} tmp[0usize] = 3u8; return vs[0usize][0usize];", []string{"LOAN.0001"}},
+		{"conflict-inside", "split_write(write vs[..], 1usize) as l, r { l[0usize] = tmp[..]; tmp[0usize] = 3u8; _ = len(r); return l[0usize][0usize]; } else {} return 0u8;", []string{"LOAN.0001"}},
+	} {
+		add("T129-split-views-"+tc.name, "element", "split", next, view, ordinary, "O15,O20,O21", strings.Replace(split, "$body", tc.body, 1), tc.codes...)
+	}
 	return rows
 }
