@@ -233,12 +233,16 @@ func (c *ownershipChecker) binary(e *syntax.BinaryExpr) {
 		// G9, G10: an operand the literal does not select is checked as
 		// unselected code; the state after the left operand goes on.
 		live := maps.Clone(c.state)
+		c.conditional++
 		c.shadowArm(true, func() { c.expr(e.Y, ownershipRead) })
+		c.conditional--
 		c.state = live
 		return
 	}
 	skip := maps.Clone(c.state)
+	c.conditional++
 	c.expr(e.Y, ownershipRead)
+	c.conditional--
 	c.state = c.join(e.Sp, bodySpan(e.X), bodySpan(e.Y), skip, c.state)
 }
 

@@ -170,6 +170,13 @@ func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 		}
 		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp.value], Value: temp.value})
 	}
+	// O37: an exit inside a full expression ends its pending temporaries.
+	for _, temp := range slices.Backward(c.fullTemps) {
+		if !propagation {
+			c.checkCleanupResult(c.argumentResult(temp), at)
+		}
+		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp], Value: temp})
+	}
 	c.releaseOwners(node, at, depth)
 }
 
@@ -337,8 +344,41 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 		return
 	}
 	if HasCleanup(c.info.Types[base]) {
-		c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary not supported in stage 0")
+		switch ungroupOwnership(base).(type) {
+		case *syntax.SelectExpr, *syntax.IndexExpr:
+			return // the temporary this projects is the one that ends
+		}
+		if c.conditional > 0 {
+			// The temporary exists on some paths of its full expression
+			// only; ending it there needs a per-path cleanup.
+			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand not supported in stage 0")
+			return
+		}
+		if !slices.Contains(c.fullTemps, base) {
+			c.fullTemps = append(c.fullTemps, base)
+		}
 		return
 	}
 	c.checkCleanupResult(c.argumentResult(base), bodySpan(base))
+}
+
+// FullExpression keys the cleanup edge at the end of a full expression:
+// a statement's expression, or a statement's condition or subject.
+type FullExpression struct{ Node any }
+
+// endFull ends, in reverse creation order, the temporaries read in place
+// since depth: the whole of each is released, its obligations checked
+// (O22, O37, E4, E5).
+func (c *ownershipChecker) endFull(node any, depth int) {
+	if depth > len(c.fullTemps) {
+		depth = len(c.fullTemps)
+	}
+	for i := len(c.fullTemps) - 1; i >= depth; i-- {
+		temp := c.fullTemps[i]
+		if c.state != nil {
+			c.checkCleanupResult(c.argumentResult(temp), bodySpan(temp))
+			c.recordCleanup(FullExpression{node}, Cleanup{Span: bodySpan(temp), Type: c.info.Types[temp], Value: temp})
+		}
+	}
+	c.fullTemps = c.fullTemps[:depth]
 }

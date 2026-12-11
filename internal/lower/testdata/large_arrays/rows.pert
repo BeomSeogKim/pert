@@ -1,0 +1,33 @@
+// T9, S14, O8, O10 (T135): an array with more than 8192 elements lives in
+// memory: a repeat fills its binding in place, element access, iteration
+// and len go through that storage, and read parameters receive its address.
+fn total(b: read [u8; 1048576]) -> u64 {
+	var s = 0u64;
+	for x in b { s += convert<u64>(x); }
+	return s;
+}
+fn clear(b: write [u8; 1048576], v: u8) { fill(write b[..], v); }
+
+@export("p_local") fn local(i: usize) -> u64 {
+	var buf = [7u8; 1048576];
+	buf[i] = 9u8;
+	var s = 0u64;
+	for x in buf { s += convert<u64>(x); }
+	return s + convert<u64>(len(buf)) + convert<u64>(len(buf[..]));
+}
+@export("p_replace") fn replace() -> u64 {
+	var buf = [7u8; 1048576];
+	buf = [1u8; 1048576];
+	return total(buf);
+}
+@export("p_params") fn params() -> u64 {
+	var buf = [3u8; 1048576];
+	clear(write buf, 2u8);
+	buf[0usize] = 5u8;
+	return total(buf);
+}
+@export("p_wide") fn wide(i: usize) -> u32 {
+	let w = [0x1234u16; 70000];
+	return convert<u32>(w[i]) + convert<u32>(w[69999usize]);
+}
+@export("p_small") fn small() -> u8 { let s = [4u8; 16]; return s[15usize]; }

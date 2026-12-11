@@ -327,6 +327,9 @@ func (b *builder) object(e syntax.Expr) check.Object {
 // (I7, O19), so the view never points into a callee-local copy.
 func lentRead(f *types.Func, i int) bool {
 	p := f.Params[i]
+	if p.Mode == syntax.Read && check.LargeArray(p.Type) {
+		return true // T135: a large array is lent by address, never copied
+	}
 	return p.Mode != syntax.Write && holdsArray(p.Type) && f.Origin.Kind == types.ParamOrigin && f.Origin.Param == i
 }
 

@@ -597,5 +597,32 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T132-"+tc.name, tc.carrier, "store", next, view, ordinary, "O15,O20,O21,K9", tc.src, tc.codes...)
 	}
+	// T135, O37, E4, S14: a copy or a place projected out of a temporary
+	// that needs cleanup is read in place, and the whole temporary ends
+	// with its full expression (released once on every path); iteration
+	// over such a projection holds it through loop exit.
+	const tempS = "fn make(a: read Allocator) -> Buffer { return match alloc_bytes(a, 1usize, 0u8) { Ok(b) => move(b), Err(_) => unreachable() }; } struct S { b: Buffer, n: u8, arr: [Buffer; 2] } fn mk(a: read Allocator) -> S { return S(b: make(a), n: 1u8, arr: [make(a), make(a)]); } fn fail(n: usize) -> Result<usize, usize> { return Err(n); } "
+	for _, tc := range []struct {
+		name, edge, src string
+		codes           []string
+	}{
+		{"let", next, "fn f(a: read Allocator) -> u8 { let x = mk(a).n; return x; }", nil},
+		{"argument", next, "fn g(n: u8) -> u8 { return n; } fn f(a: read Allocator) -> u8 { return g(mk(a).n) + 1u8; }", nil},
+		{"return", "return", "fn f(a: read Allocator) -> u8 { return mk(a).n; }", nil},
+		{"assign", next, "fn f(a: read Allocator) -> u8 { var x = 0u8; x = mk(a).n; return x; }", nil},
+		{"condition", next, "fn f(a: read Allocator) -> u8 { if mk(a).n == 1u8 { return 1u8; } return 0u8; }", nil},
+		{"while", next, "fn f(a: read Allocator) -> u8 { var i = 0u8; while mk(a).n > i { i += 1u8; } return i; }", nil},
+		{"match", next, "fn f(a: read Allocator) -> u8 { match mk(a).n { 1 => { return 1u8; }, _ => {} } return 0u8; }", nil},
+		{"view-len", next, "fn f(a: read Allocator) -> usize { return len(mk(a).b.bytes); }", nil},
+		{"element-len", next, "fn f(a: read Allocator) -> usize { return len(mk(a).arr[1usize].bytes); }", nil},
+		{"two-temporaries", next, "fn f(a: read Allocator) -> u8 { return mk(a).n + mk(a).n; }", nil},
+		{"later-exit", "return", "fn f(a: read Allocator, flag: bool) -> u8 { let x = mk(a).n + (if flag { return 9u8 } else { 1u8 }); return x; }", nil},
+		{"iteration", next, "fn f(a: read Allocator) -> usize { var n = 0usize; for b in mk(a).arr { n += len(b.bytes); } return n; }", nil},
+		{"iteration-break", "break", "fn f(a: read Allocator) -> usize { var n = 0usize; for b in mk(a).arr { n += len(b.bytes); break; } return n; }", nil},
+		{"iteration-propagate", "propagate", "fn f(a: read Allocator) -> Result<usize, usize> { var n = 0usize; for b in mk(a).arr { n += fail(len(b.bytes))?; } return Ok(n); }", nil},
+		{"move-out", next, "fn f(a: read Allocator) -> usize { let b = mk(a).b; return len(b.bytes); }", []string{"OWN.0004"}},
+	} {
+		add("T135-temporary-projection-"+tc.name, "projected-temporary", "projection", tc.edge, "cleanup", ordinary, "O37,E4,O22,S14", tempS+tc.src, tc.codes...)
+	}
 	return rows
 }

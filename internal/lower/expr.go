@@ -354,7 +354,8 @@ func (b *builder) array(e *syntax.ArrayExpr, t types.Type) *ir.Value {
 }
 
 func (b *builder) index(e *syntax.IndexExpr, t types.Type) *ir.Value {
-	view := b.sequence(e.X, e.Sp, e.Index == nil, t)
+	// T135: an element of a large array is read through its storage.
+	view := b.sequence(e.X, e.Sp, e.Index == nil || check.LargeArray(b.info.Types[e.X]), t)
 	if !b.live() || e.Index == nil {
 		return view
 	}
@@ -494,6 +495,12 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 		return nil
 	}
 	switch name {
+	case "len":
+		if array, ok := b.info.Types[args[0].X].(*types.Array); ok && check.LargeArray(array) {
+			// B2, T135: a large array place is measured by its type; the
+			// place is read through storage, never loaded whole.
+			return b.constant(size, strconv.FormatUint(array.Len, 10), site)
+		}
 	case "assert_eq":
 		if vals[0].Type == unit {
 			return b.constant(unit, "()", site) // E25: () == () is true
@@ -724,4 +731,41 @@ func (b *builder) constValue(k *check.Const) *check.ConstValue {
 		return v
 	}
 	return b.program.TargetConstValue(k, b.target)
+}
+
+// largeRepeat fills slot, or a fresh slot when slot is nil, with a large
+// repeat array literal e in index order and returns the slot; it returns
+// nil for any other expression (T9, T135). The element is evaluated once;
+// it copies implicitly, so the storage holds no owner.
+func (b *builder) largeRepeat(e syntax.Expr, slot *ir.Slot) *ir.Slot {
+	a, ok := ungroup(e).(*syntax.ArrayExpr)
+	array, isArray := b.info.Types[e].(*types.Array)
+	if !ok || a.Repeat == nil || !isArray || !check.LargeArray(array) {
+		return nil
+	}
+	value := b.expr(a.Elems[0])
+	if !b.live() {
+		return nil
+	}
+	if slot == nil {
+		slot = &ir.Slot{ID: len(b.fn.Slots), Type: array}
+		b.fn.Slots = append(b.fn.Slots, slot)
+	}
+	site := a.Sp
+	view := b.emit(ir.Op{Kind: ir.SlotView, Slot: slot}, &types.View{Seq: &types.Slice{Elem: array.Elem}}, site)
+	zero := b.constant(size, "0", site)
+	limit := b.constant(size, strconv.FormatUint(array.Len, 10), site)
+	head, body, done := b.block(size), b.block(), b.block()
+	b.end(&ir.Jump{To: head, Args: []*ir.Value{zero}})
+	b.current = head
+	index := head.Params[0]
+	more := b.emit(ir.Op{Kind: ir.Lt, Args: []*ir.Value{index, limit}}, boolean, site)
+	b.end(&ir.Branch{Cond: more, Then: body, Else: done})
+	b.current = body
+	addr := b.emit(ir.Op{Kind: ir.ElemAddr, Args: []*ir.Value{view, index}}, &types.RawPtr{Elem: array.Elem}, site)
+	b.emit(ir.Op{Kind: ir.StoreAddr, Args: []*ir.Value{addr, value}}, nil, site)
+	next := b.emit(ir.Op{Kind: ir.Add, Args: []*ir.Value{index, b.constant(size, "1", site)}}, size, site)
+	b.end(&ir.Jump{To: head, Args: []*ir.Value{next}})
+	b.current = done
+	return slot
 }

@@ -144,13 +144,25 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"constant overflow", "const a: u8 = 200; const b: u8 = a + 100;", "CONST.0003"},
 		{"constant overflow in another constant", "const a: i8 = -100 - 100; const b: i8 = a;", "CONST.0003"},
 		{"return in a constant", "const a: u8 = match true { _ => return 1 };", "CONST.0002"},
-		{"out-of-subset statement", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", "TOOL.0015"},
-		{"uncertain unsupported completion", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) -> u8 { for x in g(move(b)).a { return 1; } }", "TOOL.0015"},
+		{"out-of-subset statement", "fn f() { let big = [7u8; 70000]; let copied = big; _ = copied[0usize]; }", "TOOL.0015"},
+		{"uncertain unsupported completion", "fn f() -> u8 { let big = [7u8; 70000]; let copied = big; _ = copied[0usize]; }", "TOOL.0015"},
 		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
 		// T9, V4 (T133): a repeat beyond lowering's operand bound is
 		// unsupported at check, not a failure at build.
-		{"repeat beyond the lowering bound", "fn f(i: usize) -> u8 { var a = [7u8; 65537]; a[i] = 1u8; return a[0usize]; }", "TOOL.0015"},
-		{"repeat at the lowering bound", "fn f(i: usize) -> u8 { var a = [7u8; 65536]; a[i] = 1u8; return a[0usize]; }", ""},
+		// T9 (T135): an array of more than 8192 elements lives in memory; a
+		// repeat filling a binding, element access, iteration, len and
+		// read or write arguments are supported, a whole value is not.
+		{"large repeat binding", "fn f(i: usize) -> u8 { var a = [7u8; 65537]; a[i] = 1u8; return a[0usize]; }", ""},
+		{"large whole value let", "fn f() -> u8 { let a = [7u8; 70000]; let b = a; return b[0usize]; }", "TOOL.0015"},
+		{"large whole value return", "fn mk() -> [u8; 70000] { return [7u8; 70000]; }", "TOOL.0015"},
+		{"large whole value argument", "fn g(a: [u8; 70000]) -> u8 { return a[0usize]; } fn f() -> u8 { let a = [7u8; 70000]; return g(copy(a)); }", "TOOL.0015"},
+		{"large repeat argument", "fn g(a: read [u8; 70000]) -> u8 { return a[0usize]; } fn f() -> u8 { return g([7u8; 70000]); }", "TOOL.0015"},
+		{"large read argument place", "fn g(a: read [u8; 70000]) -> u8 { return a[0usize]; } fn f() -> u8 { let a = [7u8; 70000]; return g(a); }", ""},
+		{"large struct field", "struct B { d: [u8; 70000] } fn f() -> u8 { let b = B(d: [7u8; 70000]); return b.d[0usize]; }", "TOOL.0015"},
+		{"large row as a value", "fn f(m: read [[u8; 9000]; 2], i: usize) -> u8 { let r = m[i]; return r[0usize]; }", "TOOL.0015"},
+		{"large row element", "fn f(m: read [[u8; 9000]; 2], i: usize) -> u8 { return m[i][8999usize]; }", ""},
+		{"large listed literal", "fn f() -> u8 { let m = [[7u8; 9000], [8u8; 9000]]; return m[1usize][0usize]; }", "TOOL.0015"},
+		{"large at the threshold", "fn f() -> u8 { let a = [7u8; 8192]; let b = a; return b[0usize]; }", ""},
 		// S38 (T130): a slice destination is TYPE.0028, no longer TOOL.0015.
 		{"slice-place assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TYPE.0028"},
 		{"multi-payload declaration", "enum E { A(u8, u16) }", ""},

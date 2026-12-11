@@ -85,7 +85,17 @@ type ownershipLoop struct {
 }
 
 type ownershipChecker struct {
-	info         *Info
+	info *Info
+	// fullTemps are the temporaries with cleanup that a projection read in
+	// place; each ends with its full expression (O37, E4).
+	fullTemps []syntax.Expr
+	// fullCond is the statement condition or subject whose evaluation ends
+	// a full expression (endFull).
+	fullCond syntax.Expr
+	// conditional counts the conditional arms and operands of the current
+	// full expression being walked; a temporary there may not exist on
+	// every path, so its full-expression end is not supported (endFull).
+	conditional  int
 	owners       []cleanupOwner
 	cleanup      CleanupPlan
 	state        ownershipState
@@ -133,10 +143,14 @@ func (c *ownershipChecker) block(b *syntax.Block) {
 }
 
 func (c *ownershipChecker) stmt(s syntax.Stmt) {
+	saved := c.conditional
+	c.conditional = 0 // a statement starts its own full expressions
+	defer func() { c.conditional = saved }()
 	switch s := s.(type) {
 	case *syntax.Block:
 		c.block(s)
 	case *syntax.LetStmt:
+		depth := len(c.fullTemps)
 		c.expr(s.Value, ownershipTake)
 		if c.state != nil {
 			c.bind(s.Name, false)
@@ -144,27 +158,37 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			c.initResultParts(c.info.Defs[s.Name], s.Value)
 			c.addOwner(s.Name, c.info.Types[s.Value])
 		}
+		c.endFull(s, depth)
 	case *syntax.AssignStmt:
+		depth := len(c.fullTemps)
 		c.assign(s)
+		c.endFull(s, depth)
 	case *syntax.SplitStmt:
 		c.split(s)
 	case *syntax.SpawnStmt:
 		c.spawn(s)
 	case *syntax.ReturnStmt:
+		depth := len(c.fullTemps)
 		c.expr(s.Value, ownershipTake)
 		c.releaseExit(s, s.Sp, 0)
+		c.fullTemps = c.fullTemps[:depth]
 		c.finishTasks(0, s.Sp)
 		c.state = nil
 	case *syntax.DiscardStmt:
+		depth := len(c.fullTemps)
 		c.expr(s.Value, ownershipRead)
 		if t := c.info.Types[s.Value]; c.state != nil && (HasCleanup(t) || ownsResult(t)) {
 			// A bare Result discard has already been diagnosed by Bodies.
 			_, result := t.(*types.Result)
 			c.endValue(s, s.Value, s.Sp, !result)
 		}
+		c.endFull(s, depth)
 	case *syntax.ExprStmt:
+		depth := len(c.fullTemps)
 		c.expr(s.X, ownershipRead)
+		c.endFull(s, depth)
 	case *syntax.IfStmt:
+		c.fullCond = s.Cond
 		c.branch(s.Cond, s.Then.Sp, cleanupElseSpan(s), func() {
 			if !c.armExcluded(s.Then) {
 				c.block(s.Then)
@@ -175,6 +199,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 			}
 		})
 	case *syntax.MatchStmt:
+		c.fullCond = s.Subject
 		c.match(s.Subject, len(s.Arms), func(i int, borrowed bool) source.Span {
 			arm := s.Arms[i]
 			if !c.armExcluded(arm) {
@@ -293,10 +318,16 @@ func (c *ownershipChecker) branch(cond syntax.Expr, thenAt, elseAt source.Span, 
 	if t != bodyBool && t != bodyNever {
 		return
 	}
+	depth := len(c.fullTemps)
 	c.expr(cond, ownershipRead)
+	if cond == c.fullCond {
+		c.endFull(cond, depth) // O37: a statement condition is a full expression
+	}
 	if c.state == nil {
 		return
 	}
+	c.conditional++
+	defer func() { c.conditional-- }()
 	if value, known := knownBool(c.info, cond); known {
 		entry := maps.Clone(c.state)
 		selected, unselected := then, otherwise
@@ -361,7 +392,13 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 	if !c.typed(subject) {
 		return
 	}
+	depth := len(c.fullTemps)
 	c.expr(subject, ownershipRead)
+	if subject == c.fullCond {
+		c.endFull(subject, depth) // O37: a statement subject is a full expression
+	}
+	c.conditional++
+	defer func() { c.conditional-- }()
 	base := c.state
 	if base == nil {
 		return
@@ -550,6 +587,7 @@ func alwaysContainsResult(t types.Type, active map[*types.TypeName]bool) bool {
 // break joins the exhausted and empty paths. Issue diagnostics only after
 // the loop head reaches its fixed point.
 func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
+	fullDepth := len(c.fullTemps)
 	c.expr(s.Iter, ownershipRead)
 	if s.End != nil {
 		c.expr(s.End, ownershipRead)
@@ -563,8 +601,16 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	// return and ? release it with the other owners.
 	depth := len(c.owners)
 	if t, ok := c.info.Types[s.Iter].(*types.Array); ok && s.End == nil && !IterBorrows(c.info, s.Iter) &&
-		t.Len > 0 && (HasCleanup(t) || ownsResult(t)) {
+		t.Len > 0 && (HasCleanup(t) || ownsResult(t)) && !projectedTemporary(c.info, s.Iter) {
 		c.owners = append(c.owners, cleanupOwner{typ: t, value: s.Iter})
+	}
+	// O37, S14: a temporary that the traversed projection is part of ends
+	// with the for statement, not with the source expression.
+	for _, temp := range c.fullTemps[fullDepth:] {
+		c.owners = append(c.owners, cleanupOwner{typ: c.info.Types[temp], value: temp})
+	}
+	c.fullTemps = c.fullTemps[:fullDepth]
+	if len(c.owners) > depth {
 		defer func() {
 			c.releaseOwners(s, scopeEnd(s.Sp), depth)
 			c.owners = c.owners[:depth]
@@ -621,7 +667,9 @@ func (c *ownershipChecker) whileStmt(s *syntax.WhileStmt) {
 func (c *ownershipChecker) whileIteration(s *syntax.WhileStmt, head ownershipState) ownershipState {
 	c.loop = &ownershipLoop{taskDepth: len(c.tasks), ownerDepth: len(c.owners)}
 	c.state = maps.Clone(head)
+	depth := len(c.fullTemps)
 	c.expr(s.Cond, ownershipRead)
+	c.endFull(s.Cond, depth) // O37: each evaluation of the condition
 	exit := maps.Clone(c.state)
 	if value, known := knownBool(c.info, s.Cond); known {
 		if !value {

@@ -1,0 +1,52 @@
+// O22, O23, O37, S14 (T135): a projection read out of a temporary that
+// needs cleanup leaves the whole temporary to the end of its full
+// expression; the C allocator prints each released Buffer's byte and
+// mark() prints '!', so the output is the order of releases and effects.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+struct S { b: Buffer, n: u8, arr: [Buffer; 2] }
+fn mk(a: read Allocator, base: u8) -> S {
+    return S(b: make(a, base), n: base, arr: [make(a, base + 1u8), make(a, base + 2u8)]);
+}
+fn fail(n: usize) -> Result<usize, usize> { return Err(n); }
+
+fn statement_end(a: read Allocator) -> u8 {
+    let x = mk(a, 65u8).n;
+    mark();
+    return x;
+}
+fn two(a: read Allocator) -> u8 { let x = mk(a, 68u8).n + mk(a, 71u8).n; mark(); return x; }
+fn condition(a: read Allocator) { if mk(a, 74u8).n == 74u8 { mark(); } }
+fn early(a: read Allocator, flag: bool) -> u8 {
+    let x = mk(a, 77u8).n + (if flag { return 9u8 } else { 1u8 });
+    return x;
+}
+fn measured(a: read Allocator) -> usize { let n = len(mk(a, 80u8).arr[1usize].bytes); mark(); return n; }
+fn iterate(a: read Allocator) -> usize {
+    var n = 0usize;
+    for b in mk(a, 83u8).arr { n += len(b.bytes); mark(); }
+    return n;
+}
+fn iterate_propagate(a: read Allocator) -> Result<usize, usize> {
+    var n = 0usize;
+    for b in mk(a, 86u8).arr { n += fail(len(b.bytes))?; }
+    return Ok(n);
+}
+
+fn projections(a: read Allocator) {
+    assert(statement_end(a) == 65u8);
+    assert(two(a) == 139u8);
+    condition(a);
+    assert(early(a, true) == 9u8);
+    assert(measured(a) == 1usize);
+    assert(iterate(a) == 2usize);
+    match iterate_propagate(a) { Ok(_) => { unreachable(); }, Err(n) => { assert(n == 1usize); } }
+}

@@ -28,21 +28,33 @@ func (b *builder) stmt(s syntax.Stmt) {
 	case *syntax.Block:
 		b.stmts(s)
 	case *syntax.LetStmt:
+		if slot := b.largeRepeat(s.Value, nil); slot != nil {
+			// T9, T135: a large array is filled in its binding's storage.
+			if b.live() && s.Name.Name != "_" {
+				b.bindings[b.info.Defs[s.Name]] = binding{slot: slot}
+			}
+			return
+		}
 		v := b.expr(s.Value)
 		if b.live() {
 			b.bind(s.Name, v, s.Sp)
 		}
+		b.cleanups(check.FullExpression{Node: s}) // O37
 	case *syntax.ReturnStmt:
 		b.returnValue(s, s.Value)
 	case *syntax.ExprStmt:
 		b.expr(s.X)
+		b.cleanups(check.FullExpression{Node: s}) // O37
 	case *syntax.DiscardStmt:
 		b.expr(s.Value)
 		b.cleanups(s)
+		b.cleanups(check.FullExpression{Node: s}) // O37
 	case *syntax.AssignStmt:
 		b.assign(s)
+		b.cleanups(check.FullExpression{Node: s}) // O37
 	case *syntax.IfStmt:
 		cond := b.expr(s.Cond)
+		b.cleanups(check.FullExpression{Node: s.Cond}) // O37
 		if !b.live() {
 			return
 		}
@@ -129,7 +141,11 @@ func (b *builder) assign(s *syntax.AssignStmt) {
 	}
 	root, fields := b.fieldPath(s.Target)
 	slot := b.bindings[b.object(root)].slot
-	if slot == nil {
+	if slot != nil && len(fields) == 0 && s.Op == "=" && b.largeRepeat(s.Value, slot) != nil {
+		return // T9, T135: a large array is refilled in place
+	}
+	if slot == nil || check.LargeArray(slot.Type) {
+		// T135: a large value is reached by address, never loaded whole.
 		b.assignAddr(s, op)
 		return
 	}
@@ -299,6 +315,7 @@ func (b *builder) matchStmt(s *syntax.MatchStmt) {
 func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	pats func(int) []syntax.Pattern, arm func(int) *ir.Value) *ir.Value {
 	subject := b.expr(expr)
+	b.cleanups(check.FullExpression{Node: expr}) // O37: a statement subject
 	if !b.live() {
 		return nil
 	}
@@ -553,6 +570,7 @@ func (b *builder) whileStmt(s *syntax.WhileStmt) {
 	b.end(&ir.Jump{To: head})
 	b.current = head
 	cond := b.expr(s.Cond)
+	b.cleanups(check.FullExpression{Node: s.Cond}) // O37: each evaluation
 	if !b.live() {
 		return
 	}

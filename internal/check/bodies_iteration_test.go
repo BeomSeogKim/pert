@@ -80,7 +80,7 @@ func TestIterationDiagnostics(t *testing.T) {
 		{"projected array element type", "struct P { a: [u8; 2] } fn f(p: P) -> u16 { for x in p.a { return x; } return 0; }", "TYPE.0001"},
 		{"element of an array element type", "fn f(m: [[u8; 2]; 2]) -> u16 { for x in m[0] { return x; } return 0; }", "TYPE.0001"},
 		{"projected constant array", "struct P { a: [u8; 2] } const K: P = P(a: [1, 2]); fn f() { for x in K.a { _ = x; } }", ""},
-		{"call result projection that does not copy", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", "TOOL.0015"},
+		{"call result projection that does not copy", "struct P { a: [Buffer; 1] } fn g(b: Buffer) -> P { return P(a: [move(b)]); } fn f(b: Buffer) { for x in g(move(b)).a { _ = x; } }", ""}, // T135
 		{"call result projection that copies", "struct P { a: [u8; 1] } fn g() -> P { return P(a: [1]); } fn f() { for x in g().a { _ = x; } }", ""},
 		// T129: a direct temporary is an owner of the for statement.
 		{"temporary that does not copy", "fn g(b: Buffer) -> [Buffer; 1] { return [move(b)]; } fn f(b: Buffer) { for x in g(move(b)) { _ = x; } }", ""},

@@ -95,6 +95,9 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		start := len(c.diagnostics[c.mod])
 		c.targetControl = false
 		ends := c.block(d.Body)
+		if !c.bodyUnsupportedSince(start) {
+			c.largeValues(d.Body) // T135, before S11 like every fence
+		}
 		if !ends && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
 			sp := d.Body.Sp
 			sp.Start = sp.End - 1
@@ -184,10 +187,62 @@ func writeHoldsView(t types.Type) bool {
 	return loanContainsView(t)
 }
 
-// MaxRepeatElements is the longest repeat array literal stage 0 lowers:
-// lowering passes one operand per element (T133). Lowering uses the same
-// bound, so check never accepts a repeat that build refuses.
+// MaxRepeatElements bounds the operands of one MakeArray in lowering
+// (T133). A longer repeat is a large array (LargeArray), which lowering
+// fills in place instead, so this bound is only a lowering guard.
 const MaxRepeatElements = 1 << 16
+
+// LargeElements is the most scalar elements an array value may hold and
+// still be passed as one value in lowering: beyond it, LLVM's handling of
+// aggregate values makes -O2 builds grow superlinearly (T133, T135).
+const LargeElements = 1 << 13
+
+// LargeArray reports a type with more than LargeElements scalar elements
+// that holds an array: lowering keeps a value of it only in memory.
+func LargeArray(t types.Type) bool {
+	return holdsArrayType(t) && scalarElements(t) > LargeElements
+}
+
+func holdsArrayType(t types.Type) bool {
+	switch t := t.(type) {
+	case *types.Array:
+		return true
+	case *types.Named:
+		if t.Obj.Kind == types.StructType {
+			for _, f := range t.Obj.Fields {
+				if holdsArrayType(f.Type) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// scalarElements counts a type's scalar leaves, saturating above
+// LargeElements.
+func scalarElements(t types.Type) uint64 {
+	switch t := t.(type) {
+	case *types.Array:
+		n := scalarElements(t.Elem)
+		if t.Len != 0 && n > (LargeElements+1)/t.Len+1 {
+			return LargeElements + 1
+		}
+		return n * t.Len
+	case *types.Named:
+		if t.Obj.Kind == types.StructType {
+			var n uint64
+			for _, f := range t.Obj.Fields {
+				n += scalarElements(f.Type)
+				if n > LargeElements {
+					return n
+				}
+			}
+			return n
+		}
+	}
+	return 1
+}
 
 // UnsupportedCode reports a construct that the specification defines and
 // stage 0 does not support (V4, X14).
@@ -364,11 +419,8 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 		// traversed in place, its elements lent to the loop variable, and
 		// released when the statement ends (the ownership walker's owner).
 		elem = t.Elem
-		if projectedTemporary(c.info, s.Iter) && (HasCleanup(t.Elem) || ownsResult(t.Elem)) {
-			// The rest of the temporary that the projection leaves would
-			// need its own release and obligations at the statement end.
-			c.unsupported(s.Sp, "iteration over a projection of a temporary whose elements need cleanup or hold a Result")
-		}
+		// O37, S14 (T135): a temporary the traversed projection is part of
+		// is an owner of the for statement (the ownership walker).
 	default:
 		if iter != invalid && iter != bodyNever {
 			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array, a slice or a view of one")
