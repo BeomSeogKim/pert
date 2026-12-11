@@ -63,6 +63,13 @@ func TestTryOwnership(t *testing.T) {
 		{"earlier struct field", `struct Pair { r: Result<u8, bool>, x: u8 } fn g() -> Result<u8, bool> { return Ok(1); } fn f(s: Result<u8, bool>) -> Result<Pair, bool> { return Ok(Pair(r: g(), x: move(s)?)); }`, []string{"RESULT.0001"}},
 		{"implicit cleanup on error edge", `fn f(b: Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, nil},
 		{"borrowed cleanup stays with its owner", `fn f(b: read Buffer, r: Result<u8, bool>) -> Result<u8, bool> { _ = b; return Ok(move(r)?); }`, nil},
+		// T102, I5, E4, E5: return, break and continue out of a later
+		// operand abandon the evaluated earlier operands as `?` does, once
+		// per value; an unresolved obligation is fenced.
+		{"earlier struct field across return", `struct Pair { r: Result<u8, bool>, x: u8 } fn g() -> Result<u8, bool> { return Ok(1); } fn f(flag: bool) -> Result<Pair, bool> { return Ok(Pair(r: g(), x: if flag { return Err(true) } else { 1 })); }`, []string{"RESULT.0001"}},
+		{"earlier argument across two breaks", `fn g() -> Result<u8, bool> { return Ok(1); } fn use(r: Result<u8, bool>, x: u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = x; } fn f(flag: bool) { for i in 0usize..2usize { _ = i; use(g(), if flag { if flag { break } else { break } } else { 1 }); } }`, []string{"RESULT.0001"}},
+		{"earlier moved aggregate across return is fenced", `fn use(r: Option<Result<u8, bool>>, x: u8) -> u8 { match move(r) { Some(s) => { match move(s) { Ok(_) => {}, Err(_) => {} } }, None => {} } return x; } fn f(r: Option<Result<u8, bool>>, flag: bool) -> u8 { return use(move(r), if flag { return 0 } else { 1 }); }`, []string{UnsupportedCode}},
+		{"earlier Result-free argument across return", `fn use(r: Option<u8>, x: u8) -> u8 { _ = r; return x; } fn f(flag: bool) -> u8 { return use(Some(1), if flag { return 0 } else { 1 }); }`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertOwnershipCodes(t, ownershipSource(t, tc.source), tc.codes)

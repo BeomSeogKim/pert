@@ -92,6 +92,7 @@ type ownershipChecker struct {
 	borrowed     map[Object]bool
 	arguments    []ownershipTemporary                // I1, I5: evaluated temporaries awaiting their enclosing operation
 	movedResults map[*syntax.MoveExpr]argumentResult // E4: an evaluated move transfers the source's obligation
+	abandoned    map[syntax.Expr]bool                // I5: an evaluated operand already reported at an exit
 	loop         *ownershipLoop
 	solvingLoop  bool
 	diagnostics  []diag.Occurrence

@@ -134,6 +134,14 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 			} } else (_) {} }`, "TOOL.0015"},
 		{"worker result handling obligation", `fn w() -> Result<u8, bool> { return Ok(1); }
 			fn f(t: Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }`, "RESULT.0001"},
+		// T102, I5: a worker's read loan from an earlier argument is live
+		// when a later argument writes the place and returns.
+		{"earlier read argument across a later return", `fn both(x: read u8, n: u8) { _ = x; _ = n; }
+			fn touch(x: write u8) -> u8 { x = 7u8; return x; }
+			fn f(t: Threads, flag: bool) -> u8 { var x = 0u8;
+				thread::spawn(t, both(x, if flag { return touch(write x) } else { 1u8 })) as _ {} else (_) {}
+				return 0u8;
+			}`, "LOAN.0010"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -23,12 +23,7 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 		c.releaseExit(e, e.Sp, 0)
 		unknownResult, pendingLocal := false, false
 		for _, temp := range c.arguments {
-			switch temp.obligation {
-			case pendingArgumentResult:
-				c.report("RESULT.0001", bodySpan(temp.value), "propagation abandons this evaluated value with a pending Result")
-			case unknownArgumentResult:
-				unknownResult = true
-			}
+			unknownResult = unknownResult || temp.obligation == unknownArgumentResult
 		}
 		for obj, state := range c.state {
 			if state.flags&ownershipInitialized == 0 || c.borrowed[obj] {

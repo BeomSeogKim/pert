@@ -185,6 +185,18 @@ func TestLoansSoundness(t *testing.T) {
 		{"view of a moved by-value array parameter",
 			"fn eat(b: [u8; 1]) { _ = b; } fn f(a: [u8; 1]) -> usize { let v = a[..]; eat(move(a)); return len(v); }",
 			[]string{"LOAN.0007"}},
+
+		// T102, I1, I5: an earlier operand's view stays live on an exit
+		// out of a later operand, in every operand sequence.
+		{"struct initializer view across a later return",
+			w + "struct P { v: View<Bytes>, n: u8 } fn f(flag: bool) -> u8 { var a = [0u8]; let p = P(v: a[..], n: if flag { return w(write a[0usize]) } else { 1u8 }); _ = len(p.v); return p.n; }",
+			[]string{"LOAN.0001"}},
+		{"array element view across a later break",
+			w + "fn f(flag: bool) { var a = [0u8]; let b = [1u8]; for i in 0usize..2usize { _ = i; let vs = [a[..], if flag { if w(write a[0usize]) == 7u8 { break } else { break } } else { b[..] }]; _ = len(vs[0usize]); } }",
+			[]string{"LOAN.0001"}},
+		{"array element view with a disjoint later return",
+			w + "fn f(flag: bool) -> u8 { var a = [0u8]; var c = 0u8; let b = [1u8]; let vs = [a[..], if flag { return w(write c) } else { b[..] }]; return low_bits<u8>(len(vs[0usize])); }",
+			nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

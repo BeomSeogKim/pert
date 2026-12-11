@@ -42,6 +42,7 @@ func analyzeOwnership(prog *Program, target string, fn *syntax.FnDecl) *ownershi
 		state:        make(ownershipState),
 		borrowed:     make(map[Object]bool),
 		movedResults: make(map[*syntax.MoveExpr]argumentResult),
+		abandoned:    make(map[syntax.Expr]bool),
 		excluded:     prog.excludedArms[target].nodes,
 	}
 	for _, p := range fn.Params {
@@ -132,11 +133,28 @@ func (c *ownershipChecker) releaseOwners(node any, at source.Span, depth int) {
 	}
 }
 
+// I1, I5, E4, E5, O22: an exit out of a later operand (return, break,
+// continue or `?`) ends every evaluated operand still awaiting its
+// enclosing operation, then the initialized owners. Propagation reports
+// unresolved obligations once, together with its owners (tryExpr).
 func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 	if c.state == nil {
 		return
 	}
+	_, propagation := node.(*syntax.TryExpr)
 	for _, temp := range slices.Backward(c.arguments) {
+		// One value is abandoned once, whichever exits leave past it.
+		first := !c.abandoned[temp.value]
+		if !c.solvingLoop {
+			c.abandoned[temp.value] = true
+		}
+		switch {
+		case !first:
+		case temp.obligation == pendingArgumentResult:
+			c.report("RESULT.0001", bodySpan(temp.value), "an exit abandons this evaluated value with a pending Result")
+		case temp.obligation == unknownArgumentResult && !propagation:
+			c.report(UnsupportedCode, bodySpan(temp.value), "an exit past an evaluated value with unresolved Result obligations not supported in stage 0")
+		}
 		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp.value], Value: temp.value})
 	}
 	c.releaseOwners(node, at, depth)

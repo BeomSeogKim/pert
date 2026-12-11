@@ -62,7 +62,8 @@ func (c *loanWalk) spawn(s *syntax.SpawnStmt) {
 		var held []loanSlot
 		values := make([]loanSlot, len(s.Args))
 		owner := ownershipChecker{info: c.info}
-		for i, arg := range s.Args {
+		c.operands(len(s.Args), func(i int) []loanSlot {
+			arg, borrowed := s.Args[i], len(held)
 			switch mode := worker.Type.Params[i].Mode; {
 			case mode == syntax.Read && !arg.Write:
 				values[i] = c.expr(arg.X, true)
@@ -80,7 +81,8 @@ func (c *loanWalk) spawn(s *syntax.SpawnStmt) {
 					held = append(held, c.threadBorrow(arg, values[i], loanThreadRead, false))
 				}
 			}
-		}
+			return append([]loanSlot{values[i]}, held[borrowed:]...)
+		})
 
 		task := c.slot()
 		if obj, ok := c.info.Defs[s.Handle].(*Local); ok {

@@ -19,6 +19,24 @@ func (c *loanWalk) take(e syntax.Expr) loanSlot {
 	return v
 }
 
+// I1, I5, E27, O12: evaluate operands left to right. Every slot an
+// earlier operand holds (its value and the loan it acquired) is used by
+// each event of the later operands, so it stays live on an edge that
+// leaves a later operand by return, break, continue or `?`, and that
+// exit ends it (finishTasks), as a reservation or an iteration loan is
+// held. Each operand returns the slots it holds.
+func (c *loanWalk) operands(n int, operand func(int) []loanSlot) {
+	depth := len(c.tasks)
+	for i := range n {
+		for _, slot := range operand(i) {
+			if slot != 0 {
+				c.tasks = append(c.tasks, slot)
+			}
+		}
+	}
+	c.tasks = c.tasks[:depth]
+}
+
 // I1, I2, O36: emit expression events in evaluation order and retain
 // the places of value-producing arms. placeOnly defers the final access
 // to the enclosing projection or call argument.
@@ -358,17 +376,23 @@ func (c *loanWalk) binary(e *syntax.BinaryExpr) {
 		case *types.Array, *types.Named, *types.Option, *types.Result:
 			// E27, O8, O12, I1: borrow the left place before evaluating the
 			// right operand, and retain both loans until the comparison.
-			x := c.borrow(e.X, bodySpan(e.X), c.expr(e.X, true), loanShared)
-			y := c.borrow(e.Y, bodySpan(e.Y), c.expr(e.Y, true), loanShared)
-			c.emit(loanEvent{at: e.Sp, uses: []loanSlot{x, y}})
+			sides := []syntax.Expr{e.X, e.Y}
+			loans := make([]loanSlot, 2)
+			c.operands(2, func(i int) []loanSlot {
+				v := c.expr(sides[i], true)
+				loans[i] = c.borrow(sides[i], bodySpan(sides[i]), v, loanShared)
+				return []loanSlot{v, loans[i]}
+			})
+			c.emit(loanEvent{at: e.Sp, uses: loans})
 			return
 		}
 	}
-	c.expr(e.X, false)
 	if e.Op != "&&" && e.Op != "||" {
-		c.expr(e.Y, false)
+		sides := []syntax.Expr{e.X, e.Y}
+		c.operands(2, func(i int) []loanSlot { return []loanSlot{c.expr(sides[i], false)} })
 		return
 	}
+	c.expr(e.X, false)
 	if value, known := ownershipBool(e.X); known {
 		if value == (e.Op == "&&") {
 			c.expr(e.Y, false)
@@ -381,10 +405,11 @@ func (c *loanWalk) binary(e *syntax.BinaryExpr) {
 }
 
 func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
-	elems := make([]loanSlot, 0, len(e.Elems))
-	for _, elem := range e.Elems {
-		elems = append(elems, c.take(elem))
-	}
+	elems := make([]loanSlot, len(e.Elems))
+	c.operands(len(e.Elems), func(i int) []loanSlot {
+		elems[i] = c.take(e.Elems[i])
+		return elems[i : i+1]
+	})
 	c.define(out, e.Sp, elems, func(in loanState) loanRefs {
 		refs := loanRefs{{kind: loanTemporary}: {}}
 		if e.Repeat != nil {
@@ -403,10 +428,11 @@ func (c *loanWalk) array(e *syntax.ArrayExpr, out loanSlot) {
 // I1, O12, O20: struct field initializers are taken in written order, and
 // the struct holds the views of each initializer under its field.
 func (c *loanWalk) construct(e *syntax.CallExpr, out loanSlot) {
-	fields := make([]loanSlot, 0, len(e.Fields))
-	for _, init := range e.Fields {
-		fields = append(fields, c.take(init.Value))
-	}
+	fields := make([]loanSlot, len(e.Fields))
+	c.operands(len(e.Fields), func(i int) []loanSlot {
+		fields[i] = c.take(e.Fields[i].Value)
+		return fields[i : i+1]
+	})
 	c.define(out, e.Sp, fields, func(in loanState) loanRefs {
 		refs := loanRefs{{kind: loanTemporary}: {}}
 		for i, v := range fields {
@@ -428,8 +454,8 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 	values := make([]loanSlot, len(args))
 	uses := []loanSlot{fun}
 	var shared []syntax.Expr
-	for i, arg := range args {
-		mode := f.Params[i].Mode
+	c.operands(len(args), func(i int) []loanSlot {
+		arg, mode, held := args[i], f.Params[i].Mode, len(uses)
 		switch {
 		case mode == syntax.NoMode && !arg.Write:
 			values[i] = c.take(arg.X)
@@ -452,7 +478,8 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 			values[i] = c.expr(arg.X, false)
 		}
 		uses = append(uses, values[i])
-	}
+		return uses[held:]
+	})
 	event := loanEvent{at: at, uses: uses, def: out}
 	switch target := target.(type) {
 	case *VariantObj:
