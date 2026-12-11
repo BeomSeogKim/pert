@@ -156,14 +156,16 @@ retained separator.
   its adjacent comments in their original order in the corresponding gap
   between surviving tokens, retaining the first originally trailing comment
   inline if it is first in the gap and placing the rest on their own lines.
-- **M23.** Print a consecutive S6 documentation run on separate lines directly
-  before the attributes or declaration it documents, and retain a separating
-  empty line wherever its deletion would attach a previously detached `///` run
-  or merge it into an attached run; before the first declaration, keep an
-  empty line that the source has between the last detached comment run and
-  that declaration with its documentation and attributes, or between two
-  detached `///` runs, which are therefore never merged, as exactly one empty
-  line, and remove every other empty line between detached comment runs.
+- **M23.** Print a consecutive S6 documentation run on separate lines
+  directly before the attributes or declaration it documents, retain a
+  separating empty line wherever its deletion would attach a previously
+  detached `///` run or merge it into an attached run, retain exactly one
+  empty line wherever the source separates two detached `///` runs by an
+  empty line, and before the first declaration retain exactly one empty
+  line when the source separates the last detached comment run from that
+  declaration with its documentation and attributes and remove all other
+  empty lines between detached comment runs in that initial gap except
+  those retained by this rule.
 - **M24.** A comment dictates the break before or after it before group
   fitting; at the same gap satisfy both syntax and comment breaks with the
   larger required count of LF characters, and print a standalone comment inside

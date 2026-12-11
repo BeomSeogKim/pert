@@ -745,8 +745,12 @@ decide what the rules leave undecided.
   executions and supplies or replays its typed results, effects on
   corresponding live regions, ordered effects and cleanup. (I20, I22,
   I23)
-- **binding file** — The plan names such files and the lock pins them; their
-  contents are not specified. (G11, J9, J16, J19)
+- **binding file** — Bindings supply target-specific external signatures
+  for checking, and the lock pins plan-listed package binding files by
+  logical path and platform bindings through their target trees. The
+  portable file grammar and encoding of normalized ABI signatures
+  remain open, as does how a platform catalog establishes complete
+  signature evidence. (G11–G13, J9, J16, J19, J20)
 
 ## Defined in their chapter
 

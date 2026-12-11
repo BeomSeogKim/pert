@@ -97,6 +97,15 @@ reproduce it; this draft contains none.
 | 17 | [Diagnostic registry](17-diagnostic-registry.md) |
 | 18 | [Canonical formatting](18-formatting.md) |
 
+## Implementation evidence (informative)
+
+The [golden corpus](../internal/golden/COVERAGE.md) records stage-0 parser
+and formatter cases and their coverage of the grammar and formatting
+rules. The [plan and lock JSON Schemas](../schema/README.md) describe
+schema 1.0 document shapes and constraints on decoded values. The
+toolchain also validates the source JSON and resolved inputs under
+[chapter 11](11-plan-lock-fixtures.md).
+
 ## Known gaps of this draft
 
 - Terms that the rules use without fixing their meaning are listed in the
@@ -117,7 +126,7 @@ reproduce it; this draft contains none.
   query row is an object, not its members for each query kind.
 - The numeric defaults of J11 and J14 are binding as defaults; no rule claims
   that they are optimal, and nothing has been measured.
-- These need an implementation and are not part of this draft: a golden
-  corpus for the parser and the formatter, the format of a binding file
-  (G11) and of a target descriptor (G12), and machine-readable schema files
-  for the plan and the lock.
+- [Stage-0 target files](../docs/target-files.md) describe the implemented
+  JSON descriptor and binding subset. The portable file formats,
+  including the representation of the G12 descriptor data and complete
+  pinned signature evidence under G13, remain open (G11, G12, G13).

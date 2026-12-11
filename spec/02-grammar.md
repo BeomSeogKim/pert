@@ -169,9 +169,11 @@ variantHead = qualified | "Some" | "None" | "Ok" | "Err" ;
 - **Y14.** Each variant alternative in a shared arm matches the same binding
   names with the same types and ownership modes, and a qualified or unqualified
   variant takes exactly the payload count of its declared constructor.
-- **Y15.** A shared arm with `|` is restricted to variant alternatives under
-  S17, and the checker applies S16–S17 to coverage and F4 and F12 to payload
-  bindings.
+- **Y15.** The parser accepts the alternatives of the `patterns` production,
+  and the checker requires every alternative in a shared arm with `|` to
+  be a variant pattern under S17 (diagnostic `TYPE.0026` for a non-variant
+  alternative), applies S16–S17 to coverage and applies F4 and F12 to
+  payload bindings.
 
 ## Expressions, places and construction
 

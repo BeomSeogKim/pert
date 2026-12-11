@@ -20,7 +20,7 @@ target-id := one of the three IDs of G1
 dotted    := DIGITS ("." DIGITS)*
 digest    := "sha256:" 64 lowercase hex digits      (X28)
 code      := DOMAIN "." 4 DIGITS                    (D1)
-int       := JSON integer from 1 to 2147483647
+int       := JSON number token of form [1-9][0-9]* with value at most 2147483647
 u64       := decimal text of 0 to 18446744073709551615, no leading zero
 ```
 
@@ -120,10 +120,12 @@ benchmark := { "id": name, "function": dpath, "fixture": path,
   `fixture`, and a difference is an invalid protocol (C25); `checksum` is the
   expected return value; one call of the function processes `units` workload
   units of the kind `unit`.
-- **J14.** `warmup` is the number of unmeasured calls per arm, `samples` the
-  number of measured samples and `batch` the calls per sample (C20, C21);
-  `margin` is the `m` of C28, a JSON number greater than zero, and no
-  command-line option supplies or replaces it.
+- **J14.** `warmup` is the number of unmeasured calls per arm, `samples`
+  the number of measured samples and `batch` the calls per sample (C20,
+  C21), and a `margin` supplied by the plan must be a JSON number whose
+  decimal value rounded to IEEE 754 binary64 to nearest with ties to
+  even (T3) is finite and greater than zero, with that rounded value
+  supplying the `m` of C28 exclusively from the plan.
 
 ## `build.lock.json`
 
