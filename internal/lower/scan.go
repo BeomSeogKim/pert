@@ -112,6 +112,13 @@ func (b *builder) scan(node any) {
 				b.scan(arm.Body)
 			}
 		}
+		b.payloadSubject(n.Subject, func(yield func([]syntax.Pattern) bool) {
+			for _, arm := range n.Arms {
+				if !yield(arm.Pats) {
+					return
+				}
+			}
+		})
 	case *syntax.ForStmt:
 		if n.End == nil && (check.IterBorrows(b.info, n.Iter) || conditionalArms(n.Iter) != nil) && b.object(n.Iter) == nil {
 			// S14, O18, Y23: the loop lends the storage of a projected
@@ -165,6 +172,13 @@ func (b *builder) scan(node any) {
 				b.scan(arm.Value)
 			}
 		}
+		b.payloadSubject(n.Subject, func(yield func([]syntax.Pattern) bool) {
+			for _, arm := range n.Arms {
+				if !yield(arm.Pats) {
+					return
+				}
+			}
+		})
 	case *syntax.ParenExpr:
 		b.scan(n.X)
 	case *syntax.TryExpr:
@@ -230,4 +244,59 @@ func (b *builder) scan(node any) {
 func addressable(t types.Type) bool {
 	_, array := t.(*types.Array)
 	return array || check.HoldsAtomic(t)
+}
+
+// payloadSubject gives a match subject storage when an arm binds a payload
+// that lowering keeps in memory: the binding is that payload's place in
+// the subject (F1, T152). It runs after the arms are scanned.
+func (b *builder) payloadSubject(subject syntax.Expr, arms func(func([]syntax.Pattern) bool)) {
+	found := false
+	arms(func(pats []syntax.Pattern) bool {
+		for _, p := range pats {
+			if v, ok := p.(*syntax.VariantPat); ok {
+				for _, id := range v.Bindings {
+					if b.payloadPlace(b.info.Defs[id]) {
+						found = true
+					}
+				}
+			}
+		}
+		return !found
+	})
+	if found {
+		b.storageRoot(subject)
+	}
+}
+
+// storageRoot marks the binding that a place projects as addressed,
+// whatever the place's type, through the arms of a conditional.
+func (b *builder) storageRoot(e syntax.Expr) {
+	for {
+		switch x := e.(type) {
+		case *syntax.ParenExpr:
+			e = x.X
+		case *syntax.SelectExpr:
+			e = x.X
+		case *syntax.IndexExpr:
+			if _, array := b.info.Types[x.X].(*types.Array); !array || x.Index == nil {
+				return // an element of a view is caller storage
+			}
+			e = x.X
+		case *syntax.PathExpr:
+			switch obj := b.use(x.Path).(type) {
+			case *check.Local, *check.Param:
+				b.addressed[obj] = true
+			}
+			return
+		case *syntax.IfExpr, *syntax.MatchExpr:
+			for _, arm := range conditionalArms(x) {
+				if arm != nil {
+					b.storageRoot(arm)
+				}
+			}
+			return
+		default:
+			return
+		}
+	}
 }

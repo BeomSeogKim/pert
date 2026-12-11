@@ -470,8 +470,9 @@ func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 
 func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
 	if borrowed {
-		// F1, K17: a payload bound from a named place is that place; an
-		// atomic cell there would be lowered as a copy of its value.
+		// F1, K17: a payload bound from a named place is that place. Since
+		// T152 lowering binds it there, so an atomic cell is not copied;
+		// the fence stays until its oracle row (T139) is lifted by the lead.
 		if pat, ok := pats[0].(*syntax.VariantPat); ok {
 			for _, id := range pat.Bindings {
 				if local, ok := c.info.Defs[id].(*Local); ok && HoldsAtomic(local.Type) {

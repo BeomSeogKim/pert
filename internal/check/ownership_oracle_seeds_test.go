@@ -806,5 +806,21 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T148-moved-subject-"+tc.name, "projected-temporary", "match", next, result, ordinary, "E4,E30,E31,O36", mkr+tc.src, tc.codes...)
 	}
+	// T152 (T133 #13), F1, O19, O20: a payload bound from a named place is
+	// that place, so a view of it lives as long as the subject.
+	const pe = "enum E { A([u8; 2]), B([u8; 2]) } fn id(v: View<Bytes>) -> View<Bytes> from v { return v; } "
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"returned", "fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => a[..] }; }", nil},
+		{"returned-through-call", "fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => id(a[..]) }; }", nil},
+		{"kept-past-arm", "fn f() -> u8 { let e = E::A([1u8, 2u8]); let base = [0u8]; var v = base[..]; match e { E::A(a) | E::B(a) => { v = a[..]; } } return v[0usize]; }", nil},
+		{"subject-written-after", "fn f() -> u8 { var e = E::A([1u8, 2u8]); let base = [0u8]; var v = base[..]; match e { E::A(a) | E::B(a) => { v = a[..]; } } e = E::B([3u8, 4u8]); return v[0usize]; }", []string{"LOAN.0007"}},
+		{"subject-dies", "fn f(flag: bool) -> u8 { let base = [0u8]; var v = base[..]; if flag { let e = E::A([1u8, 2u8]); match e { E::A(a) | E::B(a) => { v = a[..]; } } } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"raw-data", "@trusted(\"the pointer is not read\") fn f(e: read E) { match e { E::A(a) | E::B(a) => { _ = raw_data(a[..]); } } }", nil},
+	} {
+		add("T152-payload-place-"+tc.name, "payload", "match", next, view, ordinary, "F1,O19,O20,K13", pe+tc.src, tc.codes...)
+	}
 	return rows
 }

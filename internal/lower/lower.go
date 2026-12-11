@@ -235,12 +235,15 @@ type builder struct {
 	mixedFlags map[syntax.Expr]*ir.Slot
 	// addrArms holds the conditionals lent as places: their arms yield
 	// addresses (addrOf, O36, B-14, T145).
-	addrArms  map[syntax.Expr]bool
-	addressed map[check.Object]bool
-	loop      *loop
-	tasks     []threadContext
-	test      bool // the function is a @test (X1)
-	err       error
+	addrArms map[syntax.Expr]bool
+	// subjectAddr is the address of the match subject whose payloads are
+	// bound at their places (T152).
+	subjectAddr *ir.Value
+	addressed   map[check.Object]bool
+	loop        *loop
+	tasks       []threadContext
+	test        bool // the function is a @test (X1)
+	err         error
 }
 
 func (b *builder) excluded(arm any) bool {
@@ -347,10 +350,21 @@ func holdsArray(t types.Type) bool {
 	switch t := t.(type) {
 	case *types.Array:
 		return true
+	case *types.Option:
+		return holdsArray(t.Elem) // T152: a payload bound at its place
+	case *types.Result:
+		return holdsArray(t.Ok) || holdsArray(t.Err)
 	case *types.Named:
 		for _, f := range t.Obj.Fields {
 			if holdsArray(f.Type) {
 				return true
+			}
+		}
+		for _, v := range t.Obj.Variants {
+			for _, p := range v.Payloads {
+				if holdsArray(p) {
+					return true
+				}
 			}
 		}
 	}

@@ -695,8 +695,8 @@ func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, value
 		e.value = func(in loanState) loanRefs { return maps.Clone(in[values[0]]) }
 	case "raw_data":
 		// A30: keep origin metadata in the pointer without keeping the
-		// source view live through the pointer's uses. The native copy of
-		// an inline variant payload cannot supply the original address.
+		// source view live through the pointer's uses. A payload bound
+		// from a named place is lowered at that place (T152).
 		e.rawData = values[0]
 		e.value = func(in loanState) loanRefs {
 			return loanRetag(loanBacking(in[values[0]]), loanPointer)

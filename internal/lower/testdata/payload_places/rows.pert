@@ -1,0 +1,84 @@
+// F1, O19, O20, K13 (T152; T133 #13): a payload bound from a named
+// place is that place. A view into it, kept past the arm or returned,
+// reads the subject's storage, and raw_data of it points there.
+struct P { x: [u8; 4], y: [u8; 4] }
+enum Shape { Bytes([u8; 4]), Two(P) }
+
+fn noise(n: u64) -> u64 { let z = [n, n + 1u64, n + 2u64, n + 3u64, n + 4u64, n + 5u64, n + 6u64, n + 7u64]; var t = 0u64; for e in z { t += e; } return t; }
+fn digits(v: View<Bytes>) -> u64 { var t = 0u64; for b in v { t = t * 10u64 + convert<u64>(b); } return t; }
+
+// A view of a payload outlives its arm and the loop iteration.
+@export("kept_view")
+fn kept_view() -> u64 {
+	let shapes = [Shape::Bytes([1u8, 2u8, 3u8, 4u8]), Shape::Two(P(x: [5u8, 6u8, 7u8, 8u8], y: [9u8, 9u8, 9u8, 9u8]))];
+	let keep = [0u8];
+	var first = keep[..];
+	var second = keep[..];
+	var i = 0usize;
+	while i < 2usize {
+		match shapes[i] {
+			Shape::Bytes(b) => { first = b[..]; },
+			Shape::Two(p) => { second = p.x[..]; },
+		}
+		i += 1usize;
+	}
+	_ = noise(77u64);
+	return digits(first) * 10000u64 + digits(second);
+}
+
+// A view returned through a function from a payload of its parameter.
+fn payload_view(s: read Shape) -> View<Bytes> from s {
+	return match s {
+		Shape::Bytes(b) => b[..],
+		Shape::Two(p) => p.y[..],
+	};
+}
+
+@export("returned_view")
+fn returned_view() -> u64 {
+	let s = Shape::Two(P(x: [1u8, 1u8, 1u8, 1u8], y: [4u8, 3u8, 2u8, 1u8]));
+	let v = payload_view(s);
+	_ = noise(5u64);
+	return digits(v);
+}
+
+// raw_data of a payload view points into the subject's storage, so the
+// bytes read through it later are the subject's.
+@trusted("the pointer designates four bytes of s, which lives through the read")
+@export("raw_payload")
+fn raw_payload() -> u64 {
+	let s = Shape::Bytes([7u8, 5u8, 3u8, 1u8]);
+	let p = match s { Shape::Bytes(b) => raw_data(b[..]), Shape::Two(q) => raw_data(q.x[..]) };
+	_ = noise(3u64);
+	return digits(raw_read_bytes(p, 4usize));
+}
+
+// Shared arms pass the payload's place; a returning call keeps it.
+enum E { A([u8; 2]), B([u8; 2]) }
+fn id(v: View<Bytes>) -> View<Bytes> from v { return v; }
+fn shared(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => id(a[..]) }; }
+@export("shared_view")
+fn shared_view() -> u64 {
+	let e = E::B([4u8, 2u8]);
+	let v = shared(e);
+	_ = noise(9u64);
+	return digits(v);
+}
+
+// A view kept from an earlier iteration of a match over a conditional of
+// places still reads its own subject.
+@export("loop_view")
+fn loop_view() -> u64 {
+	let first = E::A([1u8, 9u8]);
+	let second = E::B([3u8, 7u8]);
+	let base = [0u8];
+	var v = base[..];
+	var total = 0u64;
+	for i in 0u8..2u8 {
+		match (if i == 0u8 { first } else { second }) {
+			E::A(a) | E::B(a) => { if i == 0u8 { v = a[..]; } else { total = digits(a[..]); } },
+		}
+	}
+	_ = noise(1u64);
+	return digits(v) * 100u64 + total;
+}

@@ -323,7 +323,20 @@ func (b *builder) matchStmt(s *syntax.MatchStmt) {
 // Switch edges are parameterless; each selected alternative extracts its payload.
 func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	pats func(int) []syntax.Pattern, arm func(int) *ir.Value) *ir.Value {
-	subject := b.expr(expr)
+	var subject *ir.Value
+	outer := b.subjectAddr
+	defer func() { b.subjectAddr = outer }()
+	b.subjectAddr = nil
+	if b.payloadPlaces(expr, n, pats) {
+		// F1, O19, O20 (T152): a payload bound from a named place is that
+		// place; it is lent at its address in the subject's storage.
+		b.subjectAddr = b.placeAddr(expr, site)
+		if b.live() {
+			subject = b.emit(ir.Op{Kind: ir.LoadAddr, Args: []*ir.Value{b.subjectAddr}}, b.info.Types[expr], site)
+		}
+	} else {
+		subject = b.expr(expr)
+	}
 	b.cleanups(check.FullExpression{Node: expr}) // O37: a statement subject
 	if !b.live() {
 		return nil
@@ -394,7 +407,7 @@ func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.P
 		values := b.variantArm(subject, dispatch, p)
 		for _, id := range p.Bindings {
 			if value := values[b.info.Defs[id]]; value != nil {
-				b.bind(id, value, id.Sp)
+				b.bindPayload(id, value)
 			}
 		}
 	default:
@@ -414,6 +427,13 @@ func (b *builder) variantArm(subject *ir.Value, dispatch *ir.Switch, p *syntax.V
 	b.releaseIgnored(subject, p)
 	values := make(map[check.Object]*ir.Value)
 	for j, id := range p.Bindings {
+		if id.Name != "_" && b.subjectAddr != nil && b.payloadPlace(b.info.Defs[id]) {
+			// F1, T152: the payload's place in the subject's storage.
+			obj := b.info.Defs[id].(*check.Local)
+			values[obj] = b.emit(ir.Op{Kind: ir.FieldAddr, Args: []*ir.Value{b.subjectAddr},
+				Fields: []int{payloadIndex(subject.Type, v.Variant.Index, j)}}, &types.RawPtr{Elem: obj.Type}, p.Sp)
+			continue
+		}
 		if id.Name != "_" {
 			obj := b.info.Defs[id].(*check.Local)
 			values[obj] = b.emit(ir.Op{Kind: ir.VariantPayload, Variant: v.Variant.Index, Fields: []int{j},
@@ -431,7 +451,11 @@ func (b *builder) sharedArm(subject *ir.Value, dispatch *ir.Switch, pats []synta
 	for _, id := range pats[0].(*syntax.VariantPat).Bindings {
 		if id.Name != "_" {
 			ids = append(ids, id)
-			body.Params = append(body.Params, b.value(b.info.Defs[id].(*check.Local).Type))
+			t := b.info.Defs[id].(*check.Local).Type
+			if b.payloadPlace(b.info.Defs[id]) {
+				t = &types.RawPtr{Elem: t} // T152: the payload's address
+			}
+			body.Params = append(body.Params, b.value(t))
 		}
 	}
 	for _, pat := range pats {
@@ -448,8 +472,47 @@ func (b *builder) sharedArm(subject *ir.Value, dispatch *ir.Switch, pats []synta
 	}
 	b.current = body
 	for i, id := range ids {
-		b.bind(id, body.Params[i], id.Sp)
+		b.bindPayload(id, body.Params[i])
 	}
+}
+
+// payloadPlaces reports a subject that names storage and an arm binding a
+// payload that lowering keeps in memory (an addressed binding that does
+// not copy): such payloads are bound at their place (F1, T152).
+func (b *builder) payloadPlaces(expr syntax.Expr, n int, pats func(int) []syntax.Pattern) bool {
+	if !b.cellPlace(expr) {
+		return false
+	}
+	for i := range n {
+		for _, p := range pats(i) {
+			if v, ok := p.(*syntax.VariantPat); ok {
+				for _, id := range v.Bindings {
+					if b.payloadPlace(b.info.Defs[id]) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// payloadPlace reports a payload binding lent at its place: an addressed
+// binding of a type that does not copy implicitly.
+func (b *builder) payloadPlace(obj check.Object) bool {
+	local, ok := obj.(*check.Local)
+	return ok && b.addressed[obj] && local.Type != nil && !check.CopiesImplicitly(local.Type)
+}
+
+// bindPayload binds a payload: at its address in the subject's storage
+// when variantArm gave one (T152), else as a value.
+func (b *builder) bindPayload(id *syntax.Ident, value *ir.Value) {
+	obj := b.info.Defs[id]
+	if p, ok := value.Type.(*types.RawPtr); ok && b.subjectAddr != nil && b.payloadPlace(obj) {
+		b.bindings[obj] = binding{slot: &ir.Slot{Name: id.Name, Type: p.Elem, Ref: value}}
+		return
+	}
+	b.bind(id, value, id.Sp)
 }
 
 type loop struct {
@@ -615,4 +678,22 @@ func (b *builder) continueLoop(site source.Span) {
 		b.loop.step = b.block()
 	}
 	b.end(&ir.Jump{To: b.loop.step})
+}
+
+// payloadIndex is the storage field of payload position of variant in a
+// value of type t (T20): after the tag, Option has its one payload, Result
+// one field per variant, and an enum one field per payload of each
+// variant in declared order, as the LLVM backend lays them out.
+func payloadIndex(t types.Type, variant, position int) int {
+	switch t := t.(type) {
+	case *types.Result:
+		return 1 + variant
+	case *types.Named:
+		field := 1
+		for _, v := range t.Obj.Variants[:variant] {
+			field += len(v.Payloads)
+		}
+		return field + position
+	}
+	return 1
 }

@@ -124,7 +124,7 @@ func TestDeclTypesDiagnostics(t *testing.T) {
 		{map[string]string{"app::a": "@repr(u8)\nenum E { A = 0, B = 0, C = 0 }"}, "TYPE.0018 TYPE.0018"},
 		{map[string]string{"app::a": "@repr(u8)\nenum E { A = -1 }"}, "TYPE.0019"},
 		{map[string]string{"app::a": "@repr(u8)\nenum E { A = 0, B = 0u8 }"}, "TYPE.0018"},
-		{map[string]string{"app::a": "fn f(x: target::Os::Linux, y: read [u8; target::x]) {}"}, "TYPE.0006 TOOL.0015"},
+		{map[string]string{"app::a": "fn f(x: target::Os::Linux, y: read [u8; target::x]) {}"}, "TYPE.0006 NAME.0001"}, // Q35 (T152)
 		{map[string]string{"app::a": "@repr(u8)\nenum E { A = 1 + 1 }"}, ""},
 		{map[string]string{"app::a": "@repr(u8)\nenum E { A = 0, B(u8) }"}, ""},
 		{map[string]string{"app::a": "@repr(i8)\nenum E { A = 200 }"}, ""},

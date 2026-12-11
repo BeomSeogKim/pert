@@ -62,15 +62,15 @@ func TestLoans(t *testing.T) {
 		{"a shared return checks the selected second alternative's origin",
 			"enum E { A(View<Text>), B(View<Text>) } fn f(x: View<Text>) -> View<Text> from static { return match E::B(x) { E::A(a) | E::B(a) => a }; }", []string{"LOAN.0006"}},
 		{"inline payload storage cannot supply a returned view",
-			"enum E { A([u8; 2]), B([u8; 2]) } fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => a[..] }; }", []string{UnsupportedCode}},
+			"enum E { A([u8; 2]), B([u8; 2]) } fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => a[..] }; }", nil}, // T152: the payload is bound at its place in e
 		{"inline payload view still cannot escape through a returning call",
-			"enum E { A([u8; 2]), B([u8; 2]) } fn id(v: View<Bytes>) -> View<Bytes> from v { return v; } fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => id(a[..]) }; }", []string{UnsupportedCode}},
+			"enum E { A([u8; 2]), B([u8; 2]) } fn id(v: View<Bytes>) -> View<Bytes> from v { return v; } fn f(e: read E) -> View<Bytes> from e { return match e { E::A(a) | E::B(a) => id(a[..]) }; }", nil}, // T152: the payload is bound at its place in e
 		{"inline payload view can be used in its arm",
 			"enum E { A([u8; 2]), B([u8; 2]) } fn f(e: read E) -> usize { return match e { E::A(a) | E::B(a) => len(a[..]) }; }", nil},
 		{"inline payload view cannot survive its arm in a loop",
-			"enum E { A([u8; 2]), B([u8; 2]) } fn f(first: read E, second: read E, n: u8) { let base = [0u8]; var v = base[..]; for i in 0..n { match (if i == 0 { first } else { second }) { E::A(a) | E::B(a) => { if i == 0 { v = a[..]; } else { _ = len(v); } } } } }", []string{UnsupportedCode}},
+			"enum E { A([u8; 2]), B([u8; 2]) } fn f(first: read E, second: read E, n: u8) { let base = [0u8]; var v = base[..]; for i in 0..n { match (if i == 0 { first } else { second }) { E::A(a) | E::B(a) => { if i == 0 { v = a[..]; } else { _ = len(v); } } } } }", nil}, // T152: the payload is bound at its place in e
 		{"inline payload view cannot supply a raw address",
-			`enum E { A([u8; 2]), B([u8; 2]) } @trusted("test") fn f(e: read E) { match e { E::A(a) | E::B(a) => { _ = raw_data(a[..]); } } }`, []string{UnsupportedCode}},
+			`enum E { A([u8; 2]), B([u8; 2]) } @trusted("test") fn f(e: read E) { match e { E::A(a) | E::B(a) => { _ = raw_data(a[..]); } } }`, nil}, // T152: the payload is bound at its place in e
 		{"result borrowed from an aggregate's contained view",
 			writer + "fn unwrap(o: read Option<View<Bytes>>) -> View<Bytes> from o { return match o { Some(v) => v, None => return unwrap(o) }; } fn f() { var a = [0u8]; let o = Some(a[..]); let v = unwrap(o); w(write a[0]); _ = len(v); }",
 			[]string{"LOAN.0001"}},

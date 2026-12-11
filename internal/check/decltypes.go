@@ -248,7 +248,9 @@ func (c *typeChecker) array(t *syntax.ArrayType) types.Type {
 func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	if path, ok := t.Len.(*syntax.PathExpr); ok && c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]] == nil {
 		if c.builtinModule(path.Path) {
-			c.report(UnsupportedCode, t.Sp, "array length expression not supported in stage 0")
+			// Q35 (T152): an absent member of a built-in module has no
+			// value binding, as in any other value expression.
+			c.report("NAME.0001", path.Sp, "the built-in module has no such value member")
 		}
 		return 0, false
 	}
