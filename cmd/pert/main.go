@@ -24,8 +24,12 @@ func run(args []string, stdout io.Writer) int {
 	jsonOut := false
 	commandIndex := -1
 	var rest []string
+	childArgs := false
 	for i, a := range args {
-		if a == "--json" {
+		if len(rest) > 0 && rest[0] == "run" && a == "--" {
+			childArgs = true
+		}
+		if a == "--json" && !childArgs {
 			jsonOut = true
 			continue
 		}
@@ -54,8 +58,12 @@ func run(args []string, stdout io.Writer) int {
 		r = driver.Explain(".", rest[1:])
 	case rest[0] == "test":
 		r = driver.Test(".", rest[1:])
+	case rest[0] == "run":
+		r = driver.Run(".", rest[1:])
+	case rest[0] == "bench":
+		r = driver.Bench(".", rest[1:])
 	default:
-		// The other commands are not implemented yet.
+		// The guide command is not implemented yet.
 		r = result.New(rest[0], rest[1:], "internal_failure")
 	}
 	var err error

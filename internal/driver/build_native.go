@@ -41,20 +41,9 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 		return fail(&stages.Emit, "TARGET.0006", fmt.Sprintf("Cannot build %s product %q for %s.", product.Kind, product.Name, target.ID))
 	}
 	// G13, G20: a native prerequisite is independent of the checked inputs.
-	xcrun, err := exec.LookPath("xcrun")
+	xcrun, sdk, err := nativeSDK()
 	if err != nil {
-		return fail(&stages.Emit, "TARGET.0004", "Cannot locate xcrun for the macOS SDK.")
-	}
-	sdkOutput, err := exec.Command(xcrun, "--sdk", "macosx", "--show-sdk-path").Output()
-	if err != nil {
-		return fail(&stages.Emit, "TARGET.0004", "Cannot locate the macOS SDK with xcrun.")
-	}
-	sdk := strings.TrimSpace(string(sdkOutput))
-	if info, err := os.Stat(sdk); err != nil || !info.IsDir() {
-		return fail(&stages.Emit, "TARGET.0004", "The macOS SDK directory is unavailable.")
-	}
-	if err := exec.Command(xcrun, "--find", "clang").Run(); err != nil {
-		return fail(&stages.Emit, "TARGET.0004", "Cannot locate clang with xcrun.")
+		return fail(&stages.Emit, "TARGET.0004", err.Error())
 	}
 
 	// Q-I, G23: use private intermediates and publish the archive only once

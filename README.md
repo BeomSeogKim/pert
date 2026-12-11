@@ -179,13 +179,35 @@ follows from the outcome.
 | | `invalid_invocation`: an unknown kind, or a missing or malformed selector | 2 |
 | `pert explain CODE` or `OCCURRENCE` | `explained` | 0 |
 | | `absent`: the code or the occurrence is unknown | 1 |
-| `pert run`, `bench`, `guide` | `internal_failure`: not implemented yet | 3 |
+| `pert run [PRODUCT] [-- ARGS...]` | `exited_zero`: the selected executable returned zero | 0 |
+| | `exited_nonzero`, `trapped`, `abnormal`, `timeout`: the child ended without a successful exit | 1 |
+| | `launch_failed`: an attempted launch could not start the executable | 2 |
+| `pert bench [ID...]` | `measured`: every checksum matched in a single build | 0 |
+| | `compared`, `inconclusive`: paired measurements used the plan's margin where declared | 0 |
+| | `checksum_mismatch`: a benchmark returned an unexpected checksum | 1 |
+| `pert guide` | `internal_failure`: not implemented yet | 3 |
 
-`check`, `build` and `test` default to `--config debug`. `fmt` without files
+`check`, `build`, `run`, `test` and `bench` default to `--config debug`. `fmt` without files
 formats every module of the plan except fixture sources; with `--check` it
 reports and changes nothing. `plan` without `--write-lock` reads the lock
-but does not compare it with the installed toolchain; `check`, `build` and
-`test` do.
+but does not compare it with the installed toolchain. All five commands
+that perform checking verify the lock against the installed toolchain.
+
+`run` selects the sole executable product by default. With several
+executables, pass its exact product name. Put child arguments after `--`
+and tool options, including `--json`, before it. The child runs in the
+package directory. `--timeout-ms N` sets its deadline in milliseconds
+(default 10000). The result carries the exit value or termination evidence
+and the digest and byte count of each captured stream.
+
+`bench` selects all declared benchmark IDs by default. For a comparison,
+`--against DIR` selects another locked package. `--against-config CONFIG`
+sets the second configuration and may be used alone to compare two
+configurations of the current package. `--seed N` takes a decimal unsigned
+64-bit seed and defaults to 1. Both arms must agree on the plan-owned
+measurement protocol, including the margin. `--instrument allocation`
+requests allocation counters and gives the instrumented build a distinct
+identity. The native harness has a 60-second deadline for each reply.
 
 `pert query` supports ten kinds: `symbol-at`, `definition`, `callers`,
 `callee-at`, `facts`, `noalloc-witness`, `parameter-authority`, `releases`,
@@ -205,10 +227,6 @@ $ pert check > /dev/null; echo "exit $?"
 exit 0
 $ pert check --json | head -c 48; echo
 {"schema":"1.1","command":"check","selectors":[]
-$ pert run | head -1
-result 1.1 run internal_failure
-$ pert run > /dev/null; echo "exit $?"
-exit 3
 ```
 
 ### Notes for coding agents
@@ -307,8 +325,11 @@ are the evidence for each item.
   with `TARGET.0006`. The Linux and Windows signature catalogs of the example
   toolchain are empty, and its Darwin catalog lists only `abort` and `write`
   ([`docs/target-files.md`](docs/target-files.md)).
-- **Commands.** `pert run`, `bench` and `guide` are not implemented.
-  The `tools` field in the `pert plan` view is unavailable.
+- **Execution.** `run` and `bench` execute on arm64 macOS. The standalone
+  launcher supplies a system allocator when declared. Benchmarks carry
+  unavailable allocation coverage when the linked Pert modules declare
+  foreign functions. `guide` is pending, and the `tools` field in the
+  `pert plan` view is unavailable.
 - **Dependencies.** A package with dependencies fails with
   `internal_failure` and the message "Package dependencies are not
   supported yet." (`TOOL.0011`).

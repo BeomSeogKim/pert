@@ -55,6 +55,30 @@ func TestCLIConformance(t *testing.T) {
 		t.Chdir(filepath.Join(data, "deps"))
 	}
 	const executable = `,"products":[{"kind":"executable","name":"sample","entry":"app::sample"}]`
+	const executables = `,"products":[{"kind":"executable","name":"sample","entry":"app::sample"},{"kind":"executable","name":"other","entry":"app::other"}]`
+	const runZero = "fn main() -> u8 { return 0; }\n"
+	const benchBody = "@bench\nfn checksum(input: read Bytes) -> u64 { return convert<u64>(input[0]); }\n"
+	runPackage := func(t *testing.T, source string) {
+		cliPackage(t, cliMac, source, executable)
+	}
+	benchPackage := func(t *testing.T, source, checksum, options string) {
+		cliWrite(t, "fixture.bin", "abc")
+		cliPackage(t, cliMac, source, `,"benchmarks":[{"id":"bytes","function":"app::sample::checksum","fixture":"fixture.bin",`+
+			`"fixture_digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",`+
+			`"checksum":"`+checksum+`","unit":"byte","units":3,"warmup":1,"samples":3,"batch":2048`+options+` }]`)
+	}
+	benchAgainst := func(t *testing.T, options string) {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir("other", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(filepath.Join(dir, "other"))
+		benchPackage(t, benchBody+"fn second() {}\n", "97", options)
+		t.Chdir(dir)
+	}
 	const absentEntry = `,"products":[{"kind":"executable","name":"sample","entry":"app::missing"}]`
 	const library = `,"products":[{"kind":"static_library","name":"sample","entry":"app::sample"}]`
 	const unknownDeadline = `,"tests":{"deadlines":{"app::sample::missing":100}}`
@@ -74,6 +98,12 @@ func TestCLIConformance(t *testing.T) {
 		if err := exec.Command("xcrun", "--sdk", "macosx", "--show-sdk-path").Run(); err != nil {
 			t.Skipf("macOS SDK unavailable: %v", err)
 		}
+	}
+	nativeBench := func(t *testing.T) {
+		if os.Getenv("PERT_TEST_BENCH") != "1" {
+			t.Skip("set PERT_TEST_BENCH=1 to execute native benchmark samples")
+		}
+		native(t)
 	}
 	rejectEmit := func(t *testing.T) {
 		// A deterministic compiler failure after the SDK and clang probes.
@@ -148,6 +178,144 @@ esac
 			cliPackage(t, cliMac, cliSource, library)
 		}},
 		{"build/current_internal_failure", []string{"build", "--config", "release"}, "internal_failure", 3, dependencies},
+
+		{"run/invalid", []string{"run", "--bad"}, "invalid_invocation", 2, nil},
+		{"run/ambiguous", []string{"run"}, "invalid_invocation", 2, func(t *testing.T) {
+			cliWrite(t, "src/other.pert", runZero)
+			cliPackage(t, cliMac, runZero, executables)
+		}},
+		{"run/missing", []string{"run"}, "missing_prerequisite", 2, func(t *testing.T) {
+			runPackage(t, runZero)
+			if err := os.Remove("build.lock.json"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"run/unsupported", []string{"run"}, "unsupported", 2, func(t *testing.T) {
+			runPackage(t, runZero+"fn b(x: read [u8; sizeof(u32)]) {}\n")
+		}},
+		{"run/violated", []string{"run"}, "violated", 1, func(t *testing.T) {
+			runPackage(t, "fn main() -> u8 { return missing(); }\n")
+		}},
+		{"run/bad_entry_signature", []string{"run"}, "violated", 1, func(t *testing.T) {
+			runPackage(t, "fn main() -> u64 { return 0; }\n")
+		}},
+		{"run/current_internal_failure", []string{"run"}, "internal_failure", 3, dependencies},
+		{"run/internal_failure", []string{"run"}, "internal_failure", 3, func(t *testing.T) {
+			native(t)
+			runPackage(t, runZero)
+			t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+		}},
+		{"run/emission_failure", []string{"run"}, "build_failed", 1, func(t *testing.T) {
+			native(t)
+			runPackage(t, runZero)
+			rejectEmit(t)
+		}},
+		{"run/exited_zero", []string{"run", "other", "--", "--json", "--config", "child"}, "exited_zero", 0, func(t *testing.T) {
+			native(t)
+			cliWrite(t, "src/other.pert", runZero)
+			cliPackage(t, cliMac, "fn main() -> u8 { return 19; }\n", executables)
+		}},
+		{"run/exited_nonzero", []string{"run", "--config", "release"}, "exited_nonzero", 1, func(t *testing.T) {
+			native(t)
+			runPackage(t, "fn main() -> u8 { return 7; }\n")
+		}},
+		{"run/trapped", []string{"run", "--config", "release"}, "trapped", 1, func(t *testing.T) {
+			native(t)
+			runPackage(t, "fn main() -> u8 { assert(false); return 0; }\n")
+		}},
+		{"run/abnormal", []string{"run"}, "abnormal", 1, func(t *testing.T) {
+			native(t)
+			runPackage(t, `@unsafe_call("The caller accepts process termination.")
+@authority(none)
+extern(C, "abort") fn stop();
+@trusted("The entry intentionally tests host termination.")
+fn main() -> u8 { stop(); return 0; }
+`)
+		}},
+		{"run/timeout", []string{"run", "--timeout-ms", "100"}, "timeout", 1, func(t *testing.T) {
+			native(t)
+			runPackage(t, "fn main() -> u8 { while true {} return 0; }\n")
+		}},
+		{"run/launch_failed", []string{"run"}, "launch_failed", 2, func(t *testing.T) {
+			native(t)
+			runPackage(t, "fn main(network: Network) -> u8 { return 0; }\n")
+		}},
+		{"run/optional_grant", []string{"run"}, "exited_zero", 0, func(t *testing.T) {
+			native(t)
+			runPackage(t, `fn main(network: Option<Network>) -> u8 {
+    match network { None => { return 0; }, Some(_) => { return 1; } }
+}
+`)
+		}},
+
+		{"bench/invalid", []string{"bench", "--margin", "0.1"}, "invalid_invocation", 2, nil},
+		{"bench/unknown_id", []string{"bench", "other"}, "invalid_invocation", 2, func(t *testing.T) {
+			benchPackage(t, benchBody, "97", "")
+		}},
+		{"bench/fixture_digest", []string{"bench"}, "invalid_invocation", 2, func(t *testing.T) {
+			benchPackage(t, benchBody, "97", "")
+			cliWrite(t, "fixture.bin", "def")
+		}},
+		{"bench/missing", []string{"bench"}, "missing_prerequisite", 2, func(t *testing.T) {
+			benchPackage(t, benchBody, "97", "")
+			if err := os.Remove("fixture.bin"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"bench/unsupported", []string{"bench"}, "unsupported", 2, func(t *testing.T) {
+			benchPackage(t, benchBody+"fn b(x: read [u8; sizeof(u32)]) {}\n", "97", "")
+		}},
+		{"bench/violated", []string{"bench"}, "violated", 1, func(t *testing.T) {
+			benchPackage(t, benchBody+"fn a() -> u8 { return missing(); }\n", "97", "")
+		}},
+		{"bench/bad_signature", []string{"bench"}, "violated", 1, func(t *testing.T) {
+			benchPackage(t, "@bench\nfn checksum(input: read Bytes) -> u8 { return 97; }\n", "97", "")
+		}},
+		{"bench/current_internal_failure", []string{"bench"}, "internal_failure", 3, dependencies},
+		{"bench/internal_failure", []string{"bench"}, "internal_failure", 3, func(t *testing.T) {
+			native(t)
+			benchPackage(t, benchBody, "97", "")
+			t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+		}},
+		{"bench/fixture_symlink", []string{"bench"}, "missing_prerequisite", 2, func(t *testing.T) {
+			benchPackage(t, benchBody, "97", "")
+			if err := os.Rename("fixture.bin", "other.bin"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("other.bin", "fixture.bin"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"bench/emission_failure", []string{"bench"}, "build_failed", 1, func(t *testing.T) {
+			native(t)
+			benchPackage(t, benchBody, "97", "")
+			rejectEmit(t)
+		}},
+		{"bench/checksum_mismatch", []string{"bench", "bytes"}, "checksum_mismatch", 1, func(t *testing.T) {
+			nativeBench(t)
+			benchPackage(t, benchBody, "98", "")
+		}},
+		{"bench/measured", []string{"bench"}, "measured", 0, func(t *testing.T) {
+			nativeBench(t)
+			benchPackage(t, benchBody, "97", "")
+		}},
+		{"bench/allocation", []string{"bench", "--instrument", "allocation"}, "measured", 0, func(t *testing.T) {
+			nativeBench(t)
+			benchPackage(t, benchBody, "97", "")
+		}},
+		{"bench/inconclusive", []string{"bench", "--against-config", "release", "--seed", "17"}, "inconclusive", 0, func(t *testing.T) {
+			nativeBench(t)
+			benchPackage(t, benchBody, "97", "")
+		}},
+		{"bench/protocol_mismatch", []string{"bench", "--against", "other"}, "invalid_invocation", 2, func(t *testing.T) {
+			benchPackage(t, benchBody, "97", `,"margin":0.1`)
+			benchAgainst(t, `,"margin":0.2`)
+		}},
+		{"bench/compared", []string{"bench", "--against", "other", "--seed", "17"}, "compared", 0, func(t *testing.T) {
+			nativeBench(t)
+			benchPackage(t, benchBody, "97", `,"margin":1e100`)
+			benchAgainst(t, `,"margin":1e100`)
+		}},
 
 		{"test/invalid", []string{"test", "--bad"}, "invalid_invocation", 2, nil},
 		{"test/malformed_declaration_id", []string{"test", "app::sample::if"}, "invalid_invocation", 2, simple},
@@ -285,7 +453,7 @@ esac
 				if tc.setup != nil {
 					tc.setup(t)
 				}
-				out := cliProcess(t, bin, append(slices.Clone(args), "--json"), tc.exit)
+				out := cliProcess(t, bin, cliJSONArgs(args), tc.exit)
 				envelope = cliJSON(t, out, args, tc.outcome)
 				cliEvidence(t, tc.name, envelope)
 				if tc.name == "plan/write_lock_missing_main" {
@@ -304,6 +472,13 @@ esac
 			})
 		})
 	}
+}
+
+func cliJSONArgs(args []string) []string {
+	if i := slices.Index(args, "--"); args[0] == "run" && i > 0 {
+		return slices.Insert(slices.Clone(args), i, "--json")
+	}
+	return append(slices.Clone(args), "--json")
 }
 
 func cliProcess(t *testing.T, bin string, args []string, exit int) []byte {
@@ -388,7 +563,7 @@ func cliJSON(t *testing.T, out []byte, args []string, outcome string) map[string
 	cliEqual(t, "schema", envelope["schema"], "1.1")
 	cliEqual(t, "command", envelope["command"], args[0])
 	cliEqual(t, "outcome", envelope["outcome"], outcome)
-	cliEqual(t, "selectors", envelope["selectors"], append(slices.Clone(args[1:]), "--json"))
+	cliEqual(t, "selectors", envelope["selectors"], cliJSONArgs(args)[1:])
 	for _, key := range strings.Fields("plan_id input_hash toolchain rule_set configuration") {
 		raw := envelope[key]
 		if raw[0] == '{' {
@@ -426,7 +601,7 @@ func cliJSON(t *testing.T, out []byte, args []string, outcome string) map[string
 	cliDecode(t, envelope["elapsed_ms"], &durations)
 	var evidence map[string]json.RawMessage
 	cliDecode(t, envelope["evidence"], &evidence)
-	key := map[string]string{"check": "items", "test": "items", "fmt": "files", "query": "rows", "plan": "plan"}[args[0]]
+	key := map[string]string{"check": "items", "test": "items", "fmt": "files", "query": "rows", "plan": "plan", "run": "run", "bench": "bench"}[args[0]]
 	if key != "" && (evidence[key] == nil || string(evidence[key]) == "null") {
 		t.Errorf("V19 requires %q in %s evidence: %s", key, args[0], envelope["evidence"])
 	}
@@ -452,6 +627,10 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 	cliDecode(t, envelope["evidence"], &evidence)
 	cliDecode(t, envelope["end"], &end)
 	switch name {
+	case "run/exited_zero", "run/exited_nonzero", "run/trapped", "run/abnormal", "run/timeout", "run/launch_failed":
+		cliRunEvidence(t, name, evidence["run"], envelope["diagnostics"])
+	case "bench/measured", "bench/allocation", "bench/checksum_mismatch", "bench/inconclusive", "bench/compared":
+		cliBenchEvidence(t, name, evidence["bench"], envelope["diagnostics"])
 	case "check/clean_match":
 		var policy map[string]json.RawMessage
 		cliDecode(t, envelope["policy"], &policy)
@@ -532,7 +711,7 @@ func cliText(t *testing.T, out []byte, args []string, outcome string, envelope m
 	if len(lines) < 3 || lines[0] != "result 1.1 "+command+" "+outcome {
 		t.Fatalf("V25 result line: %q", lines[0])
 	}
-	order := strings.Fields("plan policy rule exempt target diag item product row file failure time end")
+	order := strings.Fields("plan policy rule exempt target diag item product run bench row file failure time end")
 	keys := map[string]string{
 		"plan":    "id inputs config toolchain rules format selectors view",
 		"policy":  "identity expected baseline rule_result report exemptions",
@@ -542,6 +721,8 @@ func cliText(t *testing.T, out []byte, args []string, outcome string, envelope m
 		"diag":    "code sev targets at span msg related rule fact subject witness rule_span because repair exempt path advice fixes id",
 		"item":    "id kind selected_by target outcome reason entered trap deadline_ms stdout stderr occurrences diagnostics",
 		"product": "target product path digest abi external_symbols native_libraries compiler_helpers",
+		"run":     "attempted launched exit trap signal timeout stdout stderr",
+		"bench":   "id target build unit units batch warmup checksum samples_ns stats allocation compare host",
 		"row":     "kind id span scope data",
 		"file":    "file status",
 		"failure": "stage fingerprint target flags replay",
@@ -600,11 +781,11 @@ func cliText(t *testing.T, out []byte, args []string, outcome string, envelope m
 	case "plan":
 		cliSameValue(t, "view", plan["view"], evidence["plan"])
 	}
-	for _, pair := range strings.Fields("item:items product:products file:files row:rows failure:failure") {
+	for _, pair := range strings.Fields("item:items product:products run:run bench:bench file:files row:rows failure:failure") {
 		tag, jsonKey, _ := strings.Cut(pair, ":")
 		var rows []map[string]json.RawMessage
 		if value := evidence[jsonKey]; value != nil {
-			if tag == "failure" {
+			if tag == "failure" || tag == "run" {
 				var row map[string]json.RawMessage
 				cliDecode(t, value, &row)
 				rows = append(rows, row)
@@ -617,7 +798,17 @@ func cliText(t *testing.T, out []byte, args []string, outcome string, envelope m
 			continue
 		}
 		for i, row := range rows {
+			if tag == "bench" {
+				textRecord, err := json.Marshal(records[tag][i])
+				if err != nil {
+					t.Fatal(err)
+				}
+				cliBenchRecord(t, textRecord)
+			}
 			for key, value := range row {
+				if tag == "bench" && (key == "samples_ns" || key == "stats" || key == "compare") {
+					continue // Each encoding measures a new invocation.
+				}
 				cliSameValue(t, tag+" "+key, records[tag][i][key], value)
 			}
 		}
@@ -655,5 +846,155 @@ func cliSameValue(t *testing.T, key string, text, wire json.RawMessage) {
 	cliDecode(t, wire, &want)
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%s = %s, want %s", key, text, wire)
+	}
+}
+
+func cliRunEvidence(t *testing.T, name string, raw, diagnostics json.RawMessage) {
+	t.Helper()
+	var run map[string]json.RawMessage
+	cliDecode(t, raw, &run)
+	cliEqual(t, "run.attempted", run["attempted"], true)
+	cliEqual(t, "run.launched", run["launched"], name != "run/launch_failed")
+	cliEqual(t, "run.timeout", run["timeout"], name == "run/timeout")
+	unavailable := map[string]string{"unavailable": "not_observable"}
+	want := map[string]any{"exit": unavailable, "trap": unavailable, "signal": unavailable}
+	switch name {
+	case "run/exited_zero":
+		want["exit"] = 0
+	case "run/exited_nonzero":
+		want["exit"] = 7
+	case "run/trapped":
+		var trap struct {
+			Kind string
+			Span []json.RawMessage
+		}
+		cliDecode(t, run["trap"], &trap)
+		if trap.Kind != "assert_failed" || len(trap.Span) != 3 {
+			t.Errorf("X24 trap evidence: %s", run["trap"])
+		}
+		delete(want, "trap")
+	case "run/abnormal":
+		var signal string
+		cliDecode(t, run["signal"], &signal)
+		if signal == "" {
+			t.Error("X24 abnormal termination lacks a signal")
+		}
+		delete(want, "signal")
+	}
+	for key, expected := range want {
+		cliEqual(t, "run."+key, run[key], expected)
+	}
+	for _, key := range []string{"stdout", "stderr"} {
+		if name == "run/launch_failed" {
+			cliEqual(t, "run."+key, run[key], unavailable)
+			continue
+		}
+		var stream struct {
+			Digest string
+			Bytes  int
+		}
+		cliDecode(t, run[key], &stream)
+		if !strings.HasPrefix(stream.Digest, "sha256:") || len(stream.Digest) != 71 ||
+			(key == "stderr" && name == "run/trapped" && stream.Bytes == 0) {
+			t.Errorf("X15 run.%s: %s", key, run[key])
+		}
+	}
+	code := map[string]string{"run/exited_nonzero": "TOOL.0005", "run/trapped": "TOOL.0006",
+		"run/abnormal": "TOOL.0007", "run/timeout": "TOOL.0008", "run/launch_failed": "TEST.0004"}[name]
+	if code != "" {
+		cliRuntimeDiagnostic(t, diagnostics, code, []string{"run"})
+	}
+}
+
+func cliBenchEvidence(t *testing.T, name string, raw, diagnostics json.RawMessage) {
+	t.Helper()
+	var records []json.RawMessage
+	cliDecode(t, raw, &records)
+	if len(records) != 1 {
+		t.Fatalf("V19 benchmark records: %s", raw)
+	}
+	cliBenchRecord(t, records[0])
+	var b map[string]json.RawMessage
+	cliDecode(t, records[0], &b)
+	switch name {
+	case "bench/checksum_mismatch":
+		cliEqual(t, "bench.samples_ns", b["samples_ns"], []int{})
+		cliRuntimeDiagnostic(t, diagnostics, "BENCH.0003", []string{"bench", "bytes"})
+	case "bench/measured":
+		cliEqual(t, "bench.compare", b["compare"], map[string]string{"unavailable": "not_requested"})
+		cliEqual(t, "bench.allocation", b["allocation"], map[string]string{"unavailable": "not_measured"})
+	case "bench/allocation":
+		cliEqual(t, "bench.allocation", b["allocation"], map[string]int{
+			"attempts": 0, "successes": 0, "requested_bytes": 0, "granted_bytes": 0,
+		})
+	case "bench/compared", "bench/inconclusive":
+		var comparison map[string]json.RawMessage
+		cliDecode(t, b["compare"], &comparison)
+		cliEqual(t, "bench.compare.seed", comparison["seed"], "17")
+		var other string
+		cliDecode(t, comparison["against"], &other)
+		if len(other) != 71 || !strings.HasPrefix(other, "sha256:") || string(b["build"]) == string(comparison["against"]) {
+			t.Errorf("C20 requires both build identities: %s", records[0])
+		}
+		var samples []int64
+		cliDecode(t, comparison["samples_b_ns"], &samples)
+		if len(samples) != 3 {
+			t.Errorf("C30 paired samples: %s", comparison["samples_b_ns"])
+		}
+		var interval [2]float64
+		cliDecode(t, comparison["interval"], &interval)
+		if interval[0] > interval[1] {
+			t.Errorf("C30 interval: %v", interval)
+		}
+		if name == "bench/compared" {
+			cliEqual(t, "bench.compare.verdict", comparison["verdict"], "equivalent")
+		} else {
+			cliEqual(t, "bench.compare.verdict", comparison["verdict"], "inconclusive")
+			cliEqual(t, "bench.compare.margin", comparison["margin"], map[string]string{"unavailable": "not_requested"})
+			cliRuntimeDiagnostic(t, diagnostics, "BENCH.0005", []string{"bench", "bytes"})
+		}
+	}
+}
+
+func cliBenchRecord(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var b map[string]json.RawMessage
+	cliDecode(t, raw, &b)
+	cliEqual(t, "bench.id", b["id"], "bytes")
+	cliEqual(t, "bench.target", b["target"], cliMac)
+	cliEqual(t, "bench.unit", b["unit"], "byte")
+	cliEqual(t, "bench.units", b["units"], 3)
+	cliEqual(t, "bench.warmup", b["warmup"], 1)
+	cliEqual(t, "bench.batch", b["batch"], 2048)
+	var samples []int64
+	if len(b["samples_ns"]) != 0 {
+		cliDecode(t, b["samples_ns"], &samples)
+	}
+	if len(samples) == 0 {
+		cliEqual(t, "bench.stats", b["stats"], map[string]string{"unavailable": "not_measured"})
+		return
+	}
+	if len(samples) != 3 {
+		t.Fatalf("V22 samples: %s", b["samples_ns"])
+	}
+	slices.Sort(samples)
+	cliEqual(t, "bench.stats", b["stats"], map[string]int64{"min": samples[0], "median": samples[1], "max": samples[2]})
+}
+
+func cliRuntimeDiagnostic(t *testing.T, raw json.RawMessage, code string, fact []string) {
+	t.Helper()
+	var records []struct {
+		Code string
+		Fact []string
+	}
+	cliDecode(t, raw, &records)
+	matches := 0
+	for _, d := range records {
+		if d.Code == code && slices.Equal(d.Fact, fact) {
+			matches++
+		}
+	}
+	if matches != 1 {
+		t.Errorf("V30 occurrences of %s for %v = %d, want 1", code, fact, matches)
 	}
 }

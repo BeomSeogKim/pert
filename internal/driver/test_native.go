@@ -149,20 +149,9 @@ func (t *testRun) build(cases []testCase) string {
 		return ""
 	}
 	// G13, G20: the same native prerequisites as a product build.
-	xcrun, err := exec.LookPath("xcrun")
+	xcrun, sdk, err := nativeSDK()
 	if err != nil {
-		return fail(&t.stages.Emit, "TARGET.0004", "Cannot locate xcrun for the macOS SDK.")
-	}
-	sdkOutput, err := exec.Command(xcrun, "--sdk", "macosx", "--show-sdk-path").Output()
-	if err != nil {
-		return fail(&t.stages.Emit, "TARGET.0004", "Cannot locate the macOS SDK with xcrun.")
-	}
-	sdk := strings.TrimSpace(string(sdkOutput))
-	if info, err := os.Stat(sdk); err != nil || !info.IsDir() {
-		return fail(&t.stages.Emit, "TARGET.0004", "The macOS SDK directory is unavailable.")
-	}
-	if err := exec.Command(xcrun, "--find", "clang").Run(); err != nil {
-		return fail(&t.stages.Emit, "TARGET.0004", "Cannot locate clang with xcrun.")
+		return fail(&t.stages.Emit, "TARGET.0004", err.Error())
 	}
 
 	// The test executable stays apart from the product library (Q-I).
@@ -444,6 +433,10 @@ func termination(status syscall.WaitStatus, entered bool) string {
 // trapEvidence accepts E11's final record only when the compiler emitted
 // its kind and span in this build (E13), with an X6 suffix for assert_eq.
 func (t *testRun) trapEvidence(stderr []byte) *testTrap {
+	return linkedTrapEvidence(t.ll, stderr)
+}
+
+func linkedTrapEvidence(ll string, stderr []byte) *testTrap {
 	text, ok := bytes.CutSuffix(stderr, []byte("\n"))
 	if !ok {
 		return nil
@@ -469,7 +462,7 @@ func (t *testRun) trapEvidence(stderr []byte) *testTrap {
 			}
 		}
 	}
-	if !strings.Contains(t.ll, `c"`+llvmText(linked)+`"`) {
+	if !strings.Contains(ll, `c"`+llvmText(linked)+`"`) {
 		return nil
 	}
 	var parsed struct {

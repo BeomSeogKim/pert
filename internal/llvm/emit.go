@@ -18,6 +18,15 @@ import (
 // Emit prints m as LLVM IR text for target (a G1 target ID) with the
 // deployment floor minOS (e.g. "13.0").
 func Emit(m *ir.Module, target, minOS string) (string, error) {
+	return emitModule(m, target, minOS, false)
+}
+
+// EmitWithAllocationCounters instruments allocator callbacks (C23, C24).
+func EmitWithAllocationCounters(m *ir.Module, target, minOS string) (string, error) {
+	return emitModule(m, target, minOS, true)
+}
+
+func emitModule(m *ir.Module, target, minOS string, countAllocations bool) (string, error) {
 	if target != "aarch64-apple-darwin" {
 		return "", fmt.Errorf("unsupported LLVM target %q", target)
 	}
@@ -39,7 +48,7 @@ func Emit(m *ir.Module, target, minOS string) (string, error) {
 	// G23: visit the source order and order synthesized declarations by name.
 	for _, fn := range m.Funcs {
 		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps, texts: texts,
-			declared: declared, incoming: map[*ir.Block][]edge{}}
+			declared: declared, countAllocations: countAllocations, incoming: map[*ir.Block][]edge{}}
 		var text strings.Builder
 		e.function(&text)
 		if e.err != nil {
@@ -72,21 +81,22 @@ type edge struct {
 }
 
 type emitter struct {
-	fn         *ir.Func
-	funcs      map[string]*ir.Func
-	intrinsics map[string]string
-	traps      map[string]string // trap record text -> global name
-	texts      map[string]string // text literal bytes -> global name
-	declared   map[string]string // extern symbol -> its LLVM signature
-	incoming   map[*ir.Block][]edge
-	code       *strings.Builder
-	label      string
-	temps      int
-	labels     int
-	aggregates map[*types.TypeName]bool // nominal aggregates whose layout is being printed
-	allocas    strings.Builder          // C ABI temporaries, at the top of the entry block
-	sret       string                   // the sret parameter of a C ABI function, or ""
-	err        error
+	countAllocations bool
+	fn               *ir.Func
+	funcs            map[string]*ir.Func
+	intrinsics       map[string]string
+	traps            map[string]string // trap record text -> global name
+	texts            map[string]string // text literal bytes -> global name
+	declared         map[string]string // extern symbol -> its LLVM signature
+	incoming         map[*ir.Block][]edge
+	code             *strings.Builder
+	label            string
+	temps            int
+	labels           int
+	aggregates       map[*types.TypeName]bool // nominal aggregates whose layout is being printed
+	allocas          strings.Builder          // C ABI temporaries, at the top of the entry block
+	sret             string                   // the sret parameter of a C ABI function, or ""
+	err              error
 }
 
 func (e *emitter) fail(format string, args ...any) {

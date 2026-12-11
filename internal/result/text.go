@@ -302,6 +302,24 @@ func (r *Result) WriteText(w io.Writer) error {
 		failure = evidence.Failure
 	case PlanEvidence:
 		failure = evidence.Failure
+	case RunEvidence:
+		run := evidence.Run
+		if err := rec("run", Field{"attempted", run.Attempted}, Field{"launched", run.Launched},
+			Field{"exit", run.Exit}, Field{"trap", run.Trap}, Field{"signal", run.Signal},
+			Field{"timeout", run.Timeout}, Field{"stdout", run.Stdout}, Field{"stderr", run.Stderr}); err != nil {
+			return err
+		}
+		failure = evidence.Failure
+	case BenchEvidence:
+		for _, b := range evidence.Bench {
+			if err := rec("bench", Field{"id", b.ID}, Field{"target", b.Target}, Field{"build", b.Build},
+				Field{"unit", b.Unit}, Field{"units", b.Units}, Field{"batch", b.Batch}, Field{"warmup", b.Warmup},
+				Field{"checksum", b.Checksum}, Field{"samples_ns", b.SamplesNS}, Field{"stats", b.Stats},
+				Field{"allocation", b.Allocation}, Field{"compare", b.Compare}, Field{"host", b.Host}); err != nil {
+				return err
+			}
+		}
+		failure = evidence.Failure
 	}
 	if f := failure; f != nil {
 		if err := rec("failure",

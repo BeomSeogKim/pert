@@ -37,6 +37,12 @@ func (e *emitter) allocateBuffer(op *ir.Op, result, typ string) {
 	acquire := e.temp("extractvalue %s %s, 1", allocatorType, grant)
 	data := e.temp("call ptr %s(ptr %s, i64 %s)", acquire, identity, length)
 	isNull := e.temp("icmp eq ptr %s, null", data)
+	if e.countAllocations {
+		const counter = "__pert_count_allocation"
+		e.intrinsics[counter] = "declare void @" + counter + "(i64, i32)\n"
+		success := e.temp("zext i1 %s to i32", e.temp("xor i1 %s, true", isNull))
+		e.line("call void @%s(i64 %s, i32 %s)", counter, length, success)
+	}
 	e.line("br i1 %s, label %%%s, label %%%s", isNull, failed, fill)
 	e.start(fill)
 	if op.Callee == "copy_bytes" {

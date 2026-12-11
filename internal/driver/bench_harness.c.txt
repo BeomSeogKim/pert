@@ -1,0 +1,90 @@
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+struct counts {
+    uint64_t attempts, successes, requested, granted;
+};
+
+#ifdef PERT_COUNT_ALLOCATIONS
+#include <stdatomic.h>
+
+static _Atomic uint64_t attempts, successes, requested, granted;
+
+void __pert_count_allocation(uint64_t size, int success) {
+    atomic_fetch_add_explicit(&attempts, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&requested, size, memory_order_relaxed);
+    if (success) {
+        atomic_fetch_add_explicit(&successes, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&granted, size, memory_order_relaxed);
+    }
+}
+
+static struct counts take_counts(void) {
+    return (struct counts){
+        atomic_exchange_explicit(&attempts, 0, memory_order_relaxed),
+        atomic_exchange_explicit(&successes, 0, memory_order_relaxed),
+        atomic_exchange_explicit(&requested, 0, memory_order_relaxed),
+        atomic_exchange_explicit(&granted, 0, memory_order_relaxed)
+    };
+}
+#endif
+
+static uint64_t now(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) exit(2);
+    return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
+}
+
+int PERT_ENTRY(int argc, char **argv) {
+    if (argc != 5) return 2;
+    size_t index = strtoul(argv[1], NULL, 10);
+    if (index >= sizeof functions / sizeof functions[0]) return 2;
+    bench_fn body = functions[index];
+    size_t batch = strtoul(argv[3], NULL, 10);
+    uint64_t expected = strtoull(argv[4], NULL, 10);
+    FILE *file = fopen(argv[2], "rb");
+    if (!file || fseek(file, 0, SEEK_END) != 0) return 2;
+    long length = ftell(file);
+    if (length < 0 || fseek(file, 0, SEEK_SET) != 0) return 2;
+    unsigned char *fixture = malloc(length ? (size_t)length : 1);
+    uint64_t *checksums = calloc(batch, sizeof *checksums);
+    if (!fixture || !checksums || fread(fixture, 1, length, file) != (size_t)length) return 2;
+    fclose(file);
+
+    // C19: the Pert body lives in a separate translation unit. Consuming
+    // every checksum outside the timed loop keeps verification out of samples.
+    if (dprintf(3, "ready\n") < 0) return 2;
+    int request;
+    while ((request = getchar()) != EOF) {
+        if ((request != 's' && request != 'w') || getchar() != '\n') return 2;
+        int measured = request == 's';
+        size_t count = measured ? batch : 1;
+        uint64_t start = measured ? now() : 0;
+        for (size_t i = 0; i < count; ++i) {
+            checksums[i] = body(fixture, (uint64_t)length);
+        }
+        uint64_t elapsed = measured ? now() - start : 0;
+        int valid = 1;
+        for (size_t i = 0; i < count; ++i) {
+            valid &= checksums[i] == expected;
+        }
+
+        struct counts counts = {0};
+        uint64_t instrument = 0;
+#ifdef PERT_COUNT_ALLOCATIONS
+        uint64_t observe = now();
+        counts = take_counts();
+        instrument = now() - observe;
+#endif
+        if (dprintf(3, "%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+                    valid ? "ok" : "mismatch", elapsed, counts.attempts, counts.successes,
+                    counts.requested, counts.granted, instrument) < 0) return 2;
+        if (!valid) break;
+    }
+    free(checksums);
+    free(fixture);
+    return 0;
+}
