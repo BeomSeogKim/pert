@@ -431,7 +431,7 @@ id="decoder::frame::unknown_kind_is_rejected"	outcome="pass"
 ```
 
 Pass an ID to run one test, as in `pert test decoder::frame::limit_is_enforced`.
-All seven examples are also run by `go test ./...` (`TestExamples`), so they
+All eight examples are also run by `go test ./...` (`TestExamples`), so they
 cannot drift from the compiler.
 
 ## 9. Asking the compiler: `pert query`
@@ -520,12 +520,108 @@ respectively, when the toolchain can produce them. `std` looks up a
 qualified name in the pinned standard-library catalog, when installed.
 The kinds are defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
 
+## 10. Running and measuring: `pert run` and `pert bench`
+
+`examples/wordcount` declares an executable product and a benchmark. Its
+plan names the entry module and the benchmark, with its fixture, digest and
+expected checksum, as copied from `examples/wordcount/build.plan.json`:
+
+```json
+  "products": [
+    { "kind": "executable", "name": "wordcount", "entry": "wordcount::count" }
+  ],
+  "benchmarks": [
+    {
+      "id": "words",
+      "function": "wordcount::count::bench_words",
+      "fixture": "fixture.txt",
+      "fixture_digest": "sha256:37fd292db97c3d86f9bdac78c79cca3350f71af6c134846a519e5fbb4ef6314f",
+      "checksum": "1800",
+      "unit": "byte",
+      "units": 8800,
+      "warmup": 10,
+      "samples": 15,
+      "batch": 200,
+      "margin": 0.1
+    }
+  ],
+```
+
+Copy it and its second implementation, `alt`, which has a plan of its own:
+
+```sh
+cp -R examples/wordcount "$work/wordcount"
+cd "$work/wordcount"
+pert plan --write-lock
+(cd alt && pert plan --write-lock)
+```
+
+`pert run` links the executable for the host and starts it. The record
+carries the exit value and, for each output stream, a digest and a byte
+count; `main` prints `4` and a newline, two bytes, and the digest is that
+of `4\n`:
+
+```sh
+pert run | grep -E '^(result|run)' | cut -f1-4,8
+printf '4\n' | shasum -a 256
+```
+
+```text
+result 1.1 run exited_zero
+run	attempted=true	launched=true	exit=0	stdout={"digest":"sha256:7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d","bytes":2}
+7de1555df0c2700329e815b93b32c571c3ea54dc967b89e81ab73b9972b72d1d  -
+```
+
+Arguments for the child go after `--`: `pert run -- a b`. Stage 0 has no
+operation on the `Args` grant, so this example does not read them.
+
+`pert bench` runs the declared benchmarks under the protocol of the plan:
+10 unmeasured calls, then 15 timed batches of 200 calls, each returning a
+checksum that the tool checks against `1800`. The record also lists the
+raw samples, which are left out here:
+
+```sh
+pert bench | head -1
+pert bench | grep ^bench | cut -f2,5-9,11
+```
+
+```text
+result 1.1 bench measured
+id="words"	unit="byte"	units=8800	batch=200	warmup=10	checksum="1800"	stats={"min":2572000,"median":2972000,"max":3697000}
+```
+
+The times are nanoseconds per batch of one run on an Apple M4 in the debug
+configuration; another machine or another run gives other numbers. With
+`--against`, the tool measures a second package in the same pairs and
+compares the two under the plan's margin (0.1). Package `alt` counts the
+same words with an index loop:
+
+```sh
+pert bench --against alt | head -1
+pert bench --against alt | grep ^bench | cut -f13 | grep -oE '"(ratio|resamples|margin|verdict)":[^,}]*'
+```
+
+```text
+result 1.1 bench compared
+"ratio":0.7234848484848485
+"resamples":1000
+"margin":0.1
+"verdict":"b_loses"
+```
+
+The ratio is the median of the paired times of the current package (A)
+over those of `alt` (B); here `alt` took about 1.4 times as long. The verdict `b_loses` says that the 95% bootstrap interval of the
+ratio lies wholly below `1/(1+0.1)`; an interval that touches the band gives
+`inconclusive`. The verdict depends on the machine: reproduce it with the
+commands above and `--seed N` (default 1) for the order of each pair.
+
 ## Where to go next
 
-- [`examples/`](../examples/README.md): the seven packages. This tour used
-  `decoder`, `ring`, `buffer`, `callback` and `policy`; `threads` (scoped
-  threads over two halves of one array, with `split_write`) and `chars` (a
-  scanner over `char`) are the two it did not.
+- [`examples/`](../examples/README.md): the eight packages. This tour used
+  `decoder`, `ring`, `buffer`, `callback`, `policy` and `wordcount`;
+  `threads` (scoped threads over two halves of one array, with
+  `split_write`) and `chars` (a scanner over `char`) are the two it did
+  not.
 - [`docs/stage0.md`](stage0.md): a longer walkthrough of the stage-0
   toolchain.
 - [`README.md`](../README.md): the commands, what stage 0 supports and what

@@ -1,0 +1,22 @@
+{
+  "schema": "1.0",
+  "package": "wordcount",
+  "source_root": "src",
+  "benchmarks": [
+    {
+      "id": "words",
+      "function": "wordcount::count::bench_words",
+      "fixture": "fixture.txt",
+      "fixture_digest": "sha256:37fd292db97c3d86f9bdac78c79cca3350f71af6c134846a519e5fbb4ef6314f",
+      "checksum": "1800",
+      "unit": "byte",
+      "units": 8800,
+      "warmup": 10,
+      "samples": 15,
+      "batch": 200,
+      "margin": 0.1
+    }
+  ],
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone"
+}

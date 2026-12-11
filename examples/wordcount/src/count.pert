@@ -1,0 +1,114 @@
+// Counting words. A word is a maximal run of bytes above the ASCII space.
+// `main` counts the words of a built-in sentence and prints the count on
+// standard output, through the C `puts` of the package's binding file.
+// Stage 0 gives `main` no way to read its arguments (the `Args` grant has
+// no operation yet), so the input is built in.
+
+@unsafe_call("line designates a live byte sequence that ends in a zero byte")
+@authority(none)
+extern(C, "puts") fn c_puts(line: RawPtr<u8>) -> i32;
+
+// A state machine over the bytes: a word starts at the first byte above
+// the space after a run of other bytes.
+pub fn count_words(text: read Bytes) -> u64 {
+    var words: u64 = 0;
+    var inside = false;
+    for b in text {
+        if b > 32u8 {
+            if !inside {
+                words += 1;
+            }
+            inside = true;
+        } else {
+            inside = false;
+        }
+    }
+    return words;
+}
+
+// Writes the decimal digits of `n` (at most 20) and a closing zero byte
+// to the front of `out`; returns how many digits it wrote.
+fn format_count(n: u64, out: write [u8; 21]) -> usize {
+    let table = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8];
+    var digits = [0u8; 20];
+    var used: usize = 0;
+    var rest = n;
+    while true {
+        digits[used] = table[convert<usize>(rest % 10)];
+        used += 1;
+        rest = rest / 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    var i: usize = 0;
+    while i < used {
+        out[i] = digits[used - 1 - i];
+        i += 1;
+    }
+    out[used] = 0u8;
+    return used;
+}
+
+@trusted("line is live for the call and format_count ends it with a zero byte")
+fn main() -> u8 {
+    // "the quick brown fox"
+    let sentence = [
+        116u8,
+        104u8,
+        101u8,
+        32u8,
+        113u8,
+        117u8,
+        105u8,
+        99u8,
+        107u8,
+        32u8,
+        98u8,
+        114u8,
+        111u8,
+        119u8,
+        110u8,
+        32u8,
+        102u8,
+        111u8,
+        120u8
+    ];
+    var line = [0u8; 21];
+    _ = format_count(count_words(sentence[..]), write line);
+    if c_puts(raw_data(line[..])) < 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The benchmark: the plan fixes the input fixture and the expected
+// count.
+@bench
+fn bench_words(input: read Bytes) -> u64 {
+    return count_words(input);
+}
+
+@test
+fn counts_words_between_spaces() {
+    let text = [32u8, 97u8, 32u8, 32u8, 98u8, 99u8, 10u8, 100u8];
+    assert_eq(count_words(text[..]), 3u64);
+}
+
+@test
+fn empty_text_has_no_words() {
+    let text = [0u8; 0];
+    assert_eq(count_words(text[..]), 0u64);
+}
+
+@test
+fn formats_a_count() {
+    var line = [9u8; 21];
+    assert_eq(format_count(0, write line), 1usize);
+    assert_eq(line[0], 48u8);
+    assert_eq(line[1], 0u8);
+    assert_eq(format_count(1203, write line), 4usize);
+    assert_eq(line[0], 49u8);
+    assert_eq(line[3], 51u8);
+    assert_eq(line[4], 0u8);
+}

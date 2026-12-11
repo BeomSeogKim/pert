@@ -5,7 +5,8 @@ its own, with a plan, sources and `@test` functions, and each passes
 `pert check` and `pert test`. `TestExamples` in
 [`internal/driver/examples_test.go`](../internal/driver/examples_test.go)
 runs all of them (format check, `check`, native `test` in the debug
-configuration), so an example cannot drift from the compiler.
+configuration, `run` of an executable and `bench` of a benchmark), so an
+example cannot drift from the compiler.
 
 | Example | Shows |
 | --- | --- |
@@ -16,6 +17,7 @@ configuration), so an example cannot drift from the compiler.
 | [`chars`](chars/README.md) | `char`: literal patterns, ordering, a small scanner |
 | [`policy`](policy/README.md) | A project rule file with two rules and their pass and fail fixtures |
 | [`buffer`](buffer/README.md) | An owned `Buffer` under an `Allocator` grant, released implicitly |
+| [`wordcount`](wordcount/README.md) | An executable that prints through C `puts`, and a benchmark that compares two implementations |
 
 ## Running an example
 

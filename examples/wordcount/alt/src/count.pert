@@ -1,0 +1,31 @@
+// The same count as `../src/count.pert`, written the other way: an index
+// loop that tests each byte against its predecessor.
+
+pub fn count_words(text: read Bytes) -> u64 {
+    var words: u64 = 0;
+    var i: usize = 0;
+    while i < len(text) {
+        if text[i] > 32u8 && (i == 0 || text[i - 1] <= 32u8) {
+            words += 1;
+        }
+        i += 1;
+    }
+    return words;
+}
+
+@bench
+fn bench_words(input: read Bytes) -> u64 {
+    return count_words(input);
+}
+
+@test
+fn counts_words_between_spaces() {
+    let text = [32u8, 97u8, 32u8, 32u8, 98u8, 99u8, 10u8, 100u8];
+    assert_eq(count_words(text[..]), 3u64);
+}
+
+@test
+fn empty_text_has_no_words() {
+    let text = [0u8; 0];
+    assert_eq(count_words(text[..]), 0u64);
+}

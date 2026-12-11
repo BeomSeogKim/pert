@@ -1,0 +1,13 @@
+{
+  "schema": "1.0",
+  "targets": {
+    "aarch64-apple-darwin": [
+      {
+        "symbol": "puts",
+        "calling_convention": "darwin-arm64",
+        "params": ["ptr"],
+        "result": "i32"
+      }
+    ]
+  }
+}
