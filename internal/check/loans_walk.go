@@ -13,12 +13,11 @@ import (
 
 type loanWalk struct {
 	*loanContracts
-	// splitRoots maps each split_write name to the local array it splits
-	// (O15): views stored through it are that array's elements.
-	splitRoots map[Object]Object
-	contract   loanContract
-	result     types.Type
-	origin     Object
+	// splitSources locates the original array within a local (O15, O20).
+	splitSources map[Object]splitSource
+	contract     loanContract
+	result       types.Type
+	origin       Object
 	// ownedOrigin is the by-value parameter the contract names (T162).
 	ownedOrigin *Param
 	objects     map[Object]loanSlot
@@ -332,10 +331,10 @@ func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 			e = x.X
 			continue
 		case *syntax.IndexExpr:
-			if root := c.splitRoot(x.X); root != nil && x.Index != nil {
+			if source := c.splitSource(x.X); source.root != nil && x.Index != nil {
 				// O15, O20: an element of a split half is an element of
 				// the array split, at an index the half does not fix.
-				return root, append([]string{"*"}, parts...), true
+				return source.root, source.elementPath(parts), true
 			}
 			if _, array := c.info.Types[x.X].(*types.Array); !array {
 				return nil, nil, false // an element of borrowed storage

@@ -3,11 +3,30 @@ package check
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
 )
+
+// O15, O20: both halves store views into the same array, at offsets
+// that the component tracker treats as unknown indices.
+type splitSource struct {
+	root  Object
+	parts []string
+}
+
+func (s splitSource) elementPath(tail []string) []string {
+	return slices.Concat(s.parts, []string{"*"}, tail)
+}
+
+func (s splitSource) elementViews(refs loanRefs) loanRefs {
+	for _, part := range s.parts {
+		refs = loanProject(refs, part)
+	}
+	return loanProject(refs, "*")
+}
 
 // O15: both half-loans originate in the same place, but range identity
 // distinguishes siblings from an overlapping borrow of the original.
@@ -18,18 +37,20 @@ func (c *loanWalk) split(s *syntax.SplitStmt) {
 	}
 	base := c.expr(place, true)
 	c.expr(s.Index, false)
-	if root, ok := c.object(place).(*Local); ok {
-		if outer := c.splitRoots[root]; outer != nil {
-			root = outer.(*Local) // O15 (T142): a split of a half splits its array
+	source := c.splitSource(place)
+	if wholeArrayPlace(s.Place) {
+		root, parts, _ := c.fieldPath(place)
+		if _, local := root.(*Local); local {
+			source = splitSource{root: root, parts: parts}
 		}
-		// O15, O20: a split of a whole local array; its halves' element
-		// views are the array's (assignField, index).
-		if c.splitRoots == nil {
-			c.splitRoots = make(map[Object]Object)
+	}
+	if source.root != nil {
+		if c.splitSources == nil {
+			c.splitSources = make(map[Object]splitSource)
 		}
 		for _, id := range []*syntax.Ident{s.A, s.B} {
 			if obj, ok := c.info.Defs[id].(*Local); ok {
-				c.splitRoots[obj] = root
+				c.splitSources[obj] = source
 			}
 		}
 	}

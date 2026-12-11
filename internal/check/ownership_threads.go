@@ -37,11 +37,18 @@ func (c *ownershipChecker) joinTask(local *Local, at source.Span) {
 // O15, O35: only the success arm initializes the exclusive bindings.
 func (c *ownershipChecker) split(s *syntax.SplitStmt) {
 	fullDepth := len(c.fullTemps)
+	root := c.rootObject(s.Place)
+	initialized := c.state[root].flags == ownershipInitialized
 	c.argument(&syntax.Arg{X: s.Place, Sp: bodySpan(s.Place), Write: true}, syntax.Write)
 	c.expr(s.Index, ownershipRead)
 	c.endFull(s.Index, fullDepth) // O22, O37 (R12-2): before the split body
 	if c.state == nil {
 		return
+	}
+	// O4, O6, O15: a live root must still back the selected place
+	// when the split lends it. Checking the root does not reevaluate it.
+	if initialized {
+		c.readObject(root, bodySpan(s.Place))
 	}
 	failure := maps.Clone(c.state)
 	c.bind(s.A, true)

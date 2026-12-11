@@ -318,8 +318,9 @@ are the evidence for each item.
   that contract.
 - **Threads.** Scoped `thread::spawn` and `thread::join`, with a joined
   `Result` bound, passed, returned, propagated or matched later, and
-  `split_write`, also over a local array of views, whose halves may be
-  indexed, iterated, passed on, filled or split again (spec chapter 07).
+  `split_write`, also over local arrays and array projections whose elements
+  contain views. The halves may be indexed, iterated, passed to read
+  parameters or `checked_slice`, filled or split again (spec chapter 07).
   A spawn argument may read a temporary in place, such as
   `thread::spawn(t, work(make(a).n))`; the temporary ends after dispatch.
   Binding a split half to another name by value (`let m = r;`) is
@@ -361,9 +362,8 @@ are the evidence for each item.
   - A layout query that requires an opaque grant layout missing from
     stage 0, such as `sizeof(Threads)` or `offsetof(S, n)` when `S` also
     has a `Threads` field.
-  - `split_write` on a projected array whose elements hold views, such as
-    `split_write(write h.v[..], 1usize)`. Even for a plain local array of
-    views, passing a split half to `checked_slice` hits the limit.
+  - Other whole-half uses of `split_write` over elements containing views,
+    such as passing a half to a worker's `read` parameter in `thread::spawn`.
 
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails

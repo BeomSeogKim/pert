@@ -24,3 +24,43 @@
 	} else {}
 	return 0u64;
 }
+
+// O15, O18, O20: the split names lend the original projected array.
+struct Row { views: [View<Bytes>; 2] }
+
+@export("p_projected_store") fn projected_store(index: usize, at: usize) -> u8 {
+	let a = [1u8];
+	let b = [2u8];
+	let c = [30u8, 40u8];
+	var row = Row(views: [a[..], a[..]]);
+	split_write(write row.views[..], 1usize) as _, right {
+		right[0usize] = b[..];
+	} else { return 0u8; }
+	var rows = [copy(row), move(row)];
+	split_write(write rows[index].views[..], at) as _, right {
+		fill(write right, c[..]);
+	} else { return 99u8; }
+	return rows[0usize].views[1usize][0usize] + rows[1usize].views[1usize][0usize] * 2u8;
+}
+
+struct Cell { id: u8, view: View<Bytes> }
+
+// B7, E6, O12: slicing a half uses its offset and length. The
+// resulting view can be used while the other half is changed.
+@export("p_checked_half") fn checked_half(start: usize, end: usize) -> u8 {
+	let a = [1u8];
+	let updated = [9u8, 13u8];
+	var cells = [Cell(id: 1u8, view: a[..]), Cell(id: 2u8, view: a[..]), Cell(id: 3u8, view: a[..])];
+	split_write(write cells[..], 1usize) as left, right {
+		right[1usize].view = updated[..];
+		_ = checked_slice(left, 0usize, len(left));
+		match checked_slice(right, start, end) {
+			Some(slice) => {
+				left[0usize].id = 5u8;
+				if len(slice) == 0usize { return 0u8; }
+				return slice[0usize].id + slice[0usize].view[len(slice[0usize].view) - 1usize] + left[0usize].id;
+			},
+			None => { return 99u8; },
+		}
+	} else { return 0u8; }
+}

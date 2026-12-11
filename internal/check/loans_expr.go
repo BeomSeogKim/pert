@@ -259,11 +259,11 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 		slot := c.objectSlot(obj)
 		uses := []loanSlot{slot}
 		var rootSlot loanSlot = -1
-		if root := c.splitRoots[obj]; root != nil {
-			// O15, O20 (T142): a split half carries the views stored in
-			// the array it splits, as root[..] does, read where the half
-			// is used, so a half used whole keeps them tracked.
-			rootSlot = c.objectSlot(root)
+		source := c.splitSources[obj]
+		if source.root != nil {
+			// O15, O20: a half used whole carries the array's current
+			// element views, at indices relative to the half.
+			rootSlot = c.objectSlot(source.root)
 			uses = append(uses, rootSlot)
 		}
 		places := func(in loanState) loanRefs {
@@ -282,7 +282,7 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 				refs := loanComponents(in[slot])
 				maps.Copy(refs, places(in))
 				if rootSlot >= 0 {
-					maps.Copy(refs, loanWrap(loanComponents(in[rootSlot]), "@"))
+					maps.Copy(refs, loanWrap(source.elementViews(in[rootSlot]), "@/*"))
 				}
 				return refs
 			},
@@ -308,16 +308,17 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 	}
 	part := loanIndexPart(e.Index)
 	var rootSlot loanSlot = -1
-	if root := c.splitRoot(e.X); root != nil {
+	source := c.splitSource(e.X)
+	if source.root != nil {
 		// O15, O20: an element of a split half is an element of the
 		// array split, at an index the half does not fix.
-		rootSlot = c.objectSlot(root)
+		rootSlot = c.objectSlot(source.root)
 		event.uses = append(event.uses, rootSlot)
 	}
 	event.value = func(in loanState) loanRefs {
 		refs := loanProject(in[base], part)
 		if rootSlot >= 0 {
-			maps.Copy(refs, loanProject(in[rootSlot], "*"))
+			maps.Copy(refs, source.elementViews(in[rootSlot]))
 		}
 		if _, view := c.info.Types[e.X].(*types.View); view {
 			refs = loanViewElement(in[base], part, c.info.Types[e])
@@ -362,7 +363,7 @@ func (c *loanWalk) wholeSequence(x syntax.Expr, at source.Span, out loanSlot, ki
 			ref.kind = backing
 			refs[ref] = struct{}{}
 		}
-		maps.Copy(refs, loanWrap(in[base], "@"))
+		maps.Copy(refs, loanWrap(c.sequenceContents(x, in[base]), "@"))
 		return refs
 	}
 	c.emit(event)
@@ -707,10 +708,7 @@ func (c *loanWalk) intrinsic(e loanEvent, name string, args []*syntax.Arg, value
 		e.value = func(in loanState) loanRefs {
 			backing := loanArgumentBacking(in[values[0]], args[0].X)
 			refs := loanRetag(backing, loanView)
-			contents := in[values[0]]
-			if _, view := c.info.Types[args[0].X].(*types.View); view {
-				contents = loanProject(contents, "@")
-			}
+			contents := c.sequenceContents(args[0].X, in[values[0]])
 			for ref := range contents {
 				// A checked slice can shift the logical index.
 				if _, rest, ok := strings.Cut(ref.path, "/"); ok {
@@ -764,12 +762,18 @@ func loanPointerOrigins(refs loanRefs) loanRefs {
 	return out
 }
 
-// splitRoot returns the local array that a split_write name in e splits.
-func (c *loanWalk) splitRoot(e syntax.Expr) Object {
-	if path, ok := ungroupOwnership(e).(*syntax.PathExpr); ok {
-		return c.splitRoots[c.object(path)]
+// O15, O20: a split name carries the array's projected component path.
+func (c *loanWalk) splitSource(e syntax.Expr) splitSource {
+	return c.splitSources[c.object(e)]
+}
+
+// B7, S14: arrays carry elements directly. Views and tracked halves
+// describe borrowed storage and keep the element views under @.
+func (c *loanWalk) sequenceContents(e syntax.Expr, refs loanRefs) loanRefs {
+	if _, view := c.info.Types[e].(*types.View); view || c.splitSource(e).root != nil {
+		return loanProject(refs, "@")
 	}
-	return nil
+	return refs
 }
 
 // fillViews records, for fill(write place, value) over elements that hold
@@ -777,11 +781,11 @@ func (c *loanWalk) splitRoot(e syntax.Expr) Object {
 // depth (K9, O20): a weak update through fieldPath, as an element store.
 func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
 	place := e.Args[0].X
-	if root := c.splitRoot(place); root != nil {
+	if source := c.splitSource(place); source.root != nil {
 		// O15, O20 (T142): filling a split half stores into the array
 		// split, at indices the half does not fix.
 		if s, ok := c.info.Types[place].(*types.Slice); ok && loanContainsView(s.Elem) {
-			c.storeViews(e.Sp, root, "*", value)
+			c.storeViews(e.Sp, source.root, strings.Join(source.elementPath(nil), "/"), value)
 		}
 		return
 	}

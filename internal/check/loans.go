@@ -108,11 +108,24 @@ func loanFieldsOverlap(a, b string) bool {
 		left, restA, _ := strings.Cut(a, ".")
 		right, restB, _ := strings.Cut(b, ".")
 		if left != right {
-			splitA, _, _ := strings.Cut(left, ":")
-			splitB, _, _ := strings.Cut(right, ":")
-			// Distinct halves of the same split are disjoint. Two
-			// separately evaluated splits may use different boundaries.
-			return strings.HasPrefix(left, "@") && strings.HasPrefix(right, "@") && splitA != splitB
+			leftSplit, rightSplit := strings.HasPrefix(left, "@"), strings.HasPrefix(right, "@")
+			switch {
+			case leftSplit && rightSplit:
+				// O15: only siblings of the same split prove disjoint ranges.
+				splitA, _, _ := strings.Cut(left, ":")
+				splitB, _, _ := strings.Cut(right, ":")
+				return splitA != splitB
+			case leftSplit:
+				// A range cannot make an array disjoint from a projection
+				// of the same array. Compare the underlying fields.
+				a = restA
+				continue
+			case rightSplit:
+				b = restB
+				continue
+			default:
+				return false
+			}
 		}
 		a, b = restA, restB
 	}

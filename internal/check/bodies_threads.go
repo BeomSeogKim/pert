@@ -22,16 +22,13 @@ func (c *bodyChecker) split(s *syntax.SplitStmt) bool {
 		seq = invalid
 	}
 	if writeHoldsView(seq) {
-		// The loan walker follows views stored through a split half into
-		// a whole local array, used element-wise, whole as a read
-		// argument or traversal, filled, or split again (O15, O20, T142).
-		// A split of such a half was checked with the outer split.
+		// O15, O20: a split of a tracked half inherits its array place.
 		if place, ok := ungroupOwnership(s.Place).(*syntax.PathExpr); ok && c.trackedHalves[c.use(place.Path)] {
 			c.trackHalves(s)
-		} else if splitViewsTracked(c.info, s) {
+		} else if c.splitViewsTracked(s) {
 			c.trackHalves(s)
 		} else {
-			seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views outside element access of a local array")
+			seq = c.unsupported(bodySpan(s.Place), "split_write of elements containing views outside tracked uses of local array storage")
 		}
 	}
 	c.setLocal(s.A, seq)
@@ -214,22 +211,18 @@ func (c *bodyChecker) joinTask(e *syntax.CallExpr, drop bool) types.Type {
 	return result
 }
 
-// splitViewsTracked reports a split_write of a whole local var array whose
-// names are used in the body only as `name[i]` or `len(name)`: the loan
-// walker keeps the views stored through them as the array's elements and
-// reads them back from it (O15, O20, O21).
-func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
-	place := s.Place
-	if wholeArrayPlace(place) {
-		place = ungroupOwnership(place).(*syntax.IndexExpr).X
-	}
-	path, ok := ungroupOwnership(place).(*syntax.PathExpr)
-	if !ok {
+// O15, O20, O35: the loan walker tracks whole local arrays and array
+// projections, including projections through a previously tracked half.
+func (c *bodyChecker) splitViewsTracked(s *syntax.SplitStmt) bool {
+	if !wholeArrayPlace(s.Place) {
 		return false
 	}
-	if local, ok := info.Uses[path.Path.Segs[len(path.Path.Segs)-1]].(*Local); !ok || !local.Var {
+	place := ungroupOwnership(s.Place).(*syntax.IndexExpr).X
+	owner := ownershipChecker{info: c.info}
+	if _, local := owner.rootObject(place).(*Local); !local {
 		return false
 	}
+	info := c.info
 	names := map[Object]bool{}
 	for _, id := range []*syntax.Ident{s.A, s.B} {
 		if obj := info.Defs[id]; obj != nil {
@@ -266,7 +259,8 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 				for i, a := range x.Args {
 					read := fn != nil && i < len(fn.Params) && fn.Params[i].Mode == syntax.Read && !a.Write
 					filled := b != nil && b.Ident == "fill" && i == 0 && a.Write
-					if isName(a.X) && (read || filled) {
+					sliced := b != nil && b.Ident == "checked_slice" && i == 0 && !a.Write // B7
+					if isName(a.X) && (read || filled || sliced) {
 						lent = true
 						continue
 					}
