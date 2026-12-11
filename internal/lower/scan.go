@@ -195,6 +195,11 @@ func (b *builder) scan(node any) {
 	case *syntax.UnaryExpr:
 		b.scan(n.X)
 	case *syntax.BinaryExpr:
+		if (n.Op == "==" || n.Op == "!=") && check.LargeArray(b.info.Types[n.X]) {
+			// E26, E27: a large array field is compared in its parent slot.
+			b.addressRoot(n.X)
+			b.addressRoot(n.Y)
+		}
 		b.scan(n.X)
 		b.scan(n.Y)
 	case *syntax.ArrayExpr:
@@ -203,7 +208,9 @@ func (b *builder) scan(node any) {
 		}
 	case *syntax.IndexExpr:
 		b.address(n.X)
-		if n.Index == nil {
+		if n.Index == nil || check.LargeArray(b.info.Types[n.X]) {
+			// O8, T13, O18: even a by-value parent must have storage
+			// when indexing a large projected array or borrowing it whole.
 			b.addressRoot(n.X)
 		}
 		b.scan(n.X)

@@ -388,10 +388,6 @@ are the evidence for each item.
 
   - Using a target-independent text-view constant initialized by an
     `if` or `match` expression.
-  - Calling `checked_slice` on an array literal, a temporary array returned
-    by a call, or an array field of a temporary struct returned by a call.
-  - Indexing or comparing a large array field of a struct parameter passed
-    by value.
   - Evaluating a constructor with a field initializer that always diverges,
     or a writable field projection whose base always diverges.
 

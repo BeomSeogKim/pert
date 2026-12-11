@@ -70,6 +70,8 @@ func (b *builder) cellPlace(e syntax.Expr) bool {
 		switch b.info.Types[x.X].(type) {
 		case *types.Slice, *types.View:
 			return x.Index != nil
+		case *types.Array:
+			return x.Index != nil && b.cellPlace(x.X)
 		}
 	}
 	return b.storagePlace(e)

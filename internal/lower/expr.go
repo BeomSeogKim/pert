@@ -399,8 +399,12 @@ func (b *builder) array(e *syntax.ArrayExpr, t types.Type) *ir.Value {
 }
 
 func (b *builder) index(e *syntax.IndexExpr, t types.Type) *ir.Value {
+	var viewType types.Type
+	if e.Index == nil {
+		viewType = t // O18: the result of a whole-array borrow is itself a view.
+	}
 	// T135: an element of a large array is read through its storage.
-	view := b.sequence(e.X, e.Sp, e.Index == nil || check.LargeArray(b.info.Types[e.X]), t)
+	view := b.sequence(e.X, e.Sp, e.Index == nil || check.LargeArray(b.info.Types[e.X]), viewType)
 	if !b.live() || e.Index == nil {
 		return view
 	}
@@ -413,14 +417,14 @@ func (b *builder) index(e *syntax.IndexExpr, t types.Type) *ir.Value {
 
 // O18, I1, I7: borrow the array's slot when the expression names a
 // binding, and the address of a field or element place (Y23) otherwise.
-// An array temporary may be spilled for indexing, but spilling cannot
-// implement a borrow of a projected place.
-func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view types.Type) *ir.Value {
+// B7, O36, O37: an array temporary is evaluated into a frame slot when
+// the operation can borrow a fresh value.
+func (b *builder) sequence(e syntax.Expr, site source.Span, fromPlace bool, view types.Type) *ir.Value {
 	a, ok := b.info.Types[e].(*types.Array)
 	if !ok {
 		return b.expr(e)
 	}
-	if _, ok := view.(*types.View); !borrow || !ok {
+	if _, ok := view.(*types.View); !ok {
 		view = &types.View{Seq: &types.Slice{Elem: a.Elem}}
 	}
 	slot := b.bindings[b.object(e)].slot
@@ -428,7 +432,7 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 		slot = b.constSlot(k) // B1: a constant array is traversed in place
 	}
 	if slot == nil {
-		if borrow {
+		if fromPlace {
 			ptr := b.placeAddr(e, site)
 			if !b.live() {
 				return nil
@@ -593,7 +597,10 @@ func (b *builder) arguments(args []*syntax.Arg, borrowFirst bool, view types.Typ
 		var v *ir.Value
 		switch {
 		case i == 0 && borrowFirst:
-			v = b.sequence(a.X, a.Sp, true, view)
+			// B7, O37: a place lends its storage; a fresh array lends
+			// a temporary slot. Evaluating it normally tracks cleanup.
+			_, array := b.info.Types[a.X].(*types.Array)
+			v = b.sequence(a.X, a.Sp, array && b.cellPlace(a.X), view)
 		case a.Write:
 			v = b.writeArg(a)
 		default:
