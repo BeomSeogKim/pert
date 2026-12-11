@@ -1,0 +1,17 @@
+{
+  "schema": "1.0",
+  "package": "shop",
+  "source_root": "src",
+  "products": [
+    { "kind": "static_library", "name": "shop", "entry": "shop::store::orders" }
+  ],
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone",
+  "policy": ["rules/shop.rules"],
+  "fixtures": {
+    "layers": { "pass": "fixtures/layers/pass",
+                "fail": "fixtures/layers/fail", "witness": "bad_import" },
+    "pure":   { "pass": "fixtures/pure/pass",
+                "fail": "fixtures/pure/fail", "witness": "missing_contract" }
+  }
+}

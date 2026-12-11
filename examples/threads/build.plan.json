@@ -1,0 +1,10 @@
+{
+  "schema": "1.0",
+  "package": "threads",
+  "source_root": "src",
+  "products": [
+    { "kind": "static_library", "name": "threads", "entry": "threads::split" }
+  ],
+  "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
+  "toolchain": "milestone"
+}

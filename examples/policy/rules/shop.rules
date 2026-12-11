@@ -1,0 +1,12 @@
+schema 1.0;
+
+select domain = Module where under(shop::domain);
+select domain_api = Decl where kind == fn and visibility == pub
+                             and under(shop::domain);
+
+rule layers every domain must not exists(imports, under(to, shop::store))
+    because "The domain stays independent of storage";
+
+rule pure every domain_api must exists(contract,
+        declared and status in {verified, trust_dependent})
+    because "Domain functions must declare a verified @noalloc contract";

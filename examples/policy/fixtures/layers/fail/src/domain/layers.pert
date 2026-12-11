@@ -1,0 +1,6 @@
+import shop::store::orders;
+//~ RULE.0001 rule=layers as=bad_import "import shop::store::orders;"
+
+fn table_size() -> usize {
+    return orders::table;
+}

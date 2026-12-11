@@ -1,0 +1,6 @@
+{
+  "schema": "1.0",
+  "package": "shop",
+  "targets": [{ "id": "aarch64-apple-darwin" }],
+  "toolchain": "milestone"
+}

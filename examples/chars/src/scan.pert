@@ -1,0 +1,168 @@
+// Classifying and scanning characters. A `char` is one Unicode scalar
+// value: it orders by that value and matches against char literals. It
+// has no numeric conversion (T8), so a digit's value comes from a match.
+
+pub enum Class {
+    Letter,
+    Digit(u32),
+    Space,
+    Other
+}
+
+pub fn classify(c: char) -> Class {
+    return match c {
+        ' ' => Class::Space,
+        '\t' => Class::Space,
+        '\n' => Class::Space,
+        '0' => Class::Digit(0),
+        '1' => Class::Digit(1),
+        '2' => Class::Digit(2),
+        '3' => Class::Digit(3),
+        '4' => Class::Digit(4),
+        '5' => Class::Digit(5),
+        '6' => Class::Digit(6),
+        '7' => Class::Digit(7),
+        '8' => Class::Digit(8),
+        '9' => Class::Digit(9),
+        _ => if is_letter(c) { Class::Letter } else { Class::Other }
+    };
+}
+
+// ASCII letters and the Latin-1 letters from U+00C0, by scalar value.
+fn is_letter(c: char) -> bool {
+    if c >= 'a' && c <= 'z' {
+        return true;
+    }
+    if c >= 'A' && c <= 'Z' {
+        return true;
+    }
+    return c >= '\u{C0}' && c != '\u{D7}' && c != '\u{F7}' && c <= '\u{FF}';
+}
+
+// A decimal number read from the start of a text.
+pub struct Number {
+    value: u32,
+    used: usize
+}
+
+// Reads the digits at the start of `text` and stops at the first character
+// that is no digit. `None` for no digit, or when the value exceeds u32.
+pub fn read_number(text: read Slice<char>) -> Option<Number> {
+    var value: u32 = 0;
+    var used: usize = 0;
+    for c in text {
+        match classify(c) {
+            Class::Digit(d) => {
+                match checked_mul(value, 10u32) {
+                    Some(shifted) => {
+                        match checked_add(shifted, d) {
+                            Some(next) => {
+                                value = next;
+                            },
+                            None => {
+                                return None;
+                            }
+                        }
+                    },
+                    None => {
+                        return None;
+                    }
+                }
+                used += 1;
+            },
+            Class::Letter => {
+                break;
+            },
+            Class::Space => {
+                break;
+            },
+            Class::Other => {
+                break;
+            }
+        }
+    }
+    if used == 0 {
+        return None;
+    }
+    return Some(Number(value: value, used: used));
+}
+
+// How many letters `text` holds.
+pub fn count_letters(text: read Slice<char>) -> usize {
+    var n: usize = 0;
+    for c in text {
+        match classify(c) {
+            Class::Letter => {
+                n += 1;
+            },
+            Class::Digit(_) => {},
+            Class::Space => {},
+            Class::Other => {}
+        }
+    }
+    return n;
+}
+
+@test
+fn classifies_ascii() {
+    assert(classify('q') == Class::Letter);
+    assert(classify('7') == Class::Digit(7));
+    assert(classify('\t') == Class::Space);
+    assert(classify('-') == Class::Other);
+}
+
+@test
+fn classifies_beyond_ascii() {
+    assert(classify('é') == Class::Letter);
+    assert(classify('×') == Class::Other);
+    assert(classify('\u{10FFFF}') == Class::Other);
+}
+
+@test
+fn chars_order_by_scalar_value() {
+    assert('a' < 'b');
+    assert('Z' < 'a');
+    assert('é' > 'z');
+}
+
+@test
+fn reads_a_number_and_stops() {
+    let text = ['1', '2', '0', 'x', '9'];
+    match read_number(text[..]) {
+        Some(n) => {
+            assert_eq(n.value, 120u32);
+            assert_eq(n.used, 3usize);
+        },
+        None => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn no_digit_means_no_number() {
+    let text = ['x', '1'];
+    match read_number(text[..]) {
+        Some(_) => {
+            assert(false);
+        },
+        None => {}
+    }
+}
+
+@test
+fn a_number_that_overflows_is_none() {
+    let text = ['9', '9', '9', '9', '9', '9', '9', '9', '9', '9', '9'];
+    match read_number(text[..]) {
+        Some(_) => {
+            assert(false);
+        },
+        None => {}
+    }
+}
+
+@test
+fn counts_letters() {
+    let text = ['p', 'e', 'r', 't', ' ', '0', 'é'];
+    assert_eq(count_letters(text[..]), 5usize);
+}

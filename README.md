@@ -349,6 +349,8 @@ The latency benchmark is off by default and is described in
 ## Documents
 
 - [`spec/`](spec/README.md): the specification, a draft.
+- [`examples/`](examples/README.md): small packages that show what stage 0
+  supports; each one is checked and tested by `go test ./...`.
 - [`docs/stage0.md`](docs/stage0.md): a walkthrough of the stage-0
   toolchain on the milestone example.
 - [`docs/target-files.md`](docs/target-files.md): target descriptors and

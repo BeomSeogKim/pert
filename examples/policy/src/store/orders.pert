@@ -1,0 +1,23 @@
+// The storage-facing layer. It may import the domain; the rule `layers`
+// forbids the other direction.
+import shop::domain::pricing;
+
+// C: uint64_t shop_line_total(uint32_t unit, uint32_t quantity);
+// Returns UINT64_MAX when the quantity is rejected.
+@export("shop_line_total")
+fn line_total_c(unit: u32, quantity: u32) -> u64 {
+    return match pricing::line_total(unit, quantity) {
+        Ok(v) => v,
+        Err(_) => 18446744073709551615u64
+    };
+}
+
+@test
+fn export_rejects_zero() {
+    assert_eq(line_total_c(10, 0), 18446744073709551615u64);
+}
+
+@test
+fn export_prices_a_line() {
+    assert_eq(line_total_c(10, 3), 30u64);
+}

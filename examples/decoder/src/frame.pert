@@ -1,0 +1,145 @@
+// A bounded decoder for a frame: a four-byte big-endian length, a
+// one-byte kind, then the payload. The decoder never allocates and the
+// payload it returns is a view of the input.
+
+pub enum FrameError {
+    Truncated,
+    TooLarge,
+    BadKind
+}
+
+pub struct Header {
+    size: u32,
+    kind: u8
+}
+
+// Reads the fixed part of a frame; a short input is `Truncated`.
+fn read_header(src: read Bytes) -> Result<Header, FrameError> {
+    let size = match load_be<u32>(src, 0) {
+        Ok(v) => v,
+        Err(_) => return Err(FrameError::Truncated)
+    };
+    let kind = match checked_slice(src, 4, 5) {
+        Some(k) => k[0],
+        None => return Err(FrameError::Truncated)
+    };
+    return Ok(Header(size: size, kind: kind));
+}
+
+fn check_header(h: read Header, limit: u32) -> Result<u32, FrameError> {
+    if h.size > limit {
+        return Err(FrameError::TooLarge);
+    }
+    if h.kind > 3u8 {
+        return Err(FrameError::BadKind);
+    }
+    return Ok(h.size);
+}
+
+// `?` returns the error of a failed step to the caller at once.
+fn payload_len(src: read Bytes, limit: u32) -> Result<u32, FrameError> {
+    let h = read_header(src)?;
+    let n = check_header(h, limit)?;
+    return Ok(n);
+}
+
+@noalloc
+pub fn decode(src: read Bytes, limit: u32) -> Result<View<Bytes> from src, FrameError> {
+    let n = payload_len(src, limit)?;
+    let end = match checked_add(5usize, convert<usize>(n)) {
+        Some(v) => v,
+        None => return Err(FrameError::Truncated)
+    };
+    return match checked_slice(src, 5, end) {
+        Some(v) => Ok(v),
+        None => Err(FrameError::Truncated)
+    };
+}
+
+@test
+fn decodes_payload() {
+    let a: [u8; 8] = [0, 0, 0, 3, 1, 7, 8, 9];
+    match decode(a[..], 16) {
+        Ok(v) => {
+            assert_eq(len(v), 3usize);
+            assert_eq(v[0], 7u8);
+            assert_eq(v[2], 9u8);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn short_header_is_truncated() {
+    let a: [u8; 3] = [0, 0, 0];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, FrameError::Truncated);
+        }
+    }
+}
+
+@test
+fn short_payload_is_truncated() {
+    let a: [u8; 7] = [0, 0, 0, 3, 1, 7, 8];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, FrameError::Truncated);
+        }
+    }
+}
+
+@test
+fn limit_is_enforced() {
+    let a: [u8; 5] = [0, 0, 1, 0, 1];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, FrameError::TooLarge);
+        }
+    }
+}
+
+@test
+fn the_limit_is_inclusive() {
+    let a: [u8; 7] = [0, 0, 0, 2, 1, 7, 8];
+    match decode(a[..], 2) {
+        Ok(v) => {
+            assert_eq(len(v), 2usize);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+    match decode(a[..], 1) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, FrameError::TooLarge);
+        }
+    }
+}
+
+@test
+fn unknown_kind_is_rejected() {
+    let a: [u8; 5] = [0, 0, 0, 0, 9];
+    match decode(a[..], 16) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, FrameError::BadKind);
+        }
+    }
+}

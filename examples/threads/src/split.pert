@@ -1,0 +1,68 @@
+// Scoped threads over disjoint halves of one array. `split_write` hands
+// out two non-overlapping write views; each worker owns one of them, and
+// both threads are joined before the views end, so the array is whole
+// again afterwards.
+// Replaces every element with its square.
+fn square_all(part: write Slice<u32>) {
+    for i in 0usize..len(part) {
+        part[i] = part[i] * part[i];
+    }
+}
+
+// Squares `buf` in two halves, one thread each. Returns false when the
+// runtime cannot start a thread.
+fn square_in_halves(t: read Threads, buf: write Slice<u32>) -> bool {
+    let mid = len(buf) / 2;
+    split_write(write buf, mid) as left, right {
+        thread::spawn(t, square_all(write left)) as first {
+            thread::spawn(t, square_all(write right)) as second {
+                thread::join(move(second));
+                thread::join(move(first));
+                return true;
+            } else (_) {
+                thread::join(move(first));
+                return false;
+            }
+        } else (_) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+}
+
+fn sum(s: read Slice<u32>) -> u32 {
+    var total: u32 = 0;
+    for v in s {
+        total += v;
+    }
+    return total;
+}
+
+@test
+fn squares_both_halves(threads: read Threads) {
+    var a: [u32; 6] = [1, 2, 3, 4, 5, 6];
+    assert(square_in_halves(threads, write a[..]));
+    assert_eq(a[0], 1u32);
+    assert_eq(a[2], 9u32);
+    assert_eq(a[3], 16u32);
+    assert_eq(a[5], 36u32);
+    assert_eq(sum(a[..]), 91u32);
+}
+
+@test
+fn an_odd_length_splits_unevenly(threads: read Threads) {
+    var a: [u32; 5] = [1, 2, 3, 4, 5];
+    assert(square_in_halves(threads, write a[..]));
+    assert_eq(sum(a[..]), 55u32);
+}
+
+@test
+fn a_worker_returns_a_value(threads: read Threads) {
+    let a: [u32; 3] = [4, 5, 6];
+    thread::spawn(threads, sum(a[..])) as task {
+        assert_eq(thread::join(move(task)), 15u32);
+    } else (_) {
+        assert(false);
+    }
+}

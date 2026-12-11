@@ -1,0 +1,109 @@
+// A fixed-capacity ring buffer of u32 values. It keeps the newest
+// CAPACITY values: pushing onto a full ring overwrites the oldest one.
+
+const CAPACITY: usize = 4;
+
+pub struct Ring {
+    items: [u32; CAPACITY],
+    head: usize,
+    count: usize
+}
+
+pub fn new_ring() -> Ring {
+    return Ring(items: [0, 0, 0, 0], head: 0, count: 0);
+}
+
+// Appends `value`. Returns true when the oldest value was overwritten.
+pub fn push(r: write Ring, value: u32) -> bool {
+    let tail = (r.head + r.count) % CAPACITY;
+    r.items[tail] = value;
+    if r.count == CAPACITY {
+        r.head = (r.head + 1) % CAPACITY;
+        return true;
+    }
+    r.count += 1;
+    return false;
+}
+
+// Removes and returns the oldest value, if any.
+pub fn pop(r: write Ring) -> Option<u32> {
+    if r.count == 0 {
+        return None;
+    }
+    let value = r.items[r.head];
+    r.head = (r.head + 1) % CAPACITY;
+    r.count -= 1;
+    return Some(value);
+}
+
+// The sum of the stored values. Iteration walks the backing slots in
+// order and stops after `count` slots; unused slots are never read.
+pub fn total(r: read Ring) -> u64 {
+    var sum: u64 = 0;
+    var seen: usize = 0;
+    for x in r.items[..] {
+        if seen == r.count {
+            break;
+        }
+        sum += convert<u64>(x);
+        seen += 1;
+    }
+    return sum;
+}
+
+@test
+fn starts_empty() {
+    var r = new_ring();
+    assert_eq(r.count, 0usize);
+    assert_eq(total(r), 0u64);
+    match pop(write r) {
+        Some(_) => {
+            assert(false);
+        },
+        None => {}
+    }
+}
+
+@test
+fn pops_in_order() {
+    var r = new_ring();
+    _ = push(write r, 10);
+    _ = push(write r, 20);
+    _ = push(write r, 30);
+    assert_eq(total(r), 60u64);
+    match pop(write r) {
+        Some(v) => {
+            assert_eq(v, 10u32);
+        },
+        None => {
+            assert(false);
+        }
+    }
+    match pop(write r) {
+        Some(v) => {
+            assert_eq(v, 20u32);
+        },
+        None => {
+            assert(false);
+        }
+    }
+    assert_eq(r.count, 1usize);
+}
+
+@test
+fn overwrites_the_oldest() {
+    var r = new_ring();
+    for i in 1u32..5u32 {
+        assert(!push(write r, i));
+    }
+    assert(push(write r, 5));
+    assert_eq(r.count, CAPACITY);
+    match pop(write r) {
+        Some(v) => {
+            assert_eq(v, 2u32);
+        },
+        None => {
+            assert(false);
+        }
+    }
+}

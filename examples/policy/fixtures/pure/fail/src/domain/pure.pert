@@ -1,0 +1,2 @@
+pub fn double() {}
+//~ RULE.0001 rule=pure as=missing_contract "pub fn double() {}"

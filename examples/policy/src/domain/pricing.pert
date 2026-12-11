@@ -1,0 +1,75 @@
+// Pricing rules. Everything public here is @noalloc, as the rule `pure`
+// of rules/shop.rules demands, and nothing here may import the storage
+// layer, as the rule `layers` demands.
+
+pub const MAX_QUANTITY: u32 = 1000;
+
+pub enum PriceError {
+    ZeroQuantity,
+    TooMany,
+    Overflow
+}
+
+// The price in cents of `quantity` items at `unit` cents each, with 10%
+// off from 100 items.
+@noalloc
+pub fn line_total(unit: u32, quantity: u32) -> Result<u64, PriceError> {
+    if quantity == 0 {
+        return Err(PriceError::ZeroQuantity);
+    }
+    if quantity > MAX_QUANTITY {
+        return Err(PriceError::TooMany);
+    }
+    let gross = match checked_mul(convert<u64>(unit), convert<u64>(quantity)) {
+        Some(v) => v,
+        None => return Err(PriceError::Overflow)
+    };
+    if quantity >= 100 {
+        return Ok(gross - gross / 10);
+    }
+    return Ok(gross);
+}
+
+@test
+fn small_orders_pay_full_price() {
+    match line_total(250, 4) {
+        Ok(v) => {
+            assert_eq(v, 1000u64);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn large_orders_get_a_discount() {
+    match line_total(250, 100) {
+        Ok(v) => {
+            assert_eq(v, 22500u64);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn bad_quantities_are_errors() {
+    match line_total(250, 0) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, PriceError::ZeroQuantity);
+        }
+    }
+    match line_total(250, 1001) {
+        Ok(_) => {
+            assert(false);
+        },
+        Err(e) => {
+            assert_eq(e, PriceError::TooMany);
+        }
+    }
+}

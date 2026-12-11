@@ -1,0 +1,122 @@
+// Owned buffers under an Allocator grant. Only a function that holds the
+// grant can allocate; a `Buffer` owns its bytes and is released at the end
+// of its scope, on every path, without a call to free it (O34). A buffer
+// is moved to hand it on and borrowed with `read` to look at it.
+// A copy of `src` with ASCII lowercase letters made uppercase.
+fn upper_copy(a: read Allocator, src: read Bytes) -> Result<Buffer, AllocError> {
+    var out = alloc_bytes(a, len(src), 0u8)?;
+    for i in 0usize..len(src) {
+        let c = src[i];
+        out.bytes[i] = if c >= 97u8 && c <= 122u8 { c - 32u8 } else { c };
+    }
+    return Ok(move(out));
+}
+
+// A borrowed buffer is only read; its owner still releases it.
+fn checksum(b: read Buffer) -> u32 {
+    var sum: u32 = 0;
+    for x in b.bytes {
+        sum = sum * 31 + convert<u32>(x);
+    }
+    return sum;
+}
+
+// Two temporary buffers. Both are released when the function returns,
+// including the early return of a failed second allocation, which still
+// releases the first.
+fn combined_checksum(a: read Allocator, x: read Bytes, y: read Bytes) -> Result<u32, AllocError> {
+    let first = upper_copy(a, x)?;
+    let second = upper_copy(a, y)?;
+    return Ok(checksum(first) ^ checksum(second));
+}
+
+// Replacing a buffer releases the old one at the assignment.
+fn replace(a: read Allocator, src: read Bytes) -> Result<u32, AllocError> {
+    var slot = alloc_bytes(a, 8, 1u8)?;
+    slot = upper_copy(a, src)?;
+    return Ok(checksum(slot));
+}
+
+@test
+fn upper_copy_changes_only_letters(a: read Allocator) {
+    let src: [u8; 5] = [104, 105, 33, 49, 90];
+    match upper_copy(a, src[..]) {
+        Ok(b) => {
+            assert_eq(len(b), 5usize);
+            assert_eq(b.bytes[0], 72u8);
+            assert_eq(b.bytes[1], 73u8);
+            assert_eq(b.bytes[2], 33u8);
+            assert_eq(b.bytes[4], 90u8);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn an_empty_copy_needs_no_allocation(a: read Allocator) {
+    let src: [u8; 0] = [];
+    match upper_copy(a, src[..]) {
+        Ok(b) => {
+            assert_eq(len(b), 0usize);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn combined_checksum_ignores_case(a: read Allocator) {
+    let lower: [u8; 3] = [97, 98, 99];
+    let upper: [u8; 3] = [65, 66, 67];
+    match combined_checksum(a, lower[..], upper[..]) {
+        Ok(v) => {
+            assert_eq(v, 0u32);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn combined_checksum_tells_texts_apart(a: read Allocator) {
+    let x: [u8; 3] = [97, 98, 99];
+    let y: [u8; 3] = [97, 98, 100];
+    match combined_checksum(a, x[..], y[..]) {
+        Ok(v) => {
+            assert(v != 0u32);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn replacement_keeps_the_new_buffer(a: read Allocator) {
+    let src: [u8; 2] = [1, 2];
+    match replace(a, src[..]) {
+        Ok(v) => {
+            assert_eq(v, 33u32);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
+
+@test
+fn a_buffer_can_be_released_early(a: read Allocator) {
+    match alloc_bytes(a, 4, 7u8) {
+        Ok(b) => {
+            assert_eq(checksum(b), 7u32 * 31 * 31 * 31 + 7 * 31 * 31 + 7 * 31 + 7);
+            drop(move(b));
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}
