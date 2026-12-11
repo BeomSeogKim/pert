@@ -8,6 +8,7 @@ import (
 	"pert/internal/diag"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 	"pert/internal/types"
 )
 
@@ -53,8 +54,8 @@ type bodyChecker struct {
 	ptrBits int
 	result  types.Type
 	loops   int
-	target  string // G10, I19: the target whose constants evaluation reads, or ""
-	trusted bool   // the body being checked is @trusted (A11)
+	target  targetfile.Descriptor // G10, I19: zero until a target pins the constants
+	trusted bool                  // the body being checked is @trusted (A11)
 }
 
 var (

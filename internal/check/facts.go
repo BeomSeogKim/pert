@@ -106,7 +106,7 @@ func (b *factBuilder) module() {
 			b.params(id, d.Params)
 			if hasAttr(d.Attrs, "trusted") {
 				b.set.Trusts = append(b.set.Trusts, facts.Trust{
-					Site: d.Sp, Owner: id, Kind: "trusted_fn", Assumptions: assumptions(nil, ""),
+					Site: d.Sp, Owner: id, Kind: "trusted_fn", Assumptions: assumptions(nil, "", false),
 				})
 			}
 			b.owner = id
@@ -239,9 +239,10 @@ func (b *factBuilder) authority(t syntax.Type) string {
 
 // assumptions is the P26 text: [declaration ID, @assume_noalloc basis,
 // @assume_abi basis], null for an absent item. attrs may be nil.
-func assumptions(attrs []*syntax.Attr, id string) string {
+func assumptions(attrs []*syntax.Attr, id string, useABI bool) string {
 	noalloc, hasNoalloc := basis(attrs, "assume_noalloc")
 	abi, hasABI := basis(attrs, "assume_abi")
+	hasABI = hasABI && useABI
 	item := func(s string, ok bool) string {
 		if !ok {
 			return "null"
@@ -284,14 +285,15 @@ func (b *factBuilder) call(obj Object, unknown bool, site source.Span) {
 		id := o.Module.Path + "::" + o.Ident.Name
 		b.set.Calls = append(b.set.Calls, facts.Call{Owner: b.owner, To: id, Site: site})
 		if ext, ok := o.Decl.(*syntax.ExternDecl); ok {
+			assumed := b.prog.abiAssumptions[b.set.Target]
 			b.set.Trusts = append(b.set.Trusts, facts.Trust{
-				Site: site, Owner: b.owner, Kind: "foreign_call", Assumptions: assumptions(ext.Attrs, id),
+				Site: site, Owner: b.owner, Kind: "foreign_call", Assumptions: assumptions(ext.Attrs, id, assumed == nil || assumed[ext]),
 			})
 		}
 	case *Builtin:
 		if o.Kind == BuiltinFunc && trustedIntrinsics[o.Ident] {
 			b.set.Trusts = append(b.set.Trusts, facts.Trust{
-				Site: site, Owner: b.owner, Kind: "unchecked_op", Assumptions: assumptions(nil, ""),
+				Site: site, Owner: b.owner, Kind: "unchecked_op", Assumptions: assumptions(nil, "", false),
 			})
 		}
 	case *Local, *Param, *Const:

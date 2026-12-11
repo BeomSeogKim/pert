@@ -67,9 +67,9 @@ at `$PERT_TOOLCHAIN_ROOT` when the variable is set, otherwise at
   `targets/aarch64-apple-darwin/descriptor.json`.
 - optionally `VERSION`, an informational version string.
 
-Stage 0 does not run anything from the toolchain directory. It computes a
-digest of each component and target directory and compares it with the
-lock. The repository has a complete example toolchain, named `milestone`, in
+Stage 0 verifies the digest of each component and target directory
+against the lock, then reads the pinned [target files](docs/target-files.md)
+for checking. The repository has an example toolchain, named `milestone`, in
 `internal/driver/testdata/milestone/toolchain`. Work on a copy of it, never
 in the repository's test data:
 

@@ -1,7 +1,7 @@
 result 1.1 check missing_prerequisite
-plan	id="sha256:f0167d592d42fda05c9be24ba2acbcb794f81e1c504f8a03a23a4b1b53e0a444"	inputs="sha256:bb36825b69b97010685cf0e395233900f9aceb5277d97774317e710cc73154c9"	config="debug"	toolchain="sha256:d4780f1b55464336d7a38dc53ede319e3057dd57cc053948ed8106d3976ab0fb"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
+plan	id="sha256:f5255afc81790cc855406da8e362b6c23a1dd35d8ee71e2ebf4e49caaf68c992"	inputs="sha256:4282b2b096791ee065aabfdbccf7e2f24788e9b11802773258af3da1b3fe050f"	config="debug"	toolchain="sha256:d4780f1b55464336d7a38dc53ede319e3057dd57cc053948ed8106d3976ab0fb"	rules="sha256:10e6e0e4041a0c278eb3708880715324beafb7d9b1ceeaa7b379a04d606e9a76"	format="unavailable"
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["unavailable","missing_prerequisite"]	emit=["unavailable","stage_not_reached"]	link=["unavailable","stage_not_reached"]	exec=["unavailable","stage_not_reached"]
-diag	code="PLAN.0021"	targets=["aarch64-apple-darwin"]	span={"unavailable":"missing_prerequisite"}	msg="the component \"compiler\" has digest sha256:a83af331d1ed3055cfb2ddf9247fbfd549d6a72fce2bcae85118d07da65a47b4, the lock pins sha256:0000000000000000000000000000000000000000000000000000000000000000 (J17)"	id=["occ:sha256:12e40d9e6222f0f08946e0d050abbb51f4cd6bad8f069893a72d4aa6c782cef8"]
+diag	code="PLAN.0021"	targets=["aarch64-apple-darwin"]	span={"unavailable":"missing_prerequisite"}	msg="the component \"compiler\" has digest sha256:a83af331d1ed3055cfb2ddf9247fbfd549d6a72fce2bcae85118d07da65a47b4, the lock pins sha256:0000000000000000000000000000000000000000000000000000000000000000 (J17)"	id=["occ:sha256:cc6b615653d92c5c23d3573a999dabe5043576f99edf53a8c59330f5d90ae303"]
 time	stage="lock"	ms=0
 time	stage="plan"	ms=0
 time	stage="verify"	ms=0

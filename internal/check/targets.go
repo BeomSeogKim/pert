@@ -4,14 +4,16 @@ import (
 	"pert/internal/diag"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 )
 
-// targetValues gives the G27 values of target::os, target::arch and
-// target::abi for each v0 target of G1.
-var targetValues = map[string][3]string{
-	"aarch64-apple-darwin":     {"Macos", "Aarch64", "Darwin"},
-	"x86_64-unknown-linux-gnu": {"Linux", "X86_64", "Gnu"},
-	"x86_64-pc-windows-msvc":   {"Windows", "X86_64", "Msvc"},
+// TargetDescriptor gives standalone passes the same v0 facts that driver
+// checks obtain from the pinned toolchain (G12, G27).
+func (prog *Program) TargetDescriptor(id string) targetfile.Descriptor {
+	if d, ok := prog.Targets[id]; ok {
+		return d
+	}
+	return targetfile.Default(id)
 }
 
 // targetArms is what G10 excludes from one target's checking: the arm
@@ -126,7 +128,11 @@ type armWalk struct {
 }
 
 func (prog *Program) walkArms(target string) *armWalk {
-	c := &bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: 64, target: target}
+	d := prog.TargetDescriptor(target)
+	if target == "" {
+		d.PointerBits = 64 // The target-neutral walk inventories every arm.
+	}
+	c := &bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: d.PointerBits, target: d}
 	w := &armWalk{c: c, excluded: targetArms{nodes: make(map[any]bool)}}
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
@@ -160,7 +166,7 @@ func (w *armWalk) arm(node any, span, body source.Span, excluded bool, visit fun
 // condition reports the value of a target-dependent condition whose
 // evaluation succeeds (G10); evaluation that would trap selects nothing.
 func (w *armWalk) condition(cond syntax.Expr) (value, ok bool) {
-	if w.c.target == "" || !w.constant(cond, make(map[*Const]bool)) || !w.dependent(cond, make(map[*Const]bool)) {
+	if w.c.target.ID == "" || !w.constant(cond, make(map[*Const]bool)) || !w.dependent(cond, make(map[*Const]bool)) {
 		return false, false
 	}
 	v, fail := w.c.evalLength(cond, bodyBool, make(map[*Const]bool))
@@ -173,7 +179,7 @@ func (w *armWalk) condition(cond syntax.Expr) (value, ok bool) {
 // subject returns the index of the arm that a target-dependent subject
 // selects, or -1 when it selects none (G10).
 func (w *armWalk) subject(subject syntax.Expr, arms [][]syntax.Pattern) int {
-	if w.c.target == "" || !w.constant(subject, make(map[*Const]bool)) || !w.dependent(subject, make(map[*Const]bool)) {
+	if w.c.target.ID == "" || !w.constant(subject, make(map[*Const]bool)) || !w.dependent(subject, make(map[*Const]bool)) {
 		return -1
 	}
 	v, fail := w.c.evalLength(subject, w.c.lengthHint(subject), make(map[*Const]bool))

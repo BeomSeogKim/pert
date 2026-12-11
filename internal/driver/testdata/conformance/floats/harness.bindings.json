@@ -1,0 +1,16 @@
+{
+  "schema": "1.0",
+  "targets": {
+    "aarch64-apple-darwin": [
+      {
+        "symbol": "c_scale",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "f64",
+          "f32"
+        ],
+        "result": "f64"
+      }
+    ]
+  }
+}

@@ -1,11 +1,11 @@
 result 1.1 query answered
-plan	id="sha256:316046d40e9423b15d4953fb9e4bf549935c2de2977a4785b0174e7ec90ac24d"	inputs="sha256:9577f0a8280c2d30cc332ef79bef5023650bce746f2ebf23ba661c5fc50195ed"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	format="canonical"	selectors=["callers","app::codec::hot::decode"]
-policy	identity="sha256:c0d070f0a6e54f24c6a388a456d2b3d79abae62718383fd8f4bf21d830ddd332"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=0
+plan	id="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9"	inputs="sha256:22f745416bd267d0a3d4f83f92ee2513aa08e89f3229ebdb33dc1b3d53e97695"	config="debug"	toolchain="sha256:6996ed463793b8af3be9ac1f3b3a91dd15c91a279025bda1c0299b5671dd8d74"	rules="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	format="canonical"	selectors=["callers","app::codec::hot::decode"]
+policy	identity="sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"	expected={"unavailable":"not_requested"}	baseline="absent"	rule_result="satisfied"	report="no_baseline"	exemptions=0
 rule	rule="app::hot"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
 rule	rule="app::layers"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
 rule	rule="app::trust"	target="aarch64-apple-darwin"	outcome="satisfied"	subjects=1	uncertain=0	violations=0	exempted=0
 target	target="aarch64-apple-darwin"	product={"unavailable":"not_requested"}	build={"unavailable":"not_requested"}	runner={"unavailable":"not_requested"}	check=["ok",{"unavailable":"not_observable"}]	emit=["not_requested",{"unavailable":"not_requested"}]	link=["not_requested",{"unavailable":"not_requested"}]	exec=["not_requested",{"unavailable":"not_requested"}]
-row	kind="callers"	id="app::os::decoder_abi::decode_c"	span=["app/src/os/decoder_abi.pert",514,539]	scope="sha256:316046d40e9423b15d4953fb9e4bf549935c2de2977a4785b0174e7ec90ac24d aarch64-apple-darwin debug"	data={"owner":"app::os::decoder_abi::decode_c","site":["app/src/os/decoder_abi.pert",514,539],"table":"Call","to":"app::codec::hot::decode"}
+row	kind="callers"	id="app::os::decoder_abi::decode_c"	span=["app/src/os/decoder_abi.pert",514,539]	scope="sha256:8b29929e5974f64d3401ca29aa639c3f5b6051369c26b1c48684cf2aba8cb8a9 aarch64-apple-darwin debug"	data={"owner":"app::os::decoder_abi::decode_c","site":["app/src/os/decoder_abi.pert",514,539],"table":"Call","to":"app::codec::hot::decode"}
 time	stage="check"	ms=0
 time	stage="fixtures"	ms=0
 time	stage="format"	ms=0

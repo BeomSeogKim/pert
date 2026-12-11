@@ -10,10 +10,10 @@
   },
   "targets": {
     "aarch64-apple-darwin": {
-      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+      "descriptor": "sha256:1895a16303a4f9c03441ae0766ea1de061921e4426684e001511187def94070a"
     },
     "x86_64-unknown-linux-gnu": {
-      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+      "descriptor": "sha256:692b184ce79edf0ac178d8f371157b1fb17e984c09f60a977bb55c1baf463f11"
     }
   },
   "dependencies": {},

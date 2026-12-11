@@ -12,6 +12,7 @@ import (
 	"pert/internal/diag"
 	"pert/internal/lex"
 	"pert/internal/source"
+	"pert/internal/targetfile"
 )
 
 // Plan is the value of one build.plan.json with its defaults applied (G5).
@@ -366,7 +367,8 @@ func (c *checker) target(n *node, ids map[string]bool) (Target, bool) {
 		}
 	}
 	known := []string{"id", "min_os", "min_libc", "features"}
-	if id != "" && id != linuxID {
+	defaults := targetfile.Default(id)
+	if id != "" && defaults.MinLibc == "" {
 		known = []string{"id", "min_os", "features"}
 	}
 	m := c.object(n, known, []string{"id"})
@@ -377,24 +379,24 @@ func (c *checker) target(n *node, ids map[string]bool) (Target, bool) {
 			c.unique(ids, s, v, "the target")
 		}
 	}
-	t.MinOS = minOSDefault[t.ID]
+	t.MinOS = defaults.MinOS
 	if v := m["min_os"]; v != nil {
 		if s, ok := c.form(v, isDotted, "a dotted version"); ok {
-			if t.ID != "" && cmpDotted(s, minOSDefault[t.ID]) < 0 {
-				c.at("PLAN.0012", v, quote(s)+" is below the floor "+quote(minOSDefault[t.ID])+" of "+t.ID+" (J7)")
+			if t.ID != "" && CompareVersions(s, defaults.MinOS) < 0 {
+				c.at("PLAN.0012", v, quote(s)+" is below the floor "+quote(defaults.MinOS)+" of "+t.ID+" (J7)")
 			} else if t.ID != "" {
 				t.MinOS = s
 			}
 		}
 	}
-	if t.ID == linuxID {
-		t.MinLibc = minLibcDefault
+	if defaults.MinLibc != "" {
+		t.MinLibc = defaults.MinLibc
 	}
 	if v := m["min_libc"]; v != nil {
 		if s, ok := c.form(v, isDotted, "a dotted version"); ok {
-			if cmpDotted(s, minLibcDefault) < 0 {
-				c.at("PLAN.0012", v, quote(s)+" is below the floor "+quote(minLibcDefault)+" of min_libc (J7)")
-			} else if t.ID == linuxID {
+			if CompareVersions(s, defaults.MinLibc) < 0 {
+				c.at("PLAN.0012", v, quote(s)+" is below the floor "+quote(defaults.MinLibc)+" of min_libc (J7)")
+			} else if defaults.MinLibc != "" {
 				t.MinLibc = s
 			}
 		}

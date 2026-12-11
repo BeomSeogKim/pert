@@ -12,6 +12,7 @@ import (
 	"pert/internal/policy"
 	"pert/internal/result"
 	"pert/internal/source"
+	"pert/internal/targetfile"
 )
 
 func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies []*policy.File) []diag.Occurrence {
@@ -23,13 +24,31 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 	}
 	ds = append(ds, check.DeclTypes(prog)...)
 	ds = append(ds, check.Authority(prog)...)
-	ds = append(ds, checkBodies(prog)...)
+	prog.Targets = make(map[string]targetfile.Descriptor)
+	for _, id := range targets {
+		if in, ok := c.targetInputs[id]; ok {
+			prog.Targets[id] = in.Descriptor
+		}
+	}
+	// All G1 targets share the same pointer layout for the target-neutral pass.
+	ds = append(ds, check.Bodies(prog, prog.TargetDescriptor(targets[0]).PointerBits)...)
 	// G9, G10, F13: each target checks the arms its constants select, and
 	// a finding inside an arm a target excludes is not that target's.
 	unchecked := prog.SelectTargetArms(targets)
+	if len(c.targetInputs) != 0 {
+		prog.RecordCheckFailures(ds) // D6: binding comparisons require valid declaration types.
+	}
 	var scoped []diag.Occurrence
 	for _, target := range targets {
 		own := prog.TargetFindings(ds, target)
+		if in, ok := c.targetInputs[target]; ok {
+			for _, deployment := range c.plan.Targets {
+				if deployment.ID == target {
+					own = append(own, check.Bindings(prog, deployment, in.Signatures)...)
+					break
+				}
+			}
+		}
 		own = append(own, check.OwnershipTarget(prog, target)...)
 		own = append(own, check.LoansTarget(prog, target)...)
 		scoped = append(scoped, check.Cascades(own)...) // D6, Q2: report each problem once.
@@ -60,10 +79,6 @@ func (c *checkRun) evaluatePolicy(targets []string, policies []*policy.File, fac
 	}
 	return nil
 }
-
-// checkBodies type-checks function bodies and const initializers. The
-// v0 targets (G1) all have 64-bit isize and usize.
-func checkBodies(prog *check.Program) []diag.Occurrence { return check.Bodies(prog, 64) }
 
 func (c *checkRun) readPolicies() ([]*policy.File, []diag.Occurrence) {
 	if len(c.plan.Policy) == 0 {

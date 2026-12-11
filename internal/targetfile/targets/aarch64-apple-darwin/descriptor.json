@@ -1,0 +1,13 @@
+{
+  "schema": "1.0",
+  "id": "aarch64-apple-darwin",
+  "pointer_bits": 64,
+  "os": "Macos",
+  "arch": "Aarch64",
+  "abi": "Darwin",
+  "calling_convention": "darwin-arm64",
+  "object_format": "macho",
+  "cpu_baseline": "apple-m1",
+  "min_os": "13.0",
+  "system_library": "System"
+}

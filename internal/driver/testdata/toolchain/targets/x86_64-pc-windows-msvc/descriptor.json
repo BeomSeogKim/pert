@@ -1,0 +1,12 @@
+{
+  "schema": "1.0",
+  "id": "x86_64-pc-windows-msvc",
+  "pointer_bits": 64,
+  "os": "Windows",
+  "arch": "X86_64",
+  "abi": "Msvc",
+  "calling_convention": "windows-x64",
+  "object_format": "coff",
+  "cpu_baseline": "x86-64-v1",
+  "min_os": "10.0.19041"
+}

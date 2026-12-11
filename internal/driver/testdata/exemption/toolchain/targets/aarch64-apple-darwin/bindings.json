@@ -1,0 +1,23 @@
+{
+  "schema": "1.0",
+  "targets": {
+    "aarch64-apple-darwin": [
+      {
+        "symbol": "abort",
+        "calling_convention": "darwin-arm64",
+        "params": [],
+        "result": "void"
+      },
+      {
+        "symbol": "write",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "i32",
+          "ptr",
+          "u64"
+        ],
+        "result": "i64"
+      }
+    ]
+  }
+}

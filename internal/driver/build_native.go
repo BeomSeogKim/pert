@@ -15,6 +15,7 @@ import (
 	"pert/internal/lower"
 	"pert/internal/plan"
 	"pert/internal/result"
+	"pert/internal/targetfile"
 )
 
 const darwinARM64 = "aarch64-apple-darwin"
@@ -36,7 +37,7 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 		stage.Artifact = unavailable(reason)
 		return nil, &diag.Occurrence{Target: target.ID, Code: code, Sev: diag.Error, Span: unavailable(reason), Msg: msg}
 	}
-	if target.ID != darwinARM64 || product.Kind != "static_library" {
+	if !buildable(target.ID) || prog.TargetDescriptor(target.ID).ObjectFormat != "macho" || product.Kind != "static_library" {
 		return fail(&stages.Emit, "TARGET.0006", fmt.Sprintf("Cannot build %s product %q for %s.", product.Kind, product.Name, target.ID))
 	}
 	// G13, G20: a native prerequisite is independent of the checked inputs.
@@ -143,8 +144,9 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 	if err != nil {
 		return "TARGET.0007", "", nil, err
 	}
+	descriptor := prog.TargetDescriptor(target.ID)
 	cmd := exec.Command(xcrun, "clang", "-target", "arm64-apple-macosx"+target.MinOS,
-		"-c", opt, "-isysroot", sdk, "-ffile-prefix-map="+absWork+"=.", llvmFile, "-o", object)
+		"-c", opt, "-mcpu="+descriptor.CPUBaseline, "-isysroot", sdk, "-ffile-prefix-map="+absWork+"=.", llvmFile, "-o", object)
 	cmd.Dir = work
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return "TARGET.0007", "", nil, fmt.Errorf("clang: %w\n%s", err, strings.TrimSpace(string(output)))
@@ -153,16 +155,12 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 	if err != nil {
 		return "TARGET.0007", "", nil, err
 	}
-	record, err = objectRecord(xcrun, filepath.Join(work, object), exports, ll)
+	record, err = objectRecord(xcrun, filepath.Join(work, object), exports, ll, descriptor)
 	if err != nil {
 		return "TARGET.0007", "", nil, err
 	}
 	return "", plan.FileDigest(data), record, nil
 }
-
-// darwinABI is the G27 target::abi value of aarch64-apple-darwin, Darwin,
-// written in lower case; it is the only target that stage 0 builds.
-const darwinABI = "darwin"
 
 // A25: the external symbols are the @export names (A18). Every function
 // the LLVM module declares, the trap helper's write and abort (E12) and
@@ -170,7 +168,7 @@ const darwinABI = "darwin"
 // native library stage 0 uses; an undefined symbol of the object that the
 // module does not declare was introduced by code generation and is a
 // compiler helper.
-func objectRecord(xcrun, object string, exports map[string]bool, ll string) (*result.Product, error) {
+func objectRecord(xcrun, object string, exports map[string]bool, ll string, descriptor targetfile.Descriptor) (*result.Product, error) {
 	output, err := exec.Command(xcrun, "nm", "-u", "-j", object).Output()
 	if err != nil {
 		return nil, fmt.Errorf("nm: %w", err)
@@ -186,13 +184,13 @@ func objectRecord(xcrun, object string, exports map[string]bool, ll string) (*re
 			}
 		}
 	}
-	record := &result.Product{ABI: darwinABI, ExternalSymbols: []string{}, NativeLibraries: []string{}, CompilerHelpers: []string{}}
+	record := &result.Product{ABI: strings.ToLower(descriptor.ABI), ExternalSymbols: []string{}, NativeLibraries: []string{}, CompilerHelpers: []string{}}
 	for name := range exports {
 		record.ExternalSymbols = append(record.ExternalSymbols, name)
 	}
 	slices.Sort(record.ExternalSymbols)
 	if len(declared) != 0 {
-		record.NativeLibraries = append(record.NativeLibraries, "System")
+		record.NativeLibraries = append(record.NativeLibraries, descriptor.SystemLibrary)
 	}
 	for _, symbol := range strings.Fields(string(output)) {
 		// Mach-O prefixes C names with an underscore.

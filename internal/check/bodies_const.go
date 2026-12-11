@@ -89,7 +89,8 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 		case *TargetConst:
 			// I19, G27: only a declared target pins the constant's value.
-			if values, ok := targetValues[c.target]; ok {
+			if c.target.ID != "" {
+				values := c.target.Values()
 				if v := findVariant(o.Type.Obj, values[o.Index]); v != nil {
 					return lengthValue{typ: o.Type, variant: &VariantObj{Enum: o.Type.Obj, Variant: v}}, nil
 				}

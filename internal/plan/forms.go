@@ -6,26 +6,10 @@ import (
 
 	"pert/internal/lex"
 	"pert/internal/registry"
+	"pert/internal/targetfile"
 )
 
 // The forms of the notation of chapter 11 (J1-J14).
-
-var targetIDs = []string{
-	"aarch64-apple-darwin",
-	"x86_64-unknown-linux-gnu",
-	"x86_64-pc-windows-msvc",
-}
-
-const linuxID = "x86_64-unknown-linux-gnu"
-
-// minOSDefault is the J7 default of min_os.
-var minOSDefault = map[string]string{
-	"aarch64-apple-darwin":     "13.0",
-	"x86_64-unknown-linux-gnu": "5.15",
-	"x86_64-pc-windows-msvc":   "10.0.19041",
-}
-
-const minLibcDefault = "2.35"
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
@@ -41,14 +25,7 @@ func allDigits(s string) bool {
 	return true
 }
 
-func isTargetID(s string) bool {
-	for _, t := range targetIDs {
-		if s == t {
-			return true
-		}
-	}
-	return false
-}
+func isTargetID(s string) bool { return targetfile.Default(s).ID != "" }
 
 // isName reports name := [a-z][a-z0-9_-]*.
 func isName(s string) bool {
@@ -95,14 +72,7 @@ func isVersion(s string) bool {
 }
 
 // isDotted reports dotted := DIGITS ("." DIGITS)*.
-func isDotted(s string) bool {
-	for _, c := range strings.Split(s, ".") {
-		if !allDigits(c) {
-			return false
-		}
-	}
-	return true
-}
+func isDotted(s string) bool { return targetfile.Version(s) }
 
 // isDigest reports digest := "sha256:" 64 lowercase hex digits.
 func isDigest(s string) bool {
@@ -164,9 +134,9 @@ func trimZeros(s string) string {
 	return strings.TrimLeft(s, "0")
 }
 
-// cmpDotted compares dotted versions component by component as integers,
+// CompareVersions compares dotted versions component by component as integers,
 // a missing component reading as zero (J7).
-func cmpDotted(a, b string) int {
+func CompareVersions(a, b string) int {
 	as, bs := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(as) || i < len(bs); i++ {
 		var x, y string

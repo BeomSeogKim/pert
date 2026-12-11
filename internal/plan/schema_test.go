@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"pert/internal/targetfile"
+
 	"pert/internal/diag"
 	"pert/internal/lex"
 	"pert/internal/registry"
@@ -635,8 +637,9 @@ func TestSchemaKeywords(t *testing.T) {
 	for _, e := range pd["target-id"].(map[string]any)["enum"].([]any) {
 		ids = append(ids, e.(string))
 	}
-	if !reflect.DeepEqual(ids, targetIDs) {
-		t.Errorf("target IDs %v, want %v", ids, targetIDs)
+	sort.Strings(ids)
+	if want := targetfile.IDs(); !reflect.DeepEqual(ids, want) {
+		t.Errorf("target IDs %v, want %v", ids, want)
 	}
 	p := pd["code"].(map[string]any)["pattern"].(string)
 	doms := strings.Split(strings.TrimSuffix(strings.TrimPrefix(p, "^("), `)\.[0-9]{4}$`), "|")

@@ -1,0 +1,63 @@
+package toolchain
+
+import (
+	"fmt"
+
+	"pert/internal/diag"
+	"pert/internal/plan"
+	"pert/internal/targetfile"
+)
+
+// TargetInputs contains only data read from bytes verified against the lock
+// (G6, G11-G13, J17, J19). Package bindings are needed when source has externs.
+type TargetInputs struct {
+	Descriptor   targetfile.Descriptor
+	Signatures   map[string]targetfile.Signature
+	BindingError error
+}
+
+// VerifyTarget verifies the shared pins and the one target in p, then
+// decodes the target tree and merges its platform and package signatures.
+func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (TargetInputs, []diag.Occurrence) {
+	id := p.Targets[0].ID
+	targetFiles := map[string][]byte{"descriptor.json": nil, "bindings.json": nil}
+	packageFiles := make(map[string][]byte)
+	if ds := verify(p, lock, tc, dir, targetFiles, packageFiles); len(ds) != 0 {
+		return TargetInputs{}, ds
+	}
+	d, err := targetfile.DecodeDescriptor(targetFiles["descriptor.json"], id)
+	if err != nil {
+		return TargetInputs{}, []diag.Occurrence{occ("TARGET.0003", "Cannot read descriptor.json for "+id+": "+err.Error())}
+	}
+	platform, err := targetfile.DecodeBindings(targetFiles["bindings.json"])
+	if err == nil && (len(platform) != 1 || platform[id] == nil) {
+		err = fmt.Errorf("expected a catalog for %s", id)
+	}
+	if err != nil {
+		return TargetInputs{}, []diag.Occurrence{occ("TARGET.0003", "Cannot read platform bindings.json for "+id+": "+err.Error())}
+	}
+
+	in := TargetInputs{Descriptor: d, Signatures: make(map[string]targetfile.Signature)}
+	in.add(platform[id])
+	for _, path := range sortedKeys(packageFiles) {
+		b, err := targetfile.DecodeBindings(packageFiles[path])
+		if err == nil {
+			err = in.add(b[id])
+		}
+		if err != nil {
+			in.BindingError = fmt.Errorf("%s: %w", path, err)
+			break
+		}
+	}
+	return in, nil
+}
+
+func (in TargetInputs) add(entries []targetfile.Signature) error {
+	for _, entry := range entries {
+		if _, ok := in.Signatures[entry.Symbol]; ok {
+			return fmt.Errorf("more than one binding supplies %q", entry.Symbol)
+		}
+		in.Signatures[entry.Symbol] = entry
+	}
+	return nil
+}

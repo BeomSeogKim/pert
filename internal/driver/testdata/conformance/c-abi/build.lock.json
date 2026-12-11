@@ -10,9 +10,11 @@
   },
   "targets": {
     "aarch64-apple-darwin": {
-      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+      "descriptor": "sha256:1895a16303a4f9c03441ae0766ea1de061921e4426684e001511187def94070a"
     }
   },
   "dependencies": {},
-  "bindings": {}
+  "bindings": {
+    "app/harness.bindings.json": "sha256:4c6bbb1d667511728d9afa8ffd69c22eec15a2bf5a82fa367a217b441bfc30e3"
+  }
 }

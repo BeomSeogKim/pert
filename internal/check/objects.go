@@ -6,6 +6,7 @@ package check
 import (
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 	"pert/internal/types"
 )
 
@@ -13,6 +14,10 @@ import (
 type Program struct {
 	Packages []*Package
 	Info     *Info
+	Targets  map[string]targetfile.Descriptor
+
+	// G11, P26: the declarations whose ABI basis the checker relied on.
+	abiAssumptions map[string]map[*syntax.ExternDecl]bool
 
 	failedDecls map[syntax.Decl]bool
 	// G9, D21, P24: failures of findings that carry a target, by target ID.

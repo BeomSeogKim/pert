@@ -231,8 +231,8 @@ func TestCmpDotted(t *testing.T) {
 		a, b string
 		want int
 	}{{"13", "13.0", 0}, {"13.0.0.1", "13", 1}, {"5.4", "5.15", -1}, {"05.015", "5.15", 0}, {"9", "10", -1}} {
-		if got := cmpDotted(c.a, c.b); got != c.want {
-			t.Errorf("cmpDotted(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		if got := CompareVersions(c.a, c.b); got != c.want {
+			t.Errorf("CompareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
 		}
 	}
 }

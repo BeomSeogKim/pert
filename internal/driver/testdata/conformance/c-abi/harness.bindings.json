@@ -1,0 +1,79 @@
+{
+  "schema": "1.0",
+  "targets": {
+    "aarch64-apple-darwin": [
+      {
+        "symbol": "c_make_big",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "u32"
+        ],
+        "result": "struct(u64,u64,u32,array(5,u8))"
+      },
+      {
+        "symbol": "c_take",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "struct(u8,u16,u32)",
+          "struct(u8,u8,u8)",
+          "struct(u64,u8)",
+          "struct(f32,i32)",
+          "struct(f32,f32,f32)",
+          "struct(array(2,f64),f64,f64)",
+          "struct(u64,u64,u32,array(5,u8))"
+        ],
+        "result": "u64"
+      },
+      {
+        "symbol": "c_floats",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "struct(f32,f32,f32)"
+        ],
+        "result": "struct(f32,f32,f32)"
+      },
+      {
+        "symbol": "c_mid",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "struct(u64,u8)"
+        ],
+        "result": "struct(u64,u8)"
+      },
+      {
+        "symbol": "c_odd",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "struct(u8,u8,u8)"
+        ],
+        "result": "struct(u8,u8,u8)"
+      },
+      {
+        "symbol": "c_read_big",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "ptr"
+        ],
+        "result": "u64"
+      },
+      {
+        "symbol": "c_invoke",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "fn(u32,u32)",
+          "u32"
+        ],
+        "result": "u32"
+      },
+      {
+        "symbol": "c_invoke_nested",
+        "calling_convention": "darwin-arm64",
+        "params": [
+          "struct(struct(u8,u16,u32),i8,fn(u32,u32),array(3,i16))",
+          "u32"
+        ],
+        "result": "u32"
+      }
+    ]
+  }
+}

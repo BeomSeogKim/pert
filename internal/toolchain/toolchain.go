@@ -165,6 +165,10 @@ func (t *Toolchain) DescriptorDigest(target string) (string, error) {
 // root). No component of rel below the root and no entry of the tree may be
 // a symbolic link.
 func (t *Toolchain) treeDigest(rel string) (string, error) {
+	return t.readTree(rel, nil)
+}
+
+func (t *Toolchain) readTree(rel string, keep map[string][]byte) (string, error) {
 	dir := t.Root
 	for _, c := range strings.Split(rel, "/") {
 		dir = filepath.Join(dir, c)
@@ -202,6 +206,9 @@ func (t *Toolchain) treeDigest(rel string) (string, error) {
 			return err
 		}
 		files[r] = plan.FileDigest(b)
+		if _, ok := keep[r]; ok {
+			keep[r] = b
+		}
 		return nil
 	})
 	if err != nil {
@@ -221,22 +228,26 @@ func bindingFile(p *plan.Plan, pkgDir, logical string) (string, error) {
 }
 
 func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
-	file, err := bindingFile(p, pkgDir, logical)
+	data, err := readBinding(p, pkgDir, logical)
 	if err != nil {
 		return "", err
+	}
+	return plan.FileDigest(data), nil
+}
+
+func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
+	file, err := bindingFile(p, pkgDir, logical)
+	if err != nil {
+		return nil, err
 	}
 	fi, err := os.Lstat(file)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", file)
+		return nil, fmt.Errorf("%s is not a regular file", file)
 	}
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return "", err
-	}
-	return plan.FileDigest(b), nil
+	return os.ReadFile(file)
 }
 
 // Verify recomputes every pinned digest of lock against tc and the
@@ -247,6 +258,10 @@ func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 // Dependencies are not supported yet: a lock with dependencies is
 // PLAN.0019 with a message saying so.
 func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.Occurrence {
+	return verify(p, lock, tc, pkgDir, nil, nil)
+}
+
+func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetFiles, bindingFiles map[string][]byte) []diag.Occurrence {
 	var ds []diag.Occurrence
 	add := func(code, msg string) { ds = append(ds, occ(code, msg)) }
 
@@ -290,7 +305,12 @@ func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.
 			add("PLAN.0018", "the lock has no target entry "+quote(t.ID)+" (J16)")
 			continue
 		}
-		compare("the descriptor of "+quote(t.ID), lt, func() (string, error) { return tc.DescriptorDigest(t.ID) })
+		compare("the descriptor of "+quote(t.ID), lt, func() (string, error) {
+			if targetFiles == nil {
+				return tc.DescriptorDigest(t.ID)
+			}
+			return tc.readTree("targets/"+t.ID, targetFiles)
+		})
 	}
 
 	bindings := append([]string(nil), p.Bindings...)
@@ -301,7 +321,16 @@ func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.
 			add("PLAN.0018", "the lock has no binding entry "+quote(path)+" (J16)")
 			continue
 		}
-		compare("the binding file "+quote(path), lb, func() (string, error) { return bindingDigest(p, pkgDir, path) })
+		compare("the binding file "+quote(path), lb, func() (string, error) {
+			data, err := readBinding(p, pkgDir, path)
+			if err != nil {
+				return "", err
+			}
+			if bindingFiles != nil {
+				bindingFiles[path] = data
+			}
+			return plan.FileDigest(data), nil
+		})
 	}
 	return ds
 }

@@ -101,6 +101,7 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 	child := checkRun{
 		dir: filepath.Join(c.dir, filepath.FromSlash(f.path)), fs: c.fs, plan: f.plan,
 		elapsed: make(map[string]float64), factSource: c.factSource,
+		targetInputs: c.targetInputs, missingPins: make(map[string]bool),
 	}
 	targets := slices.DeleteFunc(child.targets(), func(target string) bool { return !slices.Contains(verified, target) })
 	if len(targets) == 0 {
@@ -124,7 +125,7 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 		diagnostics := slices.DeleteFunc(slices.Clone(actual), func(d diag.Occurrence) bool { return d.Target != item.Target })
 		errors := slices.DeleteFunc(slices.Clone(diagnostics), func(d diag.Occurrence) bool { return d.Sev != diag.Error })
 		switch {
-		case child.missingSource:
+		case child.missingSource || child.missingPins[item.Target]:
 			item.Outcome = "fail"
 		case f.witness == "" && (len(errors) != 0 || !certainRule(child.policy, item.Target)):
 			item.Outcome = "fail"
@@ -148,7 +149,7 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 			})
 		}
 	}
-	return parent, len(targets) == len(items) && !child.missingSource
+	return parent, len(targets) == len(items) && !child.missingSource && len(child.missingPins) == 0
 }
 
 func certainRule(p *result.Policy, target string) bool {

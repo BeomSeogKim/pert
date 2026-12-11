@@ -36,7 +36,12 @@ clean/src/codec/hot.pert
 clean/src/os/decoder_abi.pert
 toolchain/bin/pertc
 toolchain/components.json
+toolchain/targets/aarch64-apple-darwin/bindings.json
 toolchain/targets/aarch64-apple-darwin/descriptor.json
+toolchain/targets/x86_64-pc-windows-msvc/bindings.json
+toolchain/targets/x86_64-pc-windows-msvc/descriptor.json
+toolchain/targets/x86_64-unknown-linux-gnu/bindings.json
+toolchain/targets/x86_64-unknown-linux-gnu/descriptor.json
 ```
 
 `app::codec::hot` is a decoder that does not allocate. `app::os::decoder_abi`
@@ -215,7 +220,7 @@ $ cat ../clean/build.lock.json
   },
   "targets": {
     "aarch64-apple-darwin": {
-      "descriptor": "sha256:7537911617b0782e093e1a23098632b99da64c7a7795499e4b99b17a87545002"
+      "descriptor": "sha256:1895a16303a4f9c03441ae0766ea1de061921e4426684e001511187def94070a"
     }
   },
   "dependencies": {},
@@ -224,7 +229,7 @@ $ cat ../clean/build.lock.json
 ```
 
 The lock pins the tree digest (spec J20) of each toolchain component and of
-each target's descriptor directory, and the digest of each binding file.
+each target directory, and the file digest of each package binding.
 Every command that reads the lock recomputes these digests first. A
 toolchain whose contents changed fails with `PLAN.0021`, whose message
 names both digests:

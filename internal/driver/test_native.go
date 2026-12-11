@@ -178,9 +178,10 @@ func (t *testRun) build(cases []testCase) string {
 	if t.config == "release" {
 		opt = "-O2"
 	}
+	descriptor := t.program.TargetDescriptor(t.target.ID)
 	clang := func(args ...string) error {
 		cmd := exec.Command(xcrun, append([]string{"clang", "-target", "arm64-apple-macosx" + t.target.MinOS,
-			opt, "-isysroot", sdk, "-ffile-prefix-map=" + abs + "=."}, args...)...)
+			opt, "-mcpu=" + descriptor.CPUBaseline, "-isysroot", sdk, "-ffile-prefix-map=" + abs + "=."}, args...)...)
 		cmd.Dir = t.work
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("clang: %w\n%s", err, strings.TrimSpace(string(output)))

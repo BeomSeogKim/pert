@@ -20,6 +20,7 @@ import (
 	"pert/internal/result"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/toolchain"
 )
 
 // Check runs pert check on the package whose build.plan.json is in dir.
@@ -154,6 +155,7 @@ type checkRun struct {
 	planID        string
 	ruleSetID     string
 	missingPins   map[string]bool
+	targetInputs  map[string]toolchain.TargetInputs
 	missingSource bool
 	failed        map[string]bool
 	checked       map[string]bool
@@ -260,6 +262,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 		}
 	}
 	loaded, frontEnd := c.sourceStages(verified, policies)
+	verified = slices.DeleteFunc(verified, func(id string) bool { return c.missingPins[id] })
 	ds = append(append(frontEnd, pins...), scopeDiagnostics(policyErrors, verified)...)
 	fixturesComplete := len(c.fixtures) == 0
 	if !hasError(policyErrors) {
@@ -276,7 +279,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	}
 	c.complete = loaded && len(c.checked) == len(c.targets()) && !hasError(policyErrors) &&
 		(len(policies) == 0 || c.policy != nil) && fixturesComplete
-	if len(pins) != 0 || c.missingSource {
+	if len(c.missingPins) != 0 || c.missingSource {
 		return "missing_prerequisite", ds
 	}
 	// V4: an unsupported construct precedes the other errors.
@@ -313,6 +316,9 @@ func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*ch
 				c.failed[target] = true
 			}
 		} else if len(verified) != 0 {
+			verified, ds = c.requireBindings(prog, verified, ds)
+		}
+		if !hasError(frontEnd) && len(verified) != 0 {
 			findings := c.checkProgram(prog, verified, policies)
 			ds = append(ds, findings...)
 			for _, target := range verified {

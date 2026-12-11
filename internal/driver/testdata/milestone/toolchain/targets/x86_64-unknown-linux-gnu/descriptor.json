@@ -1,0 +1,13 @@
+{
+  "schema": "1.0",
+  "id": "x86_64-unknown-linux-gnu",
+  "pointer_bits": 64,
+  "os": "Linux",
+  "arch": "X86_64",
+  "abi": "Gnu",
+  "calling_convention": "sysv-x86_64",
+  "object_format": "elf",
+  "cpu_baseline": "x86-64-v1",
+  "min_os": "5.15",
+  "min_libc": "2.35"
+}

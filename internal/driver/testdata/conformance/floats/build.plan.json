@@ -7,5 +7,6 @@
       "entry": "app::rows" }
   ],
   "targets": [{ "id": "aarch64-apple-darwin", "min_os": "13.0" }],
-  "toolchain": "milestone"
+  "toolchain": "milestone",
+  "bindings": ["harness.bindings.json"]
 }

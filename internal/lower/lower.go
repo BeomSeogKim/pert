@@ -10,6 +10,7 @@ import (
 	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/targetfile"
 	"pert/internal/types"
 )
 
@@ -34,6 +35,8 @@ func TestModule(prog *check.Program, m *check.Module, target string, tests map[*
 
 func module(prog *check.Program, m *check.Module, target string, tests map[*syntax.FnDecl]bool) (*ir.Module, error) {
 	out := &ir.Module{Path: m.Path, Target: target}
+	descriptor := prog.TargetDescriptor(target)
+	descriptor.ID = target
 	for _, decl := range m.File.Decls {
 		var name *syntax.Ident
 		var params []*syntax.Param
@@ -82,7 +85,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			return nil, fmt.Errorf("%s: %s: unsupported never result type", fn.Name, span.At())
 		}
 		b := builder{
-			info: prog.Info, fn: fn, target: target,
+			info: prog.Info, fn: fn, target: descriptor,
 			addressed: make(map[check.Object]bool),
 			bindings:  make(map[check.Object]binding),
 		}
@@ -161,7 +164,7 @@ type binding struct {
 type builder struct {
 	info      *check.Info
 	fn        *ir.Func
-	target    string // the G1 target ID that the pinned constants take (G8)
+	target    targetfile.Descriptor // pinned target constants (G8, G12)
 	current   *ir.Block
 	nextValue int
 	bindings  map[check.Object]binding
