@@ -1,0 +1,13 @@
+// F2, K11: drop takes any owned value; a value without cleanup ends
+// with no release (R07-delta r15, x3).
+struct P { x: u8 }
+
+@export("p_drop") fn dropped(n: u8) -> u8 {
+	let a = n;
+	drop(move(a));
+	let p = P(x: n);
+	drop(move(p));
+	let o: Option<u8> = Some(n);
+	drop(move(o));
+	return n + 1u8;
+}

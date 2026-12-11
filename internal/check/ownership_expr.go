@@ -80,7 +80,9 @@ func (c *ownershipChecker) expr(e syntax.Expr, use ownershipUse) {
 				if fn, ok := c.info.Uses[p.Path.Segs[len(p.Path.Segs)-1]].(*Builtin); ok && fn.Name() == "drop" {
 					arg := e.Args[0].X
 					c.checkCleanupResult(c.argumentResult(arg), e.Sp)
-					c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg, Explicit: true})
+					if HasCleanup(c.info.Types[arg]) {
+						c.recordCleanup(e, Cleanup{Span: e.Sp, Type: c.info.Types[arg], Value: arg, Explicit: true})
+					}
 				}
 			}
 			if fn, ok := c.info.Types[e.Fun].(*types.Func); ok {

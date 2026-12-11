@@ -14,14 +14,17 @@ func TestDeclConstDiagnostics(t *testing.T) {
 	tests := []struct{ name, src, want string }{
 		{"length operation", "const N: usize = 3;\nfn f(x: read [u8; N * 2 - 1]) {}", ""},
 		{"length if", "fn f(x: read [u8; if N < 4 { 2 } else { 3 }]) {}\nconst N: usize = 3;", ""},
-		{"length unsuffixed comparison", "fn f(x: read [u8; if 1 < 2 { 2 } else { 3 }]) {}", "CONST.0002"},
+		// D6, R09-9: a type error in a length is typing's to report, in Bodies
+		// (TestRequiredConstForms); DeclTypes defers its own failure.
+		{"length unsuffixed comparison", "fn f(x: read [u8; if 1 < 2 { 2 } else { 3 }]) {}", ""},
 		{"length match", "enum K { A, B }\nconst k: K = K::B;\nfn f(x: read [u8; match k { K::A => 1, K::B => 2 }]) {}", ""},
 		{"length char match", "fn f(x: read [u8; match 'a' { 'a' => 1, _ => 2 }]) {}", ""},
 		{"length unit match", "fn f(x: read [u8; match () { () => 1 }]) {}", ""},
 		{"length in a struct", "const N: usize = 2;\nstruct S { a: [u8; N + 1] }", ""},
 		{"length underflow", "fn f(x: read [u8; 2 - 3]) {}", "CONST.0003"},
-		{"length type", "fn f(x: read [u8; 1 == 1]) {}", "CONST.0002"},
-		{"length cycle", "const N: usize = M;\nconst M: usize = N;\nfn f(x: read [u8; N]) {}", "CONST.0001"},
+		{"length type", "fn f(x: read [u8; 1 == 1]) {}", ""},
+		// D6: the cycle is the constants' to report, in Bodies (TestRequiredConstForms).
+		{"length cycle", "const N: usize = M;\nconst M: usize = N;\nfn f(x: read [u8; N]) {}", ""},
 		{"length division", "fn f(x: read [u8; 7 / 2 + 7 % 2]) {}", ""},
 		{"length bits", "fn f(x: read [u8; (1 << 3 | 1) ^ 2 & 3]) {}", ""},
 		{"length shift count", "fn f(x: read [u8; 1 >> 64]) {}", "CONST.0003"},
@@ -30,7 +33,7 @@ func TestDeclConstDiagnostics(t *testing.T) {
 		{"length signed operations", "const M: i8 = -128;\nconst Z: i8 = M % -1;\nfn f(x: read [u8; if Z + (~M) - 127 + (M >> 7) + 1 == 0 { 1 } else { 2 }]) {}", ""},
 		{"length signed division overflow", "const M: i8 = -128;\nfn f(x: read [u8; convert<usize>(M / -1)]) {}", "CONST.0003"},
 		{"length negation overflow", "const M: i8 = -128;\nfn f(x: read [u8; convert<usize>(-M)]) {}", "CONST.0003"},
-		{"length unsigned negation", "const M: u8 = 1;\nfn f(x: read [u8; convert<usize>(-M)]) {}", "CONST.0002"},
+		{"length unsigned negation", "const M: u8 = 1;\nfn f(x: read [u8; convert<usize>(-M)]) {}", ""},
 		{"length unsigned complement", "const M: u8 = 250;\nfn f(x: read [u8; convert<usize>(~M)]) {}", ""},
 		{"length shift discards", "const M: u8 = 255;\nfn f(x: read [u8; convert<usize>(M << 4)]) {}", ""},
 		{"length layout query", "fn f(x: read [u8; sizeof(u32)]) {}", "TOOL.0015"},
@@ -43,7 +46,7 @@ func TestDeclConstDiagnostics(t *testing.T) {
 		{"discriminant constant type", "const W: u16 = 1;\n@repr(u8)\nenum E { A = W }", "CONST.0002"},
 		{"discriminant negative constant", "@repr(u8)\nenum E { A = -N }\nconst N: u8 = 1;", "CONST.0002"},
 		{"discriminant layout query", "@repr(usize)\nenum E { A = sizeof(u64) }", "TOOL.0015"},
-		{"discriminant cycle", "const X: u8 = Y;\nconst Y: u8 = X;\n@repr(u8)\nenum E { A = X }", "CONST.0001"},
+		{"discriminant cycle", "const X: u8 = Y;\nconst Y: u8 = X;\n@repr(u8)\nenum E { A = X }", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

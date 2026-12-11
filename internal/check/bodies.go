@@ -132,11 +132,20 @@ func (c *bodyChecker) requiredLengths() {
 			}
 		}
 	}
+	for a := range c.info.failedLengths {
+		if a.Sp.File == c.mod.Src {
+			lengths = append(lengths, a)
+		}
+	}
 	slices.SortFunc(lengths, func(a, b *syntax.ArrayType) int { return a.Sp.Start - b.Sp.Start })
 	c.result, c.trusted = nil, false
 	for _, a := range lengths {
+		start := len(c.diagnostics[c.mod])
 		c.expect(a.Len, bodySize, "TYPE.0001")
 		c.finishBodyTypes(a.Len)
+		if fail := c.info.failedLengths[a]; fail != nil && len(c.diagnostics[c.mod]) == start {
+			c.reportDeclConst(fail, a.Len, "cannot evaluate required array length as a constant usize")
+		}
 	}
 }
 

@@ -216,6 +216,10 @@ type Info struct {
 	// establishes in Bodies, beyond a literal (G30). Target constants are
 	// left to G10.
 	ConstantBools map[syntax.Expr]bool
+	// failedLengths holds each declaration length whose evaluation failed
+	// with no more specific code; Bodies types it and reports the failure
+	// only when typing finds no error (D6, R09-9).
+	failedLengths map[*syntax.ArrayType]*lengthFailure
 	// TypeOf gives the type each syntax type denotes.
 	TypeOf map[syntax.Type]types.Type
 	// Discriminants gives the evaluated discriminant of each enum variant

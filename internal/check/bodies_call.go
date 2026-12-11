@@ -531,12 +531,8 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		}
 		err := c.mod.Scope.Parent.Lookup("AllocError").(*TypeObj).Named
 		result = &types.Result{Ok: nominalType("Buffer"), Err: err}
-	case "drop": // F2, K11
-		x := get(0, nil, syntax.NoMode)
-		if x != invalid && x != bodyNever && !HasCleanup(x) {
-			t := c.unsupported(sp, "drop without a supported cleanup type")
-			return t, t
-		}
+	case "drop": // F2, K11: any owned value; one without cleanup needs no release.
+		get(0, nil, syntax.NoMode)
 		result = bodyUnit
 	case "unreachable": // E10–E11
 		result = bodyNever

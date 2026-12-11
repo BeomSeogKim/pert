@@ -357,5 +357,16 @@ func oracleSeeds() []oracleRow {
 	// generic overlap, on every run (R07 p07).
 	add("T116-split-reborrow-exit", "binding", "call", "return", "reborrow", ordinary, "O13,O15,Q4",
 		"fn fill1(x: write Bytes) -> u8 { fill(write x, 1u8); return 1u8; } fn two(x: write Bytes, n: u8) { fill(write x, n); } fn f(xs: write Bytes, flag: bool) -> u8 { split_write(write xs, 1usize) as left, _ { two(write left, if flag { return fill1(write xs) } else { 1u8 }); } else {} return 0u8; }", "LOAN.0008")
+	// T120, R07-delta r15/x3, K row drop, F2: drop takes any owned value;
+	// one without cleanup ends with no release, and a pending Result in it
+	// is still abandoned (E4).
+	add("T120-drop-scalar", "binding", "call", next, plain, ordinary, "F2,K11,O8",
+		"fn f(r: Result<u8,u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } let p = 1u8; drop(move(p)); }")
+	add("T120-drop-plain-struct", "binding", "call", next, flow, ordinary, "F2,K11,O4",
+		"struct P { x: u8 } fn f() -> u8 { let p = P(x: 1u8); drop(move(p)); return 0u8; }")
+	add("T120-drop-plain-struct-then-use", "binding", "call", next, flow, ordinary, "F2,K11,O4",
+		"struct P { x: u8 } fn f() -> u8 { let p = P(x: 1u8); drop(move(p)); return p.x; }", "OWN.0002")
+	add("T120-drop-pending-result", "binding", "call", next, result, ordinary, "F2,E4,K11",
+		"fn mk() -> Result<u8, u8> { return Ok(1u8); } fn f() { let r = mk(); drop(move(r)); }", "RESULT.0001")
 	return rows
 }

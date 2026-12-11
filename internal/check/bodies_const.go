@@ -433,6 +433,10 @@ func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 		return false
 	case fail.code == "CONST.0003":
 		return ownConstFailure(fail, e)
+	case fail.code == "CONST.0001":
+		// D6: a cycle among constants is reported at each of them; e
+		// reports only a cycle closed inside it, through a type.
+		return within(fail.expr, e)
 	case fail.gap:
 		// A gap inside a constant that e names is that constant's.
 		return within(fail.expr, e)

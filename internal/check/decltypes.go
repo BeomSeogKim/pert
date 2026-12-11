@@ -259,6 +259,15 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	if fail == nil {
 		return value.number.Uint64(), true
 	}
+	if fail.code == "CONST.0002" && !fail.outside {
+		// D6: Bodies types the length first; a type error there is the
+		// cause, and this failure is reported only without one.
+		if c.info.failedLengths == nil {
+			c.info.failedLengths = make(map[*syntax.ArrayType]*lengthFailure)
+		}
+		c.info.failedLengths[t] = fail
+		return 0, false
+	}
 	c.reportDeclConst(fail, t.Len, "cannot evaluate required array length as a constant usize")
 	return 0, false
 }

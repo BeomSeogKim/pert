@@ -73,6 +73,22 @@ func TestRequiredConstForms(t *testing.T) {
 		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", "TOOL.0015@0.1f64 + 0.2f64"},
 		{"dependent on a gap", "const N: usize = wrapping_add(1usize, 1usize);\nstruct S { a: [u8; N] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
 		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", "TOOL.0015@len(A)"},
+		// R09-10, D6: a cycle is reported at each constant on it; a length
+		// or discriminant that reaches it depends on it and is silent.
+		{"cycle reached from a length", "const A: usize = B;\nconst B: usize = A;\nstruct S { a: [u8; A] }", "CONST.0001@B CONST.0001@A"},
+		{"cycle reached from a discriminant", "const X: u8 = Y;\nconst Y: u8 = X;\n@repr(u8)\nenum E { A = X }", "CONST.0001@Y CONST.0001@X"},
+		{"cycle reached from a repeat length", "const A: usize = B;\nconst B: usize = A;\nfn f() { _ = [0u8; A]; }", "CONST.0001@B CONST.0001@A"},
+		{"cycle through a constant's own type", "const N: [u8; N] = [];", "CONST.0001@N"},
+		// R09-9, D6: a typing error in a declaration length is reported by
+		// typing, and the evaluator's failure that depends on it is silent.
+		{"length mixed float comparison", "struct S { a: [u8; if 1.0f32 < 2.0f64 { 1usize } else { 2usize }] }", "TYPE.0001@2.0f64"},
+		{"length float literal out of range", "struct S { a: [u8; if 1e39f32 < 1.0f32 { 1usize } else { 2usize }] }", "TYPE.0003@1e39f32"},
+		{"length of type bool", "struct S { a: [u8; 1usize == 1usize] }", "TYPE.0001@1usize == 1usize"},
+		{"length evaluator failure without a type error", "const O: Option<u8> = None;\nstruct S { a: [u8; match O { Some(_) => 1usize, None => 2usize }] }", "CONST.0002@None"},
+		{"length unsuffixed comparison", "struct S { a: [u8; if 1 < 2 { 2usize } else { 3usize }] }", "TYPE.0002@1"},
+		{"length of type u8", "struct S { a: [u8; 4u8] }", "TYPE.0001@4u8"},
+		{"length of a function value", "fn g() {}\nstruct S { a: [u8; g] }", "TYPE.0001@g"},
+		{"length unsigned negation", "const M: u8 = 1;\nstruct S { a: [u8; convert<usize>(-M)] }", "TYPE.0004@-M"},
 		{"own operation beside a dependency", "const N: usize = 1usize / 0usize;\nstruct S { a: [u8; 1usize - 2usize + N] }", "CONST.0003@1usize - 2usize CONST.0003@1usize / 0usize"},
 	}
 	for _, test := range tests {
@@ -129,7 +145,7 @@ func TestRequiredConstFloat(t *testing.T) {
 		{"rounded to f32", "struct S { a: [u8; if 0.1f32 == 0.10000000149011612f32 { 1usize } else { 1usize / 0usize }] }", ""},
 		{"named float constant", "const X: f64 = -1.5;\nstruct S { a: [u8; if X <= -1.5f64 { 1usize } else { 1usize / 0usize }] }", ""},
 		{"comparison selects", "struct S { a: [u8; if 2.0f64 > 1.0f64 { 1usize / 0usize } else { 1usize }] }", "CONST.0003@1usize / 0usize"},
-		{"unsuffixed float", "struct S { a: [u8; if 0.5 < 1.0 { 1usize } else { 2usize }] }", "CONST.0002@0.5"},
+		{"unsuffixed float", "struct S { a: [u8; if 0.5 < 1.0 { 1usize } else { 2usize }] }", "TYPE.0002@0.5"},
 		{"float arithmetic", "struct S { a: [u8; if 0.5f64 + 0.5f64 == 1.0f64 { 1usize } else { 2usize }] }", "TOOL.0015@0.5f64 + 0.5f64"},
 	}
 	for _, test := range tests {
