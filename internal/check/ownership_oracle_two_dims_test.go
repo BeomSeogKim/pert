@@ -78,11 +78,9 @@ func oracleCleanupRows() []oracleRow {
 				source: oracleOwners + fmt.Sprintf("fn f(a: read Allocator, flag: bool) { let x = %s; for i in 0u8..2u8 { _ = i; if flag { drop(move(x)); %s } } }", c.make, edge+";"),
 			}
 			if edge == "continue" {
-				// The back-edge also carries the moved state into the next
-				// move (O6); whether that read is a separate diagnostic is
-				// for D6 and Q2.
-				row.errors = []string{"OWN.0002", "OWN.0003", "OWN.0005"}
-				row.vote = "O6, O7, D6: one diagnostic for the mixed header join, or also one for the read it reaches?"
+				// The back-edge also carries the moved state into the next move.
+				row.errors = []string{"OWN.0003", "OWN.0005"}
+				row.rules += ",O41,D6,Q36,VOTE10"
 			}
 			rows = append(rows, row)
 		}
@@ -220,24 +218,21 @@ func oracleThreadRows() []oracleRow {
 	type action struct {
 		name, src             string
 		read, write, transfer []string // the verdict per capture mode
-		vote                  string
 	}
 	conflict := []string{"LOAN.0010"}
 	moved := []string{"OWN.0002"}
+	maybeMoved := []string{"OWN.0003"}
 	actions := []action{
-		{"none", "", nil, nil, nil, ""},
-		{"parent-reads", "rd($P);", nil, conflict, moved, ""},
-		{"parent-writes", "$P[0usize] = 7u8;", conflict, conflict, moved, ""},
-		{"parent-reads-other", "rd($O);", nil, nil, nil, ""},
-		{"parent-writes-other", "$O[0usize] = 7u8;", nil, nil, nil, ""},
-		{"parent-moves", "own(move($P));", []string{"LOAN.0007"}, []string{"LOAN.0007"}, moved,
-			"H9, O13, O21: a move of storage lent to a live worker; LOAN.0007 or LOAN.0010?"},
+		{"none", "", nil, nil, nil},
+		{"parent-reads", "rd($P);", nil, conflict, moved},
+		{"parent-writes", "$P[0usize] = 7u8;", conflict, conflict, moved},
+		{"parent-reads-other", "rd($O);", nil, nil, nil},
+		{"parent-writes-other", "$O[0usize] = 7u8;", nil, nil, nil},
+		{"parent-moves", "own(move($P));", conflict, conflict, moved},
 		// H2: a failed reservation moves nothing, so after the statement
 		// the place is moved on one path only.
-		{"after-join-reads", "AFTER rd($P);", nil, nil, []string{"OWN.0002", "OWN.0003"},
-			"H2, O4, O6: a read of a place moved on some paths only: OWN.0002 or OWN.0003?"},
-		{"after-join-writes", "AFTER $P[0usize] = 7u8;", nil, nil, []string{"OWN.0002", "OWN.0003"},
-			"H2, O4, O6: a part write to a place moved on some paths only: OWN.0002 or OWN.0003?"},
+		{"after-join-reads", "AFTER rd($P);", nil, nil, maybeMoved},
+		{"after-join-writes", "AFTER $P[0usize] = 7u8;", nil, nil, maybeMoved},
 	}
 	for _, p := range places {
 		for _, mode := range []struct{ name, call string }{
@@ -264,12 +259,10 @@ func oracleThreadRows() []oracleRow {
 					source: oracleThreadHelpers + src, errors: codes,
 				}
 				switch {
-				case a.vote != "" && mode.name == "transfer" && a.name == "parent-moves":
-				case a.vote != "" && a.name == "parent-moves":
-					row.vote = a.vote
-					row.errors = []string{"LOAN.0007", "LOAN.0010"}
-				case a.vote != "" && len(codes) != 0:
-					row.vote = a.vote
+				case a.name == "parent-moves" && mode.name != "transfer":
+					row.rules += ",VOTE10"
+				case mode.name == "transfer" && (a.name == "after-join-reads" || a.name == "after-join-writes"):
+					row.rules += ",O6,O41,Q36,VOTE10"
 				}
 				rows = append(rows, row)
 			}
@@ -494,7 +487,7 @@ func oracleFunctionValueRows() []oracleRow {
 	for _, c := range []struct {
 		name, params, body string
 		codes              []string
-		vote               string
+		additionalRules    string
 	}{
 		{"noalloc-parameter", "cb: $N", "return cb(a, 1u8);", nil, ""},
 		{"plain-parameter", "cb: $P", "return cb(a, 1u8);", []string{"COST.0002"}, ""},
@@ -504,12 +497,9 @@ func oracleFunctionValueRows() []oracleRow {
 		{"plain-option", "o: Option<$P>", "return match o { Some(cb) => cb(a, 1u8), None => 0u8 };", []string{"COST.0002"}, ""},
 		{"noalloc-arms", "x: $N, y: $N", "let cb = if flag { x } else { y }; return cb(a, 1u8);", nil, ""},
 		{"mixed-arms", "x: $N, y: $P", "let cb: $P = if flag { x } else { y }; return cb(a, 1u8);", []string{"COST.0002"}, ""},
-		{"local-verified", "", "let cb = calm; return cb(a, 1u8);", nil,
-			"C4: is a local bound once to a named @noalloc function a statically resolved verified callee?"},
-		{"local-forgotten", "", "let cb: $P = calm; return cb(a, 1u8);", nil,
-			"C4, C6: the value's type forgot the guarantee; does the callee still resolve statically?"},
-		{"local-allocating", "", "let cb = grab; return cb(a, 1u8);", []string{"COST.0001", "COST.0002"},
-			"C4, C27: an indirect call to a resolved allocating callee: may_allocate or unknown?"},
+		{"local-verified", "", "let cb = calm; return cb(a, 1u8);", nil, ",C32,VOTE10"},
+		{"local-forgotten", "", "let cb: $P = calm; return cb(a, 1u8);", nil, ",C32,VOTE10"},
+		{"local-allocating", "", "let cb = grab; return cb(a, 1u8);", []string{"COST.0001"}, ",C32,VOTE10"},
 	} {
 		params := c.params
 		if params != "" {
@@ -518,7 +508,7 @@ func oracleFunctionValueRows() []oracleRow {
 		r := strings.NewReplacer("$N", nt, "$P", "fn(read Allocator, u8) -> u8")
 		row := oracleRow{
 			name: "function-value/noalloc-call/" + c.name, carrier: "function value", operand: "indirect-call",
-			edge: "fall-through", live: "contract", arm: "ordinary", rules: "C3,C4,C6,C9,C27", errors: c.codes, vote: c.vote,
+			edge: "fall-through", live: "contract", arm: "ordinary", rules: "C3,C4,C6,C9,C27" + c.additionalRules, errors: c.codes,
 			source: oracleFunctionHelpers + "@noalloc fn f(a: read Allocator, flag: bool" + r.Replace(params) + ") -> u8 { _ = flag; " + r.Replace(c.body) + " }",
 		}
 		rows = append(rows, row)
@@ -553,8 +543,8 @@ func oracleFunctionValueRows() []oracleRow {
 	} {
 		rows = append(rows, oracleRow{
 			name: "function-value/obligation-type/" + c.name, carrier: "function value", operand: c.name,
-			edge: "fall-through", live: "obligation", arm: "ordinary", rules: "A12,T25,Y10",
-			errors: []string{"TYPE.0001", "TYPE.0021"}, vote: "T25, Y10: which code reports an obligation-carrying value where the type has none?",
+			edge: "fall-through", live: "obligation", arm: "ordinary", rules: "A12,T25,Y10,VOTE10",
+			errors: []string{"TYPE.0001"},
 			source: oracleFunctionHelpers + "@trusted(\"x is 1\") fn f(a: read Allocator, flag: bool) -> u8 { _ = flag; " + c.body + " }",
 		})
 	}
