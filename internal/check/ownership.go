@@ -86,6 +86,9 @@ type ownershipLoop struct {
 
 type ownershipChecker struct {
 	info *Info
+	// partWork counts the part entries the analysis reads and writes; it
+	// follows the parts a program names, never an array's length (T146).
+	partWork int
 	// mixedOK holds the conditionals, with every conditional nested in
 	// their arms, read where they end: a read call argument or a discard
 	// (T142, O36, O37). A mixed one there is released by its flag.

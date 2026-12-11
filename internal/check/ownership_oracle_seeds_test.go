@@ -780,5 +780,17 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T145-conditional-place-"+tc.name, "conditional of places", "argument", next, view, ordinary, "O36,O19,K17,B-14", cp+tc.src, tc.codes...)
 	}
+	// T146, E4, E30: an element part changes alone; the other elements
+	// keep theirs, whatever the array's length.
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"pending-element-abandoned", "fn f() { var a: [Option<Result<u8, u8>>; 3] = [None, None, None]; a[1usize] = Some(Ok(1u8)); }", []string{"RESULT.0001"}},
+		{"none-element", "fn f() { var a: [Option<Result<u8, u8>>; 3] = [None, None, None]; a[1usize] = None; }", nil},
+		{"large-element-store", "fn f(i: usize) -> u8 { var b = [7u8; 1048576]; b[0usize] = 1u8; b[i] = b[0usize]; return b[1048575usize]; }", nil},
+	} {
+		add("T146-array-part-"+tc.name, "element", "assignment-target", next, result, ordinary, "E4,E30,T9", tc.src, tc.codes...)
+	}
 	return rows
 }

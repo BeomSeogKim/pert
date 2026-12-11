@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"pert/internal/lit"
@@ -131,7 +132,7 @@ func (c *ownershipChecker) dischargeResult(subject syntax.Expr, pats []syntax.Pa
 	// A field whose obligation is known is discharged on its own; its
 	// siblings keep theirs.
 	if root, levels, ok := c.fieldPart(subject); ok && len(levels) > 1 {
-		if _, known := c.state[resultPart{root: root, path: levels[len(levels)-1].path}]; known {
+		if _, known := c.partState(root, levels[len(levels)-1].path); known {
 			c.updateResultPart(root, levels, status)
 			return
 		}
@@ -234,7 +235,9 @@ func ownershipContains(t types.Type, test func(types.Type) bool, active map[*typ
 
 // resultPart keys the Result obligation of one part of a tracked owner:
 // a field or a constant-indexed element, at any depth, as `.h.a` or
-// `[0]` selects it. The owner's own status stays the obligation of the
+// `[0]` selects it. `[*]` stands for every element of an array that no
+// `[i]` part lists, so that the work of the analysis follows the elements
+// a program names, never an array's length (T146, B-8). The owner's own status stays the obligation of the
 // whole value; a part, while present, refines it for that part. Any
 // change to the whole value through setResult removes its parts, and a
 // join keeps a part only where both edges know it.
@@ -319,7 +322,8 @@ func constantIndex(e syntax.Expr) (uint64, bool) {
 }
 
 // resultChildren returns the parts directly inside a value of type t at
-// path: the fields of a struct and the elements of an array.
+// path: the fields of a struct, and for an array the one part `[*]` that
+// stands for its elements (T146).
 func resultChildren(path string, t types.Type) []resultLevel {
 	var children []resultLevel
 	switch t := t.(type) {
@@ -330,11 +334,75 @@ func resultChildren(path string, t types.Type) []resultLevel {
 			}
 		}
 	case *types.Array:
-		for i := range t.Len {
-			children = append(children, resultLevel{fmt.Sprintf("%s[%d]", path, i), t.Elem})
+		if t.Len != 0 {
+			children = append(children, resultLevel{path + "[*]", t.Elem})
 		}
 	}
 	return children
+}
+
+// elementIndex reports whether path is a direct element `prefix[i]` of
+// the array whose path is prefix.
+func elementIndex(path, prefix string) (uint64, bool) {
+	rest, ok := strings.CutPrefix(path, prefix+"[")
+	if !ok {
+		return 0, false
+	}
+	digits, ok := strings.CutSuffix(rest, "]")
+	if !ok || digits == "" || strings.ContainsAny(digits, "[].*") {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(digits, 10, 64)
+	return n, err == nil
+}
+
+// wholeResult is the obligation of the value at level from its parts:
+// the largest part's, or unknown where a part that can hold a Result is
+// not known. An array joins its listed elements with `[*]`, which stands
+// for the rest (T146).
+func wholeResult(parts map[string]argumentResult, level resultLevel) argumentResult {
+	whole := noArgumentResult
+	part := func(path string, t types.Type) {
+		status, known := parts[path]
+		if !known && ownsResult(t) {
+			status = unknownArgumentResult
+		}
+		whole = max(whole, status)
+	}
+	if a, ok := level.typ.(*types.Array); ok {
+		var listed uint64
+		for path, status := range parts {
+			if i, ok := elementIndex(path, level.path); ok && i < a.Len {
+				listed++
+				whole = max(whole, status)
+			}
+		}
+		if listed < a.Len {
+			part(level.path+"[*]", a.Elem)
+		}
+		return whole
+	}
+	for _, child := range resultChildren(level.path, level.typ) {
+		part(child.path, child.typ)
+	}
+	return whole
+}
+
+// listElement makes the element `prefix[i]` explicit before a part of it
+// changes: it and its own parts take what `prefix[*]` gives every element
+// that no part lists (T146).
+func listElement(parts map[string]argumentResult, prefix, element string) {
+	if _, listed := parts[element]; listed {
+		return
+	}
+	rest := prefix + "[*]"
+	for path, status := range parts {
+		if suffix, ok := strings.CutPrefix(path, rest); ok && (suffix == "" || suffix[0] == '.' || suffix[0] == '[') {
+			if _, known := parts[element+suffix]; !known {
+				parts[element+suffix] = status
+			}
+		}
+	}
 }
 
 // E4, E5: a construction records the obligation of each field and
@@ -346,6 +414,7 @@ func (c *ownershipChecker) initResultParts(root Object, value syntax.Expr) {
 }
 
 func (c *ownershipChecker) initResultPath(root Object, path string, value syntax.Expr) {
+	c.partWork++
 	switch v := ungroupOwnership(value).(type) {
 	case *syntax.CallExpr:
 		if _, ok := c.placeObject(v.Fun).(*TypeObj); !ok {
@@ -357,6 +426,13 @@ func (c *ownershipChecker) initResultPath(root Object, path string, value syntax
 			c.initResultPath(root, part, init.Value)
 		}
 	case *syntax.ArrayExpr:
+		if v.Repeat != nil && len(v.Elems) == 1 {
+			// T9 (T146): every element of a repeat is the one value.
+			part := path + "[*]"
+			setPartResult(c.state, resultPart{root: root, path: part}, c.argumentResult(v.Elems[0]))
+			c.initResultPath(root, part, v.Elems[0])
+			return
+		}
 		for i, elem := range v.Elems {
 			part := fmt.Sprintf("%s[%d]", path, i)
 			setPartResult(c.state, resultPart{root: root, path: part}, c.argumentResult(elem))
@@ -385,7 +461,7 @@ func (c *ownershipChecker) replacedResult(target syntax.Expr) (argumentResult, b
 		return 0, false
 	}
 	for i := len(levels) - 1; i >= 1; i-- {
-		state, known := c.state[resultPart{root: root, path: levels[i].path}]
+		state, known := c.partState(root, levels[i].path)
 		if !known {
 			continue
 		}
@@ -409,9 +485,13 @@ func (c *ownershipChecker) updateResultPart(root Object, levels []resultLevel, s
 		}
 	}
 	parts[""] = resultFromState(c.state[root])
-	// A part of a value known to hold no Result holds none either.
-	for _, level := range levels[:len(levels)-1] {
-		if parts[level.path] == noArgumentResult {
+	for i, level := range levels[:len(levels)-1] {
+		// T146: an element on the way is listed, with what `[*]` gives it.
+		if _, array := level.typ.(*types.Array); array {
+			listElement(parts, level.path, levels[i+1].path)
+		}
+		// A part of a value known to hold no Result holds none either.
+		if status, known := parts[level.path]; known && status == noArgumentResult {
 			for _, child := range resultChildren(level.path, level.typ) {
 				if _, known := parts[child.path]; !known {
 					parts[child.path] = noArgumentResult
@@ -426,16 +506,9 @@ func (c *ownershipChecker) updateResultPart(root Object, levels []resultLevel, s
 		}
 	}
 	parts[target] = status
+	c.partWork += len(parts)
 	for i := len(levels) - 2; i >= 0; i-- {
-		whole := noArgumentResult
-		for _, child := range resultChildren(levels[i].path, levels[i].typ) {
-			status, known := parts[child.path]
-			if !known && ownsResult(child.typ) {
-				status = unknownArgumentResult
-			}
-			whole = max(whole, status)
-		}
-		parts[levels[i].path] = whole
+		parts[levels[i].path] = wholeResult(parts, levels[i])
 	}
 	whole := parts[""]
 	delete(parts, "")
@@ -443,4 +516,30 @@ func (c *ownershipChecker) updateResultPart(root Object, levels []resultLevel, s
 	for path, status := range parts {
 		setPartResult(c.state, resultPart{root: root, path: path}, status)
 	}
+}
+
+// partState is the state of a part of root, where an element that no part
+// lists takes its array's `[*]` part (T146).
+func (c *ownershipChecker) partState(root Object, path string) (ownershipStatus, bool) {
+	if state, known := c.state[resultPart{root: root, path: path}]; known {
+		return state, true
+	}
+	for start := 0; start < len(path); start++ {
+		if path[start] != '[' {
+			continue
+		}
+		end := strings.IndexByte(path[start:], ']')
+		if end < 0 {
+			break
+		}
+		end += start + 1
+		if _, err := strconv.ParseUint(path[start+1:end-1], 10, 64); err != nil {
+			continue
+		}
+		if _, listed := c.state[resultPart{root: root, path: path[:end]}]; listed {
+			continue
+		}
+		return c.partState(root, path[:start]+"[*]"+path[end:])
+	}
+	return ownershipStatus{}, false
 }
