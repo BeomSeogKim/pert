@@ -88,14 +88,14 @@ type Const struct {
 	Value *ConstValue
 }
 
-// ConstValue is an evaluated constant (T29, T35, I19): an integer, a
-// char, a bool, unit, a fieldless variant, or an array or struct of these,
-// computed at the pointer width PtrBits.
+// ConstValue is an evaluated constant (T29, T35, I19) computed at the
+// pointer width PtrBits.
 type ConstValue struct {
 	Type    types.Type
 	Number  *big.Int // integer and char constants
 	Bool    bool     // bool constants
 	Float   float64  // f32 and f64 constants, exact in Type (T3)
+	Text    *string  // UTF-8 bytes of a static text view (T14, B1)
 	Variant *types.Variant
 	// Elems holds array elements, struct fields in declared order, or a
 	// variant's payloads in order.

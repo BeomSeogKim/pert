@@ -229,6 +229,8 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 		}
 		if v := b.constValue(obj); v != nil {
 			switch {
+			case v.Text != nil:
+				return b.constant(v.Type, strconv.Quote(*v.Text), site) // T14, B1
 			case v.Variant != nil:
 				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: v.Variant.Index}, v.Type, site)
 			case isFloat(v.Type):
@@ -734,6 +736,8 @@ func staticValue(v *check.ConstValue) *ir.StaticValue {
 		}
 	case v.Variant != nil:
 		s.Lit = strconv.Itoa(v.Variant.Index)
+	case v.Text != nil:
+		s.Lit = strconv.Quote(*v.Text) // T14, B1
 	case v.Number != nil:
 		s.Lit = v.Number.String()
 	case isFloat(v.Type):

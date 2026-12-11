@@ -7,13 +7,22 @@ import (
 	"pert/internal/ir"
 )
 
-// T14, B1: a text literal is a View<Text> of a private constant holding
-// its UTF-8 bytes; equal literals in one module share one constant.
 func (e *emitter) text(result, lit string) {
+	name, length := e.textStorage(lit)
+	if name == "" {
+		return
+	}
+	ptr := e.temp("insertvalue %s undef, ptr @%s, 0", viewType, name)
+	e.emitValue(result, "insertvalue %s %s, i64 %d, 1", viewType, ptr, length)
+}
+
+// T14, B1: text views point into private constants holding their UTF-8
+// bytes. Equal literals in one LLVM module share one constant.
+func (e *emitter) textStorage(lit string) (string, int) {
 	bytes, err := strconv.Unquote(lit)
 	if err != nil {
 		e.fail("invalid text literal %s", lit)
-		return
+		return "", 0
 	}
 	name, ok := e.texts[bytes]
 	if !ok {
@@ -25,8 +34,7 @@ func (e *emitter) text(result, lit string) {
 		}
 		e.intrinsics[name] = fmt.Sprintf("@%s = private unnamed_addr constant [%d x i8] %s\n", name, len(bytes), init)
 	}
-	ptr := e.temp("insertvalue %s undef, ptr @%s, 0", viewType, name)
-	e.emitValue(result, "insertvalue %s %s, i64 %d, 1", viewType, ptr, len(bytes))
+	return name, len(bytes)
 }
 
 // T14, K7: Some of the same bytes viewed as Text exactly when they are

@@ -4,7 +4,6 @@ import (
 	"pert/internal/diag"
 	"pert/internal/source"
 	"pert/internal/syntax"
-	"pert/internal/types"
 )
 
 // deferredCompletion is a function whose normal completion (S11) the
@@ -267,7 +266,7 @@ func (prog *Program) targetConstFindings(target string) []diag.Occurrence {
 				}
 				v, fail := c.evalLength(cd.Value, k.Type, map[*Const]bool{k: true})
 				switch {
-				case fail == nil && types.Identical(v.typ, k.Type) && !isFloat(v.typ) && c.toConstValue(v, k.Type) != nil:
+				case fail == nil && bodyCompatible(k.Type, v.typ) && !isFloat(v.typ) && c.toConstValue(v, k.Type) != nil:
 				case fail != nil && fail.code == "CONST.0003" && within(fail.expr, cd.Value):
 					report("CONST.0003", bodySpan(fail.expr), "evaluation of constant "+k.Name()+" is invalid on this target")
 				case fail != nil && (fail.elsewhere() || fail.code == "CONST.0001" || !within(fail.expr, cd.Value)):

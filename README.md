@@ -364,9 +364,6 @@ are the evidence for each item.
     declared also hits the limit. If the lookup and the discriminant being
     defined depend on each other, the declaration has a constant cycle
     (spec I19 and Q34).
-  - A target-dependent text-view constant, or an aggregate constant
-    containing a text view, including target-independent arrays, structs
-    and options.
   - A conditional with a place arm and an owned arm whose type requires
     cleanup in a conditionally evaluated position, such as the right
     operand of `||` in
@@ -384,8 +381,6 @@ are the evidence for each item.
   In the following cases `pert check` succeeds, and lowering stops
   `pert build` with `build_failed` and `TARGET.0007`.
 
-  - Using a target-independent text-view constant initialized by an
-    `if` or `match` expression.
   - Evaluating a constructor with a field initializer that always diverges,
     or a writable field projection whose base always diverges.
 

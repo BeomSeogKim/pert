@@ -15,6 +15,7 @@ type lengthValue struct {
 	typ     types.Type
 	number  *big.Int
 	float   float64 // T3: exactly representable in typ when typ is a float
+	text    *string // T14, B1: decoded UTF-8 of a static text view
 	boolean bool
 	variant *VariantObj
 	// T35: an array is its listed elements, or one repeated element and
@@ -162,7 +163,7 @@ func (c *bodyChecker) constValue(k *Const) {
 		c.report(fail.code, sp, message)
 		return
 	}
-	if !types.Identical(v.typ, k.Type) {
+	if !bodyCompatible(k.Type, v.typ) {
 		return
 	}
 	k.Value = c.toConstValue(v, k.Type)
@@ -184,13 +185,22 @@ func aggregateType(t types.Type) bool {
 	return (&ConstValue{Type: t}).Aggregate()
 }
 
-// toConstValue converts an evaluated value of type t, or returns nil for a
-// value that lowering cannot keep (floats and variants with payloads).
+// toConstValue converts an evaluated value to the representation lowering keeps.
 func (c *bodyChecker) toConstValue(v lengthValue, t types.Type) *ConstValue {
 	value := &ConstValue{Type: t, PtrBits: c.ptrBits}
 	switch t := t.(type) {
+	case *types.View:
+		// T14, B1: the evaluator keeps only views of text literal storage.
+		if t.Seq == types.Typ[types.Text] && v.text != nil {
+			value.Text = v.text
+			return value
+		}
+		return nil
 	case *types.Array:
 		if v.repeat != nil {
+			if t.Len == 0 {
+				return value // T9: the operand was evaluated, but no elements are stored.
+			}
 			// T9, I19: one element and its count, whatever the length.
 			cv := c.toConstValue(*v.repeat, t.Elem)
 			if cv == nil {
@@ -309,6 +319,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			return lengthValue{typ: types.Typ[types.Char], number: big.NewInt(int64(lit.Char(e.Text)))}, nil
 		case "float":
 			return c.lengthFloat(e, want, false)
+		case "text":
+			bytes := lit.Text(e.Text)
+			return lengthValue{typ: c.hint(e), text: &bytes}, nil
 		}
 	case *syntax.UnitExpr:
 		return lengthValue{typ: bodyUnit}, nil
@@ -497,6 +510,11 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 				}
 				if n, ok := v.arrayLen(); ok {
 					return lengthValue{typ: bodySize, number: new(big.Int).SetUint64(n)}, nil
+				}
+				if v.text != nil {
+					// T35, T34: a forward projection can reveal the non-array
+					// type only during evaluation.
+					return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 				}
 			}
 			return lengthValue{}, evaluatorGap(e)
@@ -1063,7 +1081,7 @@ func (prog *Program) TargetConstValue(k *Const, d targetfile.Descriptor) *ConstV
 	var value *ConstValue
 	if k.Type != nil && d.ID != "" {
 		v, fail := c.evalLength(k.Decl.Value, k.Type, map[*Const]bool{k: true})
-		if fail == nil && types.Identical(v.typ, k.Type) && !isFloat(v.typ) {
+		if fail == nil && bodyCompatible(k.Type, v.typ) && !isFloat(v.typ) {
 			value = c.toConstValue(v, k.Type)
 		}
 	}
@@ -1084,6 +1102,8 @@ func (v *ConstValue) Zero() bool {
 		}
 	}
 	switch {
+	case v.Text != nil:
+		return false // B1: even the empty view points at its literal storage.
 	case v.Variant != nil:
 		return v.Variant.Index == 0
 	case v.Number != nil:

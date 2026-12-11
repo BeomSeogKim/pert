@@ -26,6 +26,11 @@ func (e *emitter) static(s *ir.Slot) {
 // constInit renders a typed LLVM constant: the storage type, then the value.
 func (e *emitter) constInit(c *ir.StaticValue) string {
 	typ := e.storageType(c.Type)
+	if v, ok := c.Type.(*types.View); ok && v.Seq == types.Typ[types.Text] {
+		// T14, B1: use the same literal storage as text operands in code.
+		name, length := e.textStorage(c.Lit)
+		return fmt.Sprintf("%s { ptr @%s, i64 %d }", typ, name, length)
+	}
 	switch {
 	case unit(c.Type), c.Zero && (isAggregate(c.Type) || payloadVariant(c.Type)):
 		return typ + " zeroinitializer"

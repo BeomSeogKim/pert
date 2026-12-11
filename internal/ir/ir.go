@@ -49,9 +49,9 @@ type Slot struct {
 	Static *StaticValue
 }
 
-// StaticValue is a constant value of Type: a scalar Lit in Go syntax ("42",
-// "true", "()"; a fieldless variant's index), or the Elems of an array or
-// of a struct in declared field order.
+// StaticValue is a constant value of Type. Lit holds a scalar in Go syntax,
+// quoted UTF-8 for a static text view, or a variant's tag. Elems holds array
+// elements, struct fields in declared order, or a variant's active payloads.
 type StaticValue struct {
 	Type  types.Type
 	Lit   string

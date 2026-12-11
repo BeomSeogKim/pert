@@ -65,7 +65,7 @@ func (c *bodyChecker) variantValue(e *syntax.CallExpr, o *VariantObj, want types
 		if fail != nil {
 			return p, fail
 		}
-		if !types.Identical(p.typ, payloads[i]) {
+		if !bodyCompatible(payloads[i], p.typ) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: a.X}
 		}
 		v.payload = append(v.payload, p)
