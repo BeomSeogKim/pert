@@ -292,21 +292,7 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
 		places: func(in loanState) loanRefs { return loanPlace(in[place]) },
 	}
-	if root, parts := c.splitPath(s.Target); root != nil && s.Op == "=" {
-		// O15, O20: a store through a split half adds its views to the
-		// array split, at any element (a weak update).
-		slot, prefix := c.objectSlot(root), strings.Join(parts, "/")
-		store.def = slot
-		store.uses = append(store.uses, slot)
-		store.value = func(in loanState) loanRefs {
-			refs := maps.Clone(in[slot])
-			if refs == nil {
-				refs = make(loanRefs)
-			}
-			maps.Copy(refs, loanWrap(in[value], prefix))
-			return refs
-		}
-	} else if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
+	if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
 		slot, prefix := c.objectSlot(root), strings.Join(fields, "/")+"/"
 		store.def = slot
 		store.uses = append(store.uses, slot)
@@ -325,26 +311,6 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 	c.emit(store)
 }
 
-// splitPath returns the array that a destination through a split_write
-// name stores into and the path components that select the destination
-// within one of its elements ("*" for the element).
-func (c *loanWalk) splitPath(e syntax.Expr) (Object, []string) {
-	var parts []string
-	for {
-		switch x := ungroupOwnership(e).(type) {
-		case *syntax.SelectExpr:
-			parts = append([]string{x.Name.Name}, parts...)
-			e = x.X
-			continue
-		case *syntax.IndexExpr:
-			if root := c.splitRoot(x.X); root != nil && x.Index != nil {
-				return root, append([]string{"*"}, parts...)
-			}
-		}
-		return nil, nil
-	}
-}
-
 // fieldPath returns the root object of a projected destination, the path
 // components that select the destination within it (as index and field
 // name them), and whether an element index selects it.
@@ -358,6 +324,11 @@ func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
 			e = x.X
 			continue
 		case *syntax.IndexExpr:
+			if root := c.splitRoot(x.X); root != nil && x.Index != nil {
+				// O15, O20: an element of a split half is an element of
+				// the array split, at an index the half does not fix.
+				return root, append([]string{"*"}, parts...), true
+			}
 			if _, array := c.info.Types[x.X].(*types.Array); !array {
 				return nil, nil, false // an element of borrowed storage
 			}

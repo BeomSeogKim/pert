@@ -88,7 +88,10 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 		}
 		fun := c.expr(e.Fun, false)
 		f, _ := c.info.Types[e.Fun].(*types.Func)
-		c.call(e.Sp, e.Args, f, c.object(e.Fun), fun, c.info.Types[e], out)
+		values := c.call(e.Sp, e.Args, f, c.object(e.Fun), fun, c.info.Types[e], out)
+		if b, ok := c.object(e.Fun).(*Builtin); ok && b.Name() == "fill" && len(values) == 2 {
+			c.fillViews(e, values[1])
+		}
 	case *syntax.TypedCallExpr:
 		if b, ok := c.info.Uses[e.Head].(*Builtin); ok {
 			params := make([]types.Param, len(e.Args))
@@ -484,9 +487,9 @@ func (c *loanWalk) construct(e *syntax.CallExpr, out loanSlot) {
 // O37: a read loan of a temporary argument ends at the end of the call,
 // except in the call whose value is returned: the function ends there, and
 // a returned view of a temporary is reported once, as LOAN.0006 (D6).
-func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, target Object, fun loanSlot, result types.Type, out loanSlot) {
+func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, target Object, fun loanSlot, result types.Type, out loanSlot) []loanSlot {
 	if f == nil || len(f.Params) != len(args) {
-		return
+		return nil
 	}
 	values := make([]loanSlot, len(args))
 	uses := []loanSlot{fun}
@@ -563,11 +566,12 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 	}
 	c.emit(event)
 	if at == c.returned {
-		return
+		return values
 	}
 	for i := len(shared) - 1; i >= 0; i-- {
 		c.emit(loanEvent{at: loanEnd(at), kill: shared[i]})
 	}
+	return values
 }
 
 func loanArgumentBacking(refs loanRefs, expr syntax.Expr) loanRefs {
@@ -710,4 +714,38 @@ func (c *loanWalk) splitRoot(e syntax.Expr) Object {
 		return c.splitRoots[c.object(path)]
 	}
 	return nil
+}
+
+// fillViews records, for fill(write place, value) over elements that hold
+// views, the value's views as every element of the place's root, at any
+// depth (K9, O20): a weak update through fieldPath, as an element store.
+func (c *loanWalk) fillViews(e *syntax.CallExpr, value loanSlot) {
+	place := e.Args[0].X
+	if !wholeArrayPlace(place) {
+		return
+	}
+	place = ungroupOwnership(place).(*syntax.IndexExpr).X
+	array, ok := c.info.Types[place].(*types.Array)
+	if !ok || !loanContainsView(array.Elem) {
+		return
+	}
+	var root Object
+	var parts []string
+	if path, ok := ungroupOwnership(place).(*syntax.PathExpr); ok {
+		root = c.object(path)
+	} else {
+		root, parts, _ = c.fieldPath(place)
+	}
+	if root == nil {
+		return
+	}
+	slot, prefix := c.objectSlot(root), strings.Join(append(parts, "*"), "/")
+	c.emit(loanEvent{at: e.Sp, uses: []loanSlot{slot, value}, def: slot, value: func(in loanState) loanRefs {
+		refs := maps.Clone(in[slot])
+		if refs == nil {
+			refs = make(loanRefs)
+		}
+		maps.Copy(refs, loanWrap(in[value], prefix))
+		return refs
+	}})
 }

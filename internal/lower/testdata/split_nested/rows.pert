@@ -1,0 +1,31 @@
+// O15, O20, K9 (T132): views stored through a split half into nested
+// elements, and by fill, are read back as the array's elements.
+@export("p_nested") fn nested() -> u64 {
+	let keep = [1u8];
+	let b = [20u8, 21u8];
+	let c = [30u8];
+	var vv = [[keep[..], keep[..]], [keep[..], keep[..]]];
+	split_write(write vv[..], 1usize) as l, r {
+		l[0usize][1usize] = b[..];
+		r[0usize][0usize] = c[..];
+	} else {}
+	return convert<u64>(vv[0usize][1usize][1usize]) * 100 + convert<u64>(vv[1usize][0usize][0usize]);
+}
+@export("p_read_back") fn read_back() -> u64 {
+	let keep = [1u8];
+	let d = [7u8, 8u8];
+	var vv = [[keep[..], keep[..]], [keep[..], keep[..]]];
+	split_write(write vv[..], 1usize) as l, r {
+		r[0usize][1usize] = d[..];
+		let w = r[0usize][1usize];
+		return convert<u64>(w[1usize]) + convert<u64>(len(l));
+	} else {}
+	return 0u64;
+}
+@export("p_fill") fn filled() -> u64 {
+	let keep = [1u8];
+	let e = [5u8, 6u8];
+	var vs = [keep[..], keep[..], keep[..]];
+	fill(write vs[..], e[..]);
+	return convert<u64>(vs[2usize][1usize]) + convert<u64>(len(vs[0usize]));
+}

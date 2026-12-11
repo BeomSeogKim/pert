@@ -561,5 +561,41 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T130-slice-destination-"+tc.name, "element", "assignment-rhs", next, plain, ordinary, "S38,T10,Y23", tc.src, tc.codes...)
 	}
+	// T132, R11-1, O15, O20, O21: a view stored through a split half into a
+	// nested element or field is the split array's element at any depth.
+	const nested = "struct Holder { v: View<Bytes> } fn f(flag: bool) -> u8 { let keep = [1u8]; var tmp = [2u8]; var vv = [[keep[..], keep[..]], [keep[..], keep[..]]]; var hs = [Holder(v: keep[..]), Holder(v: keep[..])]; _ = flag; _ = hs; $body }"
+	for _, tc := range []struct {
+		name, carrier, body string
+		codes               []string
+	}{
+		{"s14-left-dangling", "nested-element", "if flag { let short = [3u8]; split_write(write vv[..], 1usize) as l, r { l[0usize][1usize] = short[..]; _ = len(r); } else {} } return vv[0usize][1usize][0usize];", []string{"LOAN.0007"}},
+		{"s14r-right-dangling", "nested-element", "if flag { let short = [3u8]; split_write(write vv[..], 1usize) as l, r { r[0usize][0usize] = short[..]; _ = len(l); } else {} } return vv[1usize][0usize][0usize];", []string{"LOAN.0007"}},
+		{"s14w-write-after", "nested-element", "split_write(write vv[..], 1usize) as l, r { l[0usize][1usize] = tmp[..]; _ = len(r); } else {} tmp[0usize] = 9u8; return vv[0usize][1usize][0usize];", []string{"LOAN.0001"}},
+		{"s20-write-inside", "nested-element", "split_write(write vv[..], 1usize) as l, r { l[0usize][1usize] = tmp[..]; let w = l[0usize][1usize]; tmp[0usize] = 9u8; _ = len(r); return w[0usize]; } else {} return 0u8;", []string{"LOAN.0001"}},
+		{"nested-sound", "nested-element", "split_write(write vv[..], 1usize) as l, r { l[0usize][1usize] = tmp[..]; r[0usize][0usize] = keep[..]; } else {} return vv[0usize][1usize][0usize] + vv[1usize][0usize][0usize];", nil},
+		{"field-dangling", "nested-field", "if flag { let short = [3u8]; split_write(write hs[..], 1usize) as l, r { l[0usize].v = short[..]; _ = len(r); } else {} } return hs[0usize].v[0usize];", []string{"LOAN.0007"}},
+		{"field-write-after", "nested-field", "split_write(write hs[..], 1usize) as l, r { r[0usize].v = tmp[..]; _ = len(l); } else {} tmp[0usize] = 9u8; return hs[1usize].v[0usize];", []string{"LOAN.0001"}},
+		{"d14-control", "nested-element", "if flag { let short = [3u8]; vv[0usize][1usize] = short[..]; } return vv[0usize][1usize][0usize];", []string{"LOAN.0007"}},
+		{"s18-control", "nested-element", "if flag { let short = [3u8]; split_write(write vv[..], 1usize) as l, r { l[0usize] = [short[..], keep[..]]; _ = len(r); } else {} } return vv[0usize][0usize][0usize];", []string{"LOAN.0007"}},
+		{"s19-control", "nested-element", "split_write(write vv[..], 1usize) as l, r { l[0usize] = [tmp[..], keep[..]]; _ = len(r); } else {} tmp[0usize] = 9u8; return vv[0usize][0usize][0usize];", []string{"LOAN.0001"}},
+	} {
+		add("T132-split-"+tc.name, tc.carrier, "split", next, view, ordinary, "O15,O20,O21", strings.Replace(nested, "$body", tc.body, 1), tc.codes...)
+	}
+	// T132, B-1: every other element store of a view, at depth.
+	add("T132-fill-views-dangling", "element", "call", next, view, ordinary, "O20,O21,K9",
+		"fn f(flag: bool) -> u8 { let keep = [1u8]; var vs = [keep[..], keep[..]]; if flag { let short = [3u8]; fill(write vs[..], short[..]); } return vs[0usize][0usize]; }", "LOAN.0007")
+	add("T132-nested-field-element-dangling", "nested-field", "assignment-rhs", next, view, ordinary, "O20,O21",
+		"struct Holder { v: [View<Bytes>; 2] } fn f(flag: bool) -> u8 { let keep = [1u8]; var h = Holder(v: [keep[..], keep[..]]); if flag { let short = [3u8]; h.v[1usize] = short[..]; } return h.v[1usize][0usize]; }", "LOAN.0007")
+	for _, tc := range []struct {
+		name, carrier, src string
+		codes              []string
+	}{
+		{"fill-field-dangling", "nested-field", "struct Holder { v: [View<Bytes>; 2] } fn f(flag: bool) -> u8 { let keep = [1u8]; var h = Holder(v: [keep[..], keep[..]]); if flag { let short = [3u8]; fill(write h.v[..], short[..]); } return h.v[0usize][0usize]; }", []string{"LOAN.0007"}},
+		{"fill-write-after", "element", "fn f() -> u8 { let keep = [1u8]; var tmp = [2u8]; var vs = [keep[..], keep[..]]; fill(write vs[..], tmp[..]); tmp[0usize] = 9u8; return vs[1usize][0usize]; }", []string{"LOAN.0001"}},
+		{"fill-sound", "element", "fn f() -> u8 { let keep = [1u8]; let other = [2u8]; var vs = [keep[..], keep[..]]; fill(write vs[..], other[..]); return vs[1usize][0usize]; }", nil},
+		{"split-field-element-dangling", "nested-field", "struct Row { arr: [View<Bytes>; 2] } fn f(flag: bool) -> u8 { let keep = [1u8]; var rows = [Row(arr: [keep[..], keep[..]]), Row(arr: [keep[..], keep[..]])]; if flag { let short = [3u8]; split_write(write rows[..], 1usize) as l, r { l[0usize].arr[1usize] = short[..]; _ = len(r); } else {} } return rows[0usize].arr[1usize][0usize]; }", []string{"LOAN.0007"}},
+	} {
+		add("T132-"+tc.name, tc.carrier, "store", next, view, ordinary, "O15,O20,O21,K9", tc.src, tc.codes...)
+	}
 	return rows
 }
