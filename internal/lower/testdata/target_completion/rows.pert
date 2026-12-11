@@ -1,0 +1,9 @@
+// G31, S11, G10: on aarch64-apple-darwin each function completes only
+// through its return; the path a target constant does not select never
+// runs and ends in the unreachable trap, never a valueless return.
+fn stop() -> never { unreachable(); }
+@export("p_if") fn by_if() -> u8 { if target::os == target::Os::Macos { return 1u8; } }
+@export("p_match") fn by_match() -> u8 { match target::os { target::Os::Macos => { return 2u8; }, target::Os::Linux => {}, target::Os::Windows => {} } }
+@export("p_else") fn by_else() -> u8 { if target::os == target::Os::Linux { } else { return 3u8; } }
+@export("p_layout") fn by_layout() -> u8 { if sizeof(usize) == 8usize { return 4u8; } }
+@export("p_and") fn by_and(flag: bool) -> u8 { if flag { return 5u8; } _ = (target::os == target::Os::Macos) && stop(); }

@@ -43,6 +43,19 @@ type Slot struct {
 	Name string // the source name, for provenance
 	Type types.Type
 	Ref  *Value
+	// Static is the value of a constant kept in static storage (B1, T35):
+	// the slot names that storage, which is never written. Name is then
+	// the constant's declaration ID, which names the storage.
+	Static *StaticValue
+}
+
+// StaticValue is a constant value of Type: a scalar Lit in Go syntax ("42",
+// "true", "()"; a fieldless variant's index), or the Elems of an array or
+// of a struct in declared field order.
+type StaticValue struct {
+	Type  types.Type
+	Lit   string
+	Elems []*StaticValue
 }
 
 // Value is an SSA value: a block parameter or the result of an Op.

@@ -22,6 +22,7 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits}
 	c.info.Types = make(map[syntax.Expr]types.Type)
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
+	c.info.deferredCompletion = nil
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
@@ -54,13 +55,16 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 
 type bodyChecker struct {
 	*typeChecker
-	ptrBits      int
-	result       types.Type
-	loops        int
-	target       targetfile.Descriptor // G10, I19: zero until a target pins the constants
-	trusted      bool                  // the body being checked is @trusted (A11)
-	pendingJoins map[*syntax.CallExpr]bool
-	decl         bool // evaluating a declaration constant (declConst)
+	ptrBits int
+	result  types.Type
+	loops   int
+	target  targetfile.Descriptor // G10, I19: zero until a target pins the constants
+	// targetControl records that the body being checked has a control
+	// expression that depends on the target (G31).
+	targetControl bool
+	trusted       bool // the body being checked is @trusted (A11)
+	pendingJoins  map[*syntax.CallExpr]bool
+	decl          bool // evaluating a declaration constant (declConst)
 }
 
 var (
@@ -89,6 +93,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 			return
 		}
 		start := len(c.diagnostics[c.mod])
+		c.targetControl = false
 		ends := c.block(d.Body)
 		for join := range c.pendingJoins {
 			c.unsupported(join.Sp, "a joined Result outside direct return, exhaustive match or propagation")
@@ -97,7 +102,12 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		if !ends && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
 			sp := d.Body.Sp
 			sp.Start = sp.End - 1
-			c.report("FLOW.0001", sp, "non-unit function has a path without a return")
+			if c.targetControl {
+				// G31: each declared target decides (TargetFindings).
+				c.info.deferredCompletion = append(c.info.deferredCompletion, deferredCompletion{fn: d, mod: c.mod, at: sp})
+			} else {
+				c.report("FLOW.0001", sp, "non-unit function has a path without a return")
+			}
 		}
 		c.finishBodyTypes(d.Body)
 	case *syntax.ExternDecl:
@@ -335,8 +345,6 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 		switch {
 		case IterBorrows(c.info, s.Iter):
 			elem = t.Elem
-		case c.arrayPlace(s.Iter):
-			c.unsupported(s.Sp, "iteration over a projection of a constant array")
 		case !bodyCopies(t.Elem):
 			c.unsupported(s.Sp, "iteration over an array temporary that does not copy")
 		default:
@@ -370,13 +378,14 @@ func IterBorrows(info *Info, e syntax.Expr) bool {
 	return iterBinding(info, e)
 }
 
-// iterBinding reports a binding, or a field or an element projected from
-// one, that has storage to lend.
+// iterBinding reports a binding or a constant, or a field or an element
+// projected from one, that has storage to lend (a constant's is static).
 func iterBinding(info *Info, e syntax.Expr) bool {
 	switch e := e.(type) {
 	case *syntax.PathExpr:
 		switch info.Uses[e.Path.Segs[len(e.Path.Segs)-1]].(type) {
-		case *Local, *Param:
+		case *Local, *Param, *Const:
+			// B1, T35: a constant lends its static storage.
 			return true
 		}
 	case *syntax.ParenExpr:

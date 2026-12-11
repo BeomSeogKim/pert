@@ -309,7 +309,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 			// I6: only the committing store may replace a reserved
 			// destination; a move during its RHS invalidates it.
 			if e.kill != nil && ref.root == e.kill && ref.kind == loanReserved && slot != e.commit {
-				record(1, "LOAN.0009", ref.root, live[slot])
+				record(2, "LOAN.0009", ref.root, live[slot]) // Q33: below LOAN.0007
 				continue
 			}
 			if e.kill != nil && ref.root == e.kill && ref.kind != loanReserved {
@@ -325,13 +325,13 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				case ref.kind == loanSplit && (place.field == ref.field || strings.HasPrefix(place.field, ref.field+".")):
 					// Access through the split binding itself (including descendants).
 				case exclusive && ref.kind == loanView:
-					record(2, "LOAN.0001", ref.root, live[slot])
+					record(3, "LOAN.0001", ref.root, live[slot])
 				case ref.kind == loanSplit:
-					record(3, "LOAN.0008", ref.root, live[slot])
+					record(4, "LOAN.0008", ref.root, live[slot])
 				case exclusive || ref.kind == loanExclusive || ref.kind == loanThreadWrite:
 					// Q4: LOAN.0010 applies only absent the more specific
 					// reborrow trigger, LOAN.0008.
-					record(4, "LOAN.0010", ref.root, live[slot])
+					record(5, "LOAN.0010", ref.root, live[slot])
 				}
 			}
 		}

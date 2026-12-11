@@ -73,7 +73,8 @@ func TestRequiredConstForms(t *testing.T) {
 		{"const skipped scalar operation", "const N: usize = if true { 1usize } else { wrapping_add(1usize, 1usize) };", ""},
 		{"const float arithmetic", "const B: bool = 0.1f64 + 0.2f64 == 0.3f64;", "TOOL.0015@0.1f64 + 0.2f64"},
 		{"dependent on a gap", "const N: usize = wrapping_add(1usize, 1usize);\nstruct S { a: [u8; N] }", "TOOL.0015@wrapping_add(1usize, 1usize)"},
-		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", "TOOL.0015@len(A)"},
+		// T35 (VOTE6 F2): constant arrays and their selections and len.
+		{"const length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A);", ""},
 		// R09-10, D6: a cycle is reported at each constant on it; a length
 		// or discriminant that reaches it depends on it and is silent.
 		{"cycle reached from a length", "const A: usize = B;\nconst B: usize = A;\nstruct S { a: [u8; A] }", "CONST.0001@B CONST.0001@A"},
@@ -88,8 +89,33 @@ func TestRequiredConstForms(t *testing.T) {
 		{"length evaluator failure without a type error", "const O: Option<u8> = None;\nstruct S { a: [u8; match O { Some(_) => 1usize, None => 2usize }] }", "CONST.0002@None"},
 		{"length unsuffixed comparison", "struct S { a: [u8; if 1 < 2 { 2usize } else { 3usize }] }", "TYPE.0002@1"},
 		{"length of type u8", "struct S { a: [u8; 4u8] }", "TYPE.0001@4u8"},
-		{"length of a function value", "fn g() {}\nstruct S { a: [u8; g] }", "TYPE.0001@g"},
+		{"length of a function value", "fn g() {}\nstruct S { a: [u8; g] }", "CONST.0002@g"}, // T35
 		{"length unsigned negation", "const M: u8 = 1;\nstruct S { a: [u8; convert<usize>(-M)] }", "TYPE.0004@-M"},
+		// Q34 (VOTE6 F6): CONST.0001 only for members of an evaluated
+		// cycle, at each member's initializer; a constant that reaches the
+		// cycle from outside it is a dependent failure (D6).
+		{"cycle with a dependent constant", "const A: u8 = B;\nconst B: u8 = C;\nconst C: u8 = B;", "CONST.0001@C CONST.0001@B"},
+		{"cycle with a dependent constant and length", "const A: usize = B;\nconst B: usize = C;\nconst C: usize = B;\nstruct S { a: [u8; A] }", "CONST.0001@C CONST.0001@B"},
+		{"unselected self-reference", "const N: u8 = if true { 1u8 } else { N };", ""},
+		// T36 (VOTE6 F5): the backing type is the discriminant's expected
+		// type; a well-typed expression of another type is TYPE.0001.
+		{"discriminant unsuffixed", "@repr(u8)\nenum E { A = 1 }", ""},
+		{"discriminant of the backing type", "@repr(u8)\nenum E { A = 1u8 }", ""},
+		{"discriminant of another type", "@repr(u8)\nenum E { A = 1u16 }", "TYPE.0001@1u16"},
+		{"grouped discriminant of another type", "@repr(u8)\nenum E { A = (1u16) }", "TYPE.0001@(1u16)"},
+		{"discriminant operation of another type", "@repr(u8)\nenum E { A = 1u16 + 1 }", "TYPE.0001@1u16 + 1"},
+		{"discriminant constant of another type", "const W: u16 = 1;\n@repr(u8)\nenum E { A = W }", "TYPE.0001@W"},
+		{"discriminant outside the backing range", "@repr(u8)\nenum E { A = 300 }", "TYPE.0019@A = 300"},
+		{"length of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nstruct S { a: [u8; if len(A) == 2usize { 1usize } else { 1usize / 0usize }] }", ""},
+		{"element of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst X: u8 = A[1usize];\nstruct S { a: [u8; if X == 2u8 { 1usize } else { 1usize / 0usize }] }", ""},
+		{"repeated constant array", "const R: [u8; 3] = [7u8; 3];\nstruct S { a: [u8; if len(R) == 3usize && R[2usize] == 7u8 { 1usize } else { 1usize / 0usize }] }", ""},
+		{"field of a constant struct", "struct P { x: u8, y: [u8; 2] }\nconst K: P = P(x: 3u8, y: [4u8, 5u8]);\nstruct S { a: [u8; if K.x == 3u8 && K.y[1usize] == 5u8 { 1usize } else { 1usize / 0usize }] }", ""},
+		{"constant index out of bounds", "const A: [u8; 2] = [1u8, 2u8];\nconst Z: u8 = A[2usize];", "CONST.0003@A[2usize]"},
+		{"len evaluates its operand", "const L: usize = len([1u8 / 0u8]);", "CONST.0003@1u8 / 0u8"},
+		{"copy of a constant array", "const A: [u8; 2] = [1u8, 2u8];\nconst B: [u8; 2] = copy(A);", "CONST.0002@copy(A)"},
+		{"whole-array borrow of a constant", "const A: [u8; 2] = [1u8, 2u8];\nconst N: usize = len(A[..]);", "CONST.0002@A[..]"},
+		{"free function value", "fn g() -> u8 { return 1u8; }\nconst F: fn() -> u8 = g;", "CONST.0002@g"},
+		{"selected and skipped free function values", "fn g() -> u8 { return 1u8; }\nconst F: fn() -> u8 = if true { g } else { g };", "CONST.0002@g CONST.0002@g"},
 		{"own operation beside a dependency", "const N: usize = 1usize / 0usize;\nstruct S { a: [u8; 1usize - 2usize + N] }", "CONST.0003@1usize - 2usize CONST.0003@1usize / 0usize"},
 	}
 	for _, test := range tests {

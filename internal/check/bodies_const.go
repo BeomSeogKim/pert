@@ -14,6 +14,34 @@ type lengthValue struct {
 	float   float64 // T3: exactly representable in typ when typ is a float
 	boolean bool
 	variant *VariantObj
+	// T35: an array is its listed elements, or one repeated element and
+	// a count (T9); a struct value is its fields.
+	elems  []lengthValue
+	repeat *lengthValue
+	count  uint64
+	fields map[string]lengthValue
+}
+
+// element returns element i of a constant array value.
+func (v lengthValue) element(i uint64) (lengthValue, bool) {
+	if v.repeat != nil {
+		return *v.repeat, i < v.count
+	}
+	if i < uint64(len(v.elems)) {
+		return v.elems[i], true
+	}
+	return lengthValue{}, false
+}
+
+// arrayLen returns the length of a constant array value.
+func (v lengthValue) arrayLen() (uint64, bool) {
+	if v.repeat != nil {
+		return v.count, true
+	}
+	if _, array := v.typ.(*types.Array); array {
+		return uint64(len(v.elems)), true
+	}
+	return 0, false
 }
 
 type lengthFailure struct {
@@ -22,6 +50,8 @@ type lengthFailure struct {
 	// outside marks a form that T29 excludes from every constant
 	// expression, as against a T29 form the stage-0 evaluator lacks.
 	outside bool
+	// cycle is the constant at which evaluation closed a cycle (Q34).
+	cycle *Const
 	// gap marks a form that T29 permits, or whose status is open, and
 	// that the stage-0 evaluator lacks (V4: unsupported, UnsupportedCode).
 	gap bool
@@ -84,13 +114,18 @@ func (c *bodyChecker) constValue(k *Const) {
 	if fail != nil {
 		var message string
 		switch {
-		case fail.code == "CONST.0001":
+		case fail.code == "CONST.0001" && fail.cycle == k:
 			message = "constant " + k.Name() + " depends cyclically on itself"
+		case fail.code == "CONST.0001":
+			return // Q34, D6: k reaches a cycle it is not a member of
 		case ownConstFailure(fail, e):
 			message = "evaluation of constant " + k.Name() + " is invalid"
 		case fail.gap && within(fail.expr, e):
 			// V4: a permitted form the stage-0 evaluator lacks.
 			message = gapMessage
+		case fail.code == "CONST.0002" && !fail.outside && aggregateType(k.Type) && within(fail.expr, e):
+			// B1, V4: lowering cannot keep an aggregate it cannot evaluate.
+			fail.code, message = UnsupportedCode, "constant "+k.Name()+" of this aggregate form not supported in stage 0"
 		default:
 			// A form the stage-0 evaluator lacks leaves the value unknown.
 			return
@@ -107,11 +142,67 @@ func (c *bodyChecker) constValue(k *Const) {
 	if !types.Identical(v.typ, k.Type) || isFloat(v.typ) {
 		return // lowering evaluates a float constant
 	}
-	value := &ConstValue{Type: k.Type, Number: v.number, Bool: v.boolean, PtrBits: c.ptrBits}
-	if v.variant != nil {
-		value.Variant = v.variant.Variant
+	k.Value = c.toConstValue(v, k.Type)
+	if k.Value == nil && aggregateType(k.Type) {
+		// B1, V4: lowering keeps an aggregate constant only as a value of
+		// the forms toConstValue converts.
+		c.report(UnsupportedCode, bodySpan(e), "constant "+k.Name()+" of this aggregate form not supported in stage 0")
 	}
-	k.Value = value
+}
+
+func aggregateType(t types.Type) bool {
+	return (&ConstValue{Type: t}).Aggregate()
+}
+
+// toConstValue converts an evaluated value of type t, or returns nil for a
+// value that lowering cannot keep (floats and variants with payloads).
+func (c *bodyChecker) toConstValue(v lengthValue, t types.Type) *ConstValue {
+	value := &ConstValue{Type: t, PtrBits: c.ptrBits}
+	switch t := t.(type) {
+	case *types.Array:
+		for i := range t.Len {
+			elem, ok := v.element(i)
+			if !ok {
+				return nil
+			}
+			cv := c.toConstValue(elem, t.Elem)
+			if cv == nil {
+				return nil
+			}
+			value.Elems = append(value.Elems, cv)
+		}
+		return value
+	case *types.Named:
+		if t.Obj.Kind == types.StructType {
+			for _, f := range t.Obj.Fields {
+				field, ok := v.fields[f.Name]
+				if !ok {
+					return nil
+				}
+				cv := c.toConstValue(field, f.Type)
+				if cv == nil {
+					return nil
+				}
+				value.Elems = append(value.Elems, cv)
+			}
+			return value
+		}
+		if v.variant != nil && variantArity(v.variant) == 0 {
+			value.Variant = v.variant.Variant
+			return value
+		}
+		return nil
+	}
+	switch {
+	case t == bodyUnit:
+	case t == bodyBool:
+		value.Bool = v.boolean
+	case v.number != nil && (types.IsInteger(t) || t == types.Typ[types.Char]):
+		value.Number = v.number
+	default:
+		return nil
+	}
+	return value
 }
 
 func (c *bodyChecker) lengthInteger(e *syntax.Lit, want types.Type, negative bool) (lengthValue, *lengthFailure) {
@@ -178,7 +269,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			// I19: a constant whose type is still being computed names
 			// itself through its type.
 			if active[o] || c.visiting[o] {
-				return lengthValue{}, &lengthFailure{code: "CONST.0001", expr: e}
+				return lengthValue{}, &lengthFailure{code: "CONST.0001", expr: e, cycle: o}
 			}
 			active[o] = true
 			v, failure := c.evalLength(o.Decl.Value, c.constType(o), active)
@@ -273,8 +364,89 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		if c.outsideForm(e) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 		}
-		if _, builtin := c.info.Uses[lengthCallee(e)].(*Builtin); builtin {
+		switch o := c.info.Uses[lengthCallee(e)].(type) {
+		case *Builtin:
+			if o.Ident == "len" && len(e.Args) == 1 {
+				// B2, T35, I1: the operand is evaluated, then measured.
+				v, fail := c.evalLength(e.Args[0].X, c.lengthHint(e.Args[0].X), active)
+				if fail != nil {
+					return v, fail
+				}
+				if n, ok := v.arrayLen(); ok {
+					return lengthValue{typ: bodySize, number: new(big.Int).SetUint64(n)}, nil
+				}
+			}
 			return lengthValue{}, evaluatorGap(e)
+		case *TypeObj:
+			// T29, T35: a named struct constructor of constant fields.
+			if n, ok := o.Named.Obj, o.Named != nil; ok && n.Kind == types.StructType && len(e.Args) == 0 {
+				fields := make(map[string]lengthValue, len(e.Fields))
+				for _, init := range e.Fields {
+					var want types.Type
+					for _, f := range n.Fields {
+						if f.Name == init.Name.Name {
+							want = f.Type
+						}
+					}
+					v, fail := c.evalLength(init.Value, want, active)
+					if fail != nil {
+						return v, fail
+					}
+					fields[init.Name.Name] = v
+				}
+				return lengthValue{typ: o.Named, fields: fields}, nil
+			}
+		}
+	case *syntax.ArrayExpr:
+		// T9, T35: a listed or repeated array literal.
+		t, _ := want.(*types.Array)
+		if t == nil {
+			t, _ = c.lengthHint(e).(*types.Array)
+		}
+		if t == nil {
+			break
+		}
+		if e.Repeat != nil {
+			elem, fail := c.evalLength(e.Elems[0], t.Elem, active)
+			if fail != nil {
+				return elem, fail
+			}
+			return lengthValue{typ: t, repeat: &elem, count: t.Len}, nil
+		}
+		v := lengthValue{typ: t, elems: make([]lengthValue, 0, len(e.Elems))}
+		for _, x := range e.Elems {
+			elem, fail := c.evalLength(x, t.Elem, active)
+			if fail != nil {
+				return elem, fail
+			}
+			v.elems = append(v.elems, elem)
+		}
+		return v, nil
+	case *syntax.SelectExpr:
+		// S22, T35: a field of a constant struct value.
+		x, fail := c.evalLength(e.X, c.lengthHint(e.X), active)
+		if fail != nil {
+			return x, fail
+		}
+		if f, ok := x.fields[e.Name.Name]; ok {
+			return f, nil
+		}
+	case *syntax.IndexExpr:
+		// T13, T35: an element of a constant array at a constant index;
+		// an index out of bounds is an invalid evaluation (Q5).
+		x, fail := c.evalLength(e.X, c.lengthHint(e.X), active)
+		if fail != nil {
+			return x, fail
+		}
+		i, fail := c.evalLength(e.Index, bodySize, active)
+		if fail != nil {
+			return i, fail
+		}
+		if _, array := x.arrayLen(); array && i.typ == bodySize {
+			if v, ok := x.element(i.number.Uint64()); ok && i.number.IsUint64() {
+				return v, nil
+			}
+			return lengthValue{}, &lengthFailure{code: "CONST.0003", expr: e}
 		}
 	case *syntax.IfExpr:
 		cond, fail := c.evalLength(e.Cond, bodyBool, active)
@@ -321,17 +493,21 @@ func (c *typeChecker) outsideForm(e syntax.Expr) bool {
 		}
 	case *syntax.PathExpr:
 		switch c.info.Uses[e.Path.Segs[len(e.Path.Segs)-1]].(type) {
-		case *Local, *Param:
+		case *Local, *Param, *Func:
+			// T35: a free function's value is not a constant form; a
+			// call's callee is not visited as a value.
 			return true
 		}
+	case *syntax.IndexExpr:
+		return e.Index == nil // T35, O18: a whole-array borrow
 	}
 	return false
 }
 
 // constantBuiltin reports the intrinsics that may appear in a constant
 // expression: the built-in scalar operations of T29 (chapter 09's
-// conversion and integer rows), and len and copy, whose status T29 leaves
-// open (R09 note 7). Every other intrinsic needs a place, a grant or an
+// conversion and integer rows) and len of a constant array (T35). Every
+// other intrinsic, copy included (T35), needs a place, a grant or an
 // effect, or never returns, and is outside every constant expression.
 func constantBuiltin(name string) bool {
 	switch name {
@@ -340,7 +516,7 @@ func constantBuiltin(name string) bool {
 		"saturating_add", "saturating_sub", "saturating_mul", "saturating_neg",
 		"checked_add", "checked_sub", "checked_mul", "checked_neg", "checked_div", "checked_rem",
 		"rotate_left", "rotate_right", "swap_bytes", "count_ones", "leading_zeros", "trailing_zeros",
-		"len", "copy":
+		"len":
 		return true
 	}
 	return false
@@ -419,19 +595,25 @@ func walkConstExpr(e syntax.Expr, visit func(syntax.Expr) bool) {
 	walk(e)
 }
 
-// layoutDependent reports whether e contains a layout query, directly or
-// through a constant it names: G10 makes such an expression depend on the
-// target, so the target-neutral Bodies does not establish its value.
-func (c *typeChecker) layoutDependent(e syntax.Expr, seen map[*Const]bool) bool {
+// targetDependent reports whether e contains a pinned target constant or
+// a layout query, directly or through a constant it names: G10 makes such
+// an expression depend on the target, so the target-neutral Bodies does
+// not establish its value (G31 defers what depends on it).
+func (c *typeChecker) targetDependent(e syntax.Expr, seen map[*Const]bool) bool {
 	found := false
 	walkConstExpr(e, func(x syntax.Expr) bool {
 		switch x := x.(type) {
 		case *syntax.LayoutExpr:
 			found = true
 		case *syntax.PathExpr:
-			if k, ok := c.info.Uses[x.Path.Segs[len(x.Path.Segs)-1]].(*Const); ok && !seen[k] {
-				seen[k] = true
-				found = found || c.layoutDependent(k.Decl.Value, seen)
+			switch o := c.info.Uses[x.Path.Segs[len(x.Path.Segs)-1]].(type) {
+			case *TargetConst:
+				found = true
+			case *Const:
+				if !seen[o] {
+					seen[o] = true
+					found = found || c.targetDependent(o.Decl.Value, seen)
+				}
 			}
 		}
 		return !found
@@ -479,7 +661,7 @@ func (c *bodyChecker) constantBool(e syntax.Expr) (value, known bool) {
 	if value, known := knownBool(c.info, e); known {
 		return value, true
 	}
-	if c.info.Types[e] != bodyBool || c.layoutDependent(e, make(map[*Const]bool)) {
+	if c.info.Types[e] != bodyBool || c.target.ID == "" && c.targetDependent(e, make(map[*Const]bool)) {
 		return false, false // G10: a target-dependent value is the target's
 	}
 	v, fail := c.evalLength(e, bodyBool, make(map[*Const]bool))
@@ -489,6 +671,9 @@ func (c *bodyChecker) constantBool(e syntax.Expr) (value, known bool) {
 // noteConstantBool records a Boolean that constant evaluation, not a
 // literal, establishes, for the walkers' selection (G30).
 func (c *bodyChecker) noteConstantBool(e syntax.Expr) {
+	if c.targetDependent(e, make(map[*Const]bool)) {
+		c.targetControl = true // G31: completion may depend on the target
+	}
 	if _, literal := ownershipBool(e); literal || c.info.ConstantBools == nil {
 		return
 	}

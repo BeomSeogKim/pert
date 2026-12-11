@@ -106,12 +106,22 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 				lent = append(lent, slot)
 				continue
 			}
-			lent = append(lent, nil)
-			if holdsArray(t) && obj.Type.Origin.Kind == types.ParamOrigin && obj.Type.Origin.Param == i {
-				// I7, T12: a by-value array parameter cannot provide the
-				// caller storage required by a returned borrow.
-				return nil, fmt.Errorf("%s: %s: unsupported returned view of a by-value parameter holding an array", fn.Name, p.Sp.At())
+			if lentRead(obj.Type, i) {
+				if cabi {
+					// I7, T12: the C ABI passes the array by value.
+					return nil, fmt.Errorf("%s: %s: unsupported returned view of a by-value parameter holding an array", fn.Name, p.Sp.At())
+				}
+				// I7, O19: the returned view's origin is the caller's
+				// storage, reached through a pointer as for a write
+				// parameter; the callee never writes it.
+				ptr := b.value(&types.RawPtr{Elem: t})
+				fn.Params = append(fn.Params, ptr)
+				slot := &ir.Slot{ID: len(fn.Slots), Name: p.Name.Name, Type: t, Ref: ptr}
+				fn.Slots = append(fn.Slots, slot)
+				lent = append(lent, slot)
+				continue
 			}
+			lent = append(lent, nil)
 			fn.Params = append(fn.Params, b.value(t))
 		}
 		if body != nil {
@@ -139,7 +149,17 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			}
 			b.stmts(body)
 			if b.live() {
-				b.end(&ir.Return{})
+				if result := obj.Type.Result; result == nil || result == unit {
+					b.end(&ir.Return{})
+				} else {
+					// S11, G30, G31: check proved for this target that no
+					// path completes normally; a path that lowering kept,
+					// such as an arm selected by a target constant, never
+					// runs, so it ends in the unreachable trap.
+					end := body.Sp
+					end.Start = end.End - 1
+					b.end(&ir.Trap{Kind: "unreachable_executed", Site: end})
+				}
 			}
 		}
 		if b.err != nil {
@@ -302,6 +322,14 @@ func (b *builder) object(e syntax.Expr) check.Object {
 
 // holdsArray reports whether a by-value t holds array storage, directly
 // or in a struct field, that a borrow could project (O18, Y23).
+// lentRead reports a non-write parameter that holds an array and is the
+// origin of the returned view: the caller lends its storage by address
+// (I7, O19), so the view never points into a callee-local copy.
+func lentRead(f *types.Func, i int) bool {
+	p := f.Params[i]
+	return p.Mode != syntax.Write && holdsArray(p.Type) && f.Origin.Kind == types.ParamOrigin && f.Origin.Param == i
+}
+
 func holdsArray(t types.Type) bool {
 	switch t := t.(type) {
 	case *types.Array:

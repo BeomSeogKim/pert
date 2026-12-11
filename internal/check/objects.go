@@ -81,14 +81,28 @@ type Const struct {
 	Value *ConstValue
 }
 
-// ConstValue is an evaluated constant (T29, I19): an integer, a bool or
-// a fieldless variant, computed at the pointer width PtrBits.
+// ConstValue is an evaluated constant (T29, T35, I19): an integer, a
+// char, a bool, unit, a fieldless variant, or an array or struct of these,
+// computed at the pointer width PtrBits.
 type ConstValue struct {
 	Type    types.Type
-	Number  *big.Int // integer constants
+	Number  *big.Int // integer and char constants
 	Bool    bool     // bool constants
 	Variant *types.Variant
+	Elems   []*ConstValue // array elements; struct fields in declared order
 	PtrBits int
+}
+
+// Aggregate reports an array or struct constant, which lowering keeps in
+// static storage (B1).
+func (v *ConstValue) Aggregate() bool {
+	switch t := v.Type.(type) {
+	case *types.Array:
+		return true
+	case *types.Named:
+		return t.Obj.Kind == types.StructType
+	}
+	return false
 }
 
 // TypeObj is a struct or enum declaration.
@@ -216,6 +230,9 @@ type Info struct {
 	// establishes in Bodies, beyond a literal (G30). Target constants are
 	// left to G10.
 	ConstantBools map[syntax.Expr]bool
+	// deferredCompletion holds each function whose normal completion
+	// depends on target data; each declared target decides it (G31).
+	deferredCompletion []deferredCompletion
 	// failedLengths holds each declaration length whose evaluation failed
 	// with no more specific code; Bodies types it and reports the failure
 	// only when typing finds no error (D6, R09-9).

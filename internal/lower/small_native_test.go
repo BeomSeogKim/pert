@@ -86,18 +86,23 @@ func TestSmallFormsInterpreter(t *testing.T) {
 	}
 }
 
-// I7, T12: a by-value parameter cannot provide the caller storage that a
-// returned borrow of its array field or element requires.
-func TestReturnedViewOfByValueParameter(t *testing.T) {
+// I7, O19: a read parameter holding an array that is the origin of the
+// returned view is lent by address, so the view is the caller's storage
+// (T122; the native rows are in read_array_views).
+func TestReturnedViewOfReadParameter(t *testing.T) {
 	for _, code := range []string{
 		"struct P { a: [u8; 2] }\nfn f(p: read P) -> View<Bytes> from p { return p.a[..]; }\n",
 		"fn f(g: read [[u8; 2]; 2]) -> View<Bytes> from g { return g[1][..]; }\n",
 	} {
 		src := &source.File{Path: "app/src/a.pert", Bytes: []byte(code)}
 		prog := checkedProgram(t, []string{"app::a"}, []*source.File{src})
-		_, err := lower.Module(prog, prog.Packages[0].Modules[0], target)
-		if err == nil || !strings.Contains(err.Error(), "unsupported returned view of a by-value parameter") {
+		m, err := lower.Module(prog, prog.Packages[0].Modules[0], target)
+		if err != nil {
 			t.Errorf("%q: %v", code, err)
+			continue
+		}
+		if p := m.Funcs[0].Params[0]; p.Type.String() == "" || !strings.HasPrefix(p.Type.String(), "RawPtr") {
+			t.Errorf("%q: parameter %s, want a pointer to the caller's storage", code, p.Type)
 		}
 	}
 }

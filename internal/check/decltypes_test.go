@@ -111,7 +111,7 @@ func TestDeclTypesDiagnostics(t *testing.T) {
 		{map[string]string{"app::a": "fn f(x: read [u8; 4u8]) {}"}, ""},
 		{map[string]string{"app::a": "const N: u8 = 4;\nfn f(x: read [u8; N]) {}"}, ""},
 		{map[string]string{"app::a": "const M: usize = 2;\nconst N: usize = M;\nfn f(x: read [u8; N]) {}"}, ""},
-		{map[string]string{"app::a": "fn g() {}\nfn f(x: read [u8; g]) {}"}, ""},
+		{map[string]string{"app::a": "fn g() {}\nfn f(x: read [u8; g]) {}"}, "CONST.0002"}, // T35: a function value
 		{map[string]string{"app::a": "fn f(x: read [u8; 99999999999999999999999]) {}"}, "TYPE.0003"},
 		{map[string]string{"app::a": "fn f(x: read [u8; M]) {}"}, ""},
 		{map[string]string{"app::a": "const N: [u8; N] = 1;"}, "CONST.0001"},

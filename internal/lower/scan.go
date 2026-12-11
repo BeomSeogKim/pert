@@ -165,6 +165,16 @@ func (b *builder) scan(node any) {
 		default:
 			b.scan(n.Fun) // I1: the callee is evaluated before arguments.
 		}
+		if ft, ok := b.info.Types[n.Fun].(*types.Func); ok {
+			for i, arg := range n.Args {
+				if i < len(ft.Params) && lentRead(ft, i) {
+					// I7: a lent read argument needs the storage of the
+					// binding it names or projects.
+					b.address(arg.X)
+					b.addressRoot(arg.X)
+				}
+			}
+		}
 		for _, arg := range n.Args {
 			b.scan(arg.X)
 		}

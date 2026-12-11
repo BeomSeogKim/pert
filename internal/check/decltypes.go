@@ -458,7 +458,13 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 	}
 	var value *big.Int
 	if l, ok := e.(*syntax.Lit); ok && l.Kind == "int" {
-		value, _ = lit.Int(l.Text)
+		var suffix string
+		value, suffix = lit.Int(l.Text)
+		if suffix != "" && suffix != backing {
+			// T36: a suffix fixes another type than the backing type.
+			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, suffix))
+			return
+		}
 		// usize is taken as 64 bits wide; every v0 target has 64-bit usize (G1).
 		if !lit.IntFits(value, e != variant.Discr, backing, 64) {
 			c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
@@ -471,7 +477,9 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		v, fail := c.declConst(variant.Discr, types.ByName[backing])
 		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
 		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
-			fail = &lengthFailure{code: "CONST.0002", expr: variant.Discr}
+			// T36: a well-typed discriminant of another type.
+			c.report("TYPE.0001", bodySpan(variant.Discr), fmt.Sprintf("expected %s, found %s", backing, v.typ))
+			return
 		}
 		if fail != nil {
 			c.reportDeclConst(fail, variant.Discr, fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing))

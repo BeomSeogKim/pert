@@ -1,0 +1,51 @@
+// I7, O19, S14: a view returned from a `read` parameter that holds an
+// array is the caller's storage, never the callee's copy (T120 open item).
+struct Cell { a: [u8; 2] }
+struct Shelf { cells: [Cell; 3], tag: u8 }
+const K: [Cell; 3] = [Cell(a: [7u8, 8u8]), Cell(a: [9u8, 1u8]), Cell(a: [2u8, 3u8])];
+
+fn second(cells: read [Cell; 3]) -> View<Bytes> from cells {
+	var seen = 0u8;
+	for item in cells {
+		seen += 1u8;
+		if seen == 2u8 { return item.a[..]; }
+	}
+	return cells[0usize].a[..];
+}
+fn last(cells: read [Cell; 3]) -> View<Bytes> from cells { return cells[2usize].a[..]; }
+fn through(cells: read [Cell; 3]) -> View<Bytes> from cells { return second(cells); }
+
+fn clobber(n: u8) -> u8 {
+	var big = [n; 64];
+	var total = 0u8;
+	for i in 0..64usize { big[i] = wrapping_add(big[i], total); total = wrapping_add(total, big[i]); }
+	return total;
+}
+
+fn shelf() -> Shelf {
+	return Shelf(cells: [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8]), Cell(a: [5u8, 6u8])], tag: 0u8);
+}
+
+@export("p_local") fn local() -> u32 {
+	let cells = [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8]), Cell(a: [5u8, 6u8])];
+	let v = second(cells);
+	let noise = clobber(3u8);
+	return convert<u32>(v[0usize]) * 10 + convert<u32>(v[1usize]) + convert<u32>(noise) * 0;
+}
+@export("p_field") fn field() -> u32 {
+	let s = shelf();
+	let v = last(s.cells);
+	let noise = clobber(4u8);
+	return convert<u32>(v[0usize]) * 10 + convert<u32>(v[1usize]) + convert<u32>(noise) * 0;
+}
+@export("p_const") fn constant() -> u32 {
+	let v = second(K);
+	let noise = clobber(5u8);
+	return convert<u32>(v[0usize]) * 10 + convert<u32>(v[1usize]) + convert<u32>(noise) * 0;
+}
+@export("p_through") fn pass_through() -> u32 {
+	let s = shelf();
+	let v = through(s.cells);
+	let noise = clobber(6u8);
+	return convert<u32>(v[0usize]) * 10 + convert<u32>(v[1usize]) + convert<u32>(noise) * 0;
+}

@@ -197,6 +197,10 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 		}
 		// T29, I19: Bodies evaluated the initializer at the width of
 		// the first target; another width needs its own evaluation.
+		if slot := b.constSlot(obj); slot != nil {
+			// B1, T35: an aggregate constant is read from its static storage.
+			return b.emit(ir.Op{Kind: ir.Load, Slot: slot}, slot.Type, site)
+		}
 		if v := obj.Value; v != nil && v.PtrBits == b.target.PointerBits {
 			switch {
 			case v.Variant != nil:
@@ -373,6 +377,9 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 		view = &types.View{Seq: &types.Slice{Elem: a.Elem}}
 	}
 	slot := b.bindings[b.object(e)].slot
+	if k, ok := b.object(e).(*check.Const); ok && slot == nil {
+		slot = b.constSlot(k) // B1: a constant array is traversed in place
+	}
 	if slot == nil {
 		if borrow {
 			ptr := b.placeAddr(e, site)
@@ -420,13 +427,22 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 		if !b.live() {
 			return nil
 		}
-		args := b.arguments(e.Args, false, nil)
+		var args []*ir.Value
+		if ft, ok := b.info.Types[e.Fun].(*types.Func); ok && lendsRead(ft) {
+			args = b.lentArguments(e.Args, ft)
+		} else {
+			args = b.arguments(e.Args, false, nil)
+		}
 		if !b.live() {
 			return nil
 		}
 		return b.emit(ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}, t, e.Sp)
 	}
-	op.Args = b.arguments(e.Args, false, nil)
+	if ft, ok := b.info.Types[e.Fun].(*types.Func); ok && op.Kind == ir.Call && lendsRead(ft) {
+		op.Args = b.lentArguments(e.Args, ft)
+	} else {
+		op.Args = b.arguments(e.Args, false, nil)
+	}
 	if !b.live() {
 		return nil
 	}
@@ -556,6 +572,9 @@ func (b *builder) placeAddr(e syntax.Expr, site source.Span) *ir.Value {
 		return b.placeAddr(x.X, site)
 	case *syntax.PathExpr:
 		slot := b.bindings[b.use(x.Path)].slot
+		if k, ok := b.use(x.Path).(*check.Const); ok && slot == nil {
+			slot = b.constSlot(k) // B1: a constant's place is its static storage
+		}
 		if slot == nil {
 			b.unsupported(x.Sp, "write place without storage")
 			return nil
@@ -603,4 +622,93 @@ func ungroup(e syntax.Expr) syntax.Expr {
 		}
 		e = p.X
 	}
+}
+
+// constSlot returns the static storage of an aggregate constant evaluated
+// at this target's width, nil for any other constant (B1, T35). Every
+// function names the one storage of the declaration.
+func (b *builder) constSlot(k *check.Const) *ir.Slot {
+	if got := b.bindings[k].slot; got != nil {
+		return got
+	}
+	v := k.Value
+	if v == nil || !v.Aggregate() || v.PtrBits != b.target.PointerBits {
+		return nil
+	}
+	slot := &ir.Slot{ID: len(b.fn.Slots), Name: k.Module.Path + "::" + k.Name(), Type: v.Type, Static: staticValue(v)}
+	b.fn.Slots = append(b.fn.Slots, slot)
+	b.bindings[k] = binding{slot: slot}
+	return slot
+}
+
+func staticValue(v *check.ConstValue) *ir.StaticValue {
+	s := &ir.StaticValue{Type: v.Type}
+	switch {
+	case v.Aggregate():
+		s.Elems = make([]*ir.StaticValue, len(v.Elems))
+		for i, elem := range v.Elems {
+			s.Elems[i] = staticValue(elem)
+		}
+	case v.Variant != nil:
+		s.Lit = strconv.Itoa(v.Variant.Index)
+	case v.Number != nil:
+		s.Lit = v.Number.String()
+	default:
+		s.Lit = strconv.FormatBool(v.Bool)
+	}
+	return s
+}
+
+func lendsRead(f *types.Func) bool {
+	for i := range f.Params {
+		if lentRead(f, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// lentArguments evaluates call arguments left to right (I1), passing a
+// lent read parameter the address of its argument's storage: a place's
+// own, or a slot of this frame that holds a temporary (I7, O19).
+func (b *builder) lentArguments(args []*syntax.Arg, f *types.Func) []*ir.Value {
+	var vals []*ir.Value
+	for i, a := range args {
+		if !lentRead(f, i) {
+			vals = append(vals, b.arguments(args[i:i+1], false, nil)...)
+		} else if b.storagePlace(a.X) {
+			vals = append(vals, b.placeAddr(a.X, a.Sp))
+		} else {
+			v := b.expr(a.X)
+			if b.live() {
+				slot := b.slot("", v, a.Sp)
+				vals = append(vals, b.emit(ir.Op{Kind: ir.SlotAddr, Slot: slot}, &types.RawPtr{Elem: v.Type}, a.Sp))
+			}
+		}
+		if !b.live() {
+			return nil
+		}
+	}
+	return vals
+}
+
+// storagePlace reports an expression whose storage placeAddr can name: a
+// binding with a slot, a constant in static storage, or a field or a
+// checked element of one.
+func (b *builder) storagePlace(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.ParenExpr:
+		return b.storagePlace(x.X)
+	case *syntax.PathExpr:
+		if k, ok := b.use(x.Path).(*check.Const); ok {
+			return b.constSlot(k) != nil
+		}
+		return b.bindings[b.use(x.Path)].slot != nil
+	case *syntax.SelectExpr:
+		return b.storagePlace(x.X)
+	case *syntax.IndexExpr:
+		_, array := b.info.Types[x.X].(*types.Array)
+		return x.Index != nil && array && b.storagePlace(x.X)
+	}
+	return false
 }

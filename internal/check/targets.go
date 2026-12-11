@@ -104,7 +104,8 @@ func insideArm(span any, arms []source.Span) bool {
 // OwnershipTarget is Ownership for target: the arms G10 excludes from it
 // are not checked, and each finding carries the target (G9).
 func OwnershipTarget(prog *Program, target string) []diag.Occurrence {
-	return withTarget(ownershipFor(prog, target), target)
+	// G31: normal completion deferred by Bodies is decided per target too.
+	return append(withTarget(ownershipFor(prog, target), target), prog.completionFindings(target)...)
 }
 
 // LoansTarget is Loans for target: the arms G10 excludes from it are not

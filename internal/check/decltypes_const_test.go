@@ -42,8 +42,9 @@ func TestDeclConstDiagnostics(t *testing.T) {
 		{"discriminant constant", "const BASE: u8 = 10;\n@repr(u8)\nenum E { A = BASE, B = BASE + 1, C = (BASE) * 2 }", ""},
 		{"discriminant repeats", "@repr(u8)\nenum E { A = 1 + 1, B = 2 }", "TYPE.0018"},
 		{"discriminant overflow", "@repr(u8)\nenum E { A = 255 + 1 }", "CONST.0003"},
-		{"discriminant type", "@repr(u8)\nenum E { A = 1u16 + 1 }", "CONST.0002"},
-		{"discriminant constant type", "const W: u16 = 1;\n@repr(u8)\nenum E { A = W }", "CONST.0002"},
+		// T36: a well-typed discriminant of another type is TYPE.0001.
+		{"discriminant type", "@repr(u8)\nenum E { A = 1u16 + 1 }", "TYPE.0001"},
+		{"discriminant constant type", "const W: u16 = 1;\n@repr(u8)\nenum E { A = W }", "TYPE.0001"},
 		{"discriminant negative constant", "@repr(u8)\nenum E { A = -N }\nconst N: u8 = 1;", "CONST.0002"},
 		{"discriminant layout query", "@repr(usize)\nenum E { A = sizeof(u64) }", "TOOL.0015"},
 		{"discriminant cycle", "const X: u8 = Y;\nconst Y: u8 = X;\n@repr(u8)\nenum E { A = X }", ""},

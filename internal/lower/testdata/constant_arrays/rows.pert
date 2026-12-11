@@ -1,0 +1,55 @@
+// T35, B1, S14, O19: constant arrays and structs live in static storage;
+// a value use loads them, and a view `from static` stays valid after the
+// function that formed it returns (T120 open item, R06-16).
+const A: [u8; 3] = [1u8, 2u8, 3u8];
+const R: [u16; 4] = [7u16; 4];
+struct Cell { a: [u8; 2] }
+const K: [Cell; 2] = [Cell(a: [4u8, 5u8]), Cell(a: [6u8, 7u8])];
+struct P { x: u8, y: [u16; 2] }
+const Q: P = P(x: 9u8, y: [10u16, 11u16]);
+const N: usize = len(A);
+const X: u8 = A[2usize];
+
+fn clobber(n: u8) -> u8 {
+	var big = [n; 64];
+	var total = 0u8;
+	for i in 0..64usize { big[i] = wrapping_add(big[i], total); total = wrapping_add(total, big[i]); }
+	return total;
+}
+
+@export("p_sum") fn sum() -> u32 {
+	var t = 0u32;
+	for x in A { t += convert<u32>(x); }
+	for y in R { t += convert<u32>(y); }
+	return t;
+}
+@export("p_index") fn index(i: usize) -> u8 { return A[i]; }
+@export("p_value") fn by_value() -> u8 { let a = copy(A); return a[2usize] + X; }
+@export("p_len") fn length() -> usize { return N + len(A); }
+@export("p_struct") fn structure() -> u32 { let q = copy(Q); return convert<u32>(q.x) + convert<u32>(q.y[1usize]) + convert<u32>(Q.y[0usize]); }
+
+fn whole() -> View<Bytes> from static { return A[..]; }
+fn cell(want: u8) -> View<Bytes> from static {
+	for item in K {
+		if item.a[0usize] == want { return item.a[..]; }
+	}
+	return K[0usize].a[..];
+}
+@export("p_view") fn view() -> u32 {
+	let v = whole();
+	let noise = clobber(3u8);
+	return convert<u32>(v[0usize]) * 100 + convert<u32>(v[1usize]) + convert<u32>(v[2usize]) * 0 + convert<u32>(noise) * 0;
+}
+@export("p_cell") fn by_cell(want: u8) -> u32 {
+	let v = cell(want);
+	let noise = clobber(5u8);
+	return convert<u32>(v[0usize]) * 10 + convert<u32>(v[1usize]) + convert<u32>(noise) * 0;
+}
+
+// S14, Y23: a projection of a constant is traversed in its static storage.
+@export("p_projected") fn projected() -> u32 {
+	var t = 0u32;
+	for y in Q.y { t += convert<u32>(y); }
+	for c in K { for a in c.a { t += convert<u32>(a); } }
+	return t;
+}

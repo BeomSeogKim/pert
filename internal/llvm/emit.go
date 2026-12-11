@@ -143,6 +143,9 @@ func slotName(s *ir.Slot) string {
 	if s.Ref != nil {
 		return valueName(s.Ref)
 	}
+	if s.Static != nil {
+		return staticName(s)
+	}
 	return "%slot" + strconv.Itoa(s.ID)
 }
 
@@ -409,7 +412,10 @@ func (e *emitter) function(out *strings.Builder) {
 		e.label = blockName(b)
 		if i == 0 {
 			for _, slot := range fn.Slots {
-				if slot.Ref == nil {
+				switch {
+				case slot.Static != nil:
+					e.static(slot)
+				case slot.Ref == nil:
 					e.emitValue(slotName(slot), "alloca %s", e.storageType(slot.Type))
 				}
 			}

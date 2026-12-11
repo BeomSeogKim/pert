@@ -368,5 +368,32 @@ func oracleSeeds() []oracleRow {
 		"struct P { x: u8 } fn f() -> u8 { let p = P(x: 1u8); drop(move(p)); return p.x; }", "OWN.0002")
 	add("T120-drop-pending-result", "binding", "call", next, result, ordinary, "F2,E4,K11",
 		"fn mk() -> Result<u8, u8> { return Ok(1u8); } fn f() { let r = mk(); drop(move(r)); }", "RESULT.0001")
+	// T122, Q33 (VOTE6 F3): one move invalidates both a reservation and a
+	// live view's origin: LOAN.0007, whichever witness is earlier; a
+	// reservation alone is still LOAN.0009.
+	// The store into a field of the moved s is an independent OWN.0002
+	// (Q2) in both rows.
+	const moved = "struct S { x: u8, buf: [u8; 2] } fn take(s: S) -> u8 { return s.x; } "
+	add("T122-reservation-and-view", "field", "assignment-rhs", next, "reservation", ordinary, "I3,I6,O21,Q33",
+		moved+"fn f() -> u8 { var s = S(x: 1u8, buf: [1u8, 2u8]); let v = s.buf[..]; s.x = take(move(s)); return v[0usize]; }", "LOAN.0007", "OWN.0002")
+	add("T122-reservation-only", "field", "assignment-rhs", next, "reservation", ordinary, "I3,I6,Q33",
+		moved+"fn f() -> u8 { var s = S(x: 1u8, buf: [1u8, 2u8]); s.x = take(move(s)); return 0u8; }", "LOAN.0009", "OWN.0002")
+	// T122, G31 (VOTE6 F1): normal completion is decided per declared
+	// target with that target's pinned constants and layout.
+	const stop = "fn stop() -> never { unreachable(); } "
+	for _, tc := range []struct{ name, src string }{
+		{"and-never", stop + "fn f() -> never { _ = (target::os == target::Os::Macos) && stop(); }"},
+		{"if-return", "fn f() -> u8 { if target::os == target::Os::Macos { return 1u8; } }"},
+		{"match-return", "fn f() -> u8 { match target::os { target::Os::Macos => { return 1u8; }, target::Os::Linux => {}, target::Os::Windows => {} } }"},
+		{"if-else-return", "fn f() -> u8 { if target::os == target::Os::Linux { } else { return 1u8; } }"},
+	} {
+		add("T122-completion-"+tc.name+"-darwin", "binding", "if", "return", plain, "target-excluded", "G31,S11,G10", tc.src)
+		add("T122-completion-"+tc.name+"-linux", "binding", "if", "return", plain, "target-excluded", "G31,S11,G10", tc.src, "FLOW.0001")
+		rows[len(rows)-1].target = linuxTarget
+	}
+	add("T122-completion-layout", "binding", "if", "return", plain, "target-excluded", "G31,S11,G10,T17",
+		"fn f() -> u8 { if sizeof(usize) == 8usize { return 1u8; } }")
+	add("T122-completion-unknown", "binding", "if", "return", plain, ordinary, "G31,S11",
+		"fn f(flag: bool) -> u8 { if (target::os == target::Os::Macos) && flag { return 1u8; } }", "FLOW.0001")
 	return rows
 }
