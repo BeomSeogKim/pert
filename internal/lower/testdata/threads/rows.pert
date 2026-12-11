@@ -119,6 +119,24 @@ fn worker_trap(t: read Threads) {
 	thread::spawn(t, trapping_worker()) as _ {} else (_) {}
 }
 
+@trusted("The fixture host supplies the witness.")
+fn never_worker(n: u32) -> never {
+	assert(note_worker(n) != 22);
+	unreachable();
+}
+
+fn never_spawn(t: read Threads, early: bool) -> Result<u32, u32> {
+	thread::spawn(t, never_worker(argument_result(early)?)) as task {
+		return thread::join(move(task));
+	} else (error) {
+		match error { ThreadError::Unavailable => { return Err(99); } }
+	}
+}
+
+fn never_spawn_code(t: read Threads, early: bool) -> u32 {
+	return match never_spawn(t, early) { Ok(n) | Err(n) => n };
+}
+
 @export("split_control")
 fn split_control(reach: u8) -> u8 {
 	var buf = [5u8, 6u8];

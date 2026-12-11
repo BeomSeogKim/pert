@@ -86,9 +86,7 @@ func (c *bodyChecker) spawn(s *syntax.SpawnStmt) bool {
 				c.report(code, arg.Sp, "worker argument cannot cross threads at "+bad)
 			}
 		}
-		if result == bodyNever {
-			result = c.unsupported(s.Fn.Sp, "worker result of type "+result.String())
-		} else if bad := firstThreadComponent(result, false, make(map[*types.TypeName]bool)); bad != "" {
+		if bad := firstThreadComponent(result, false, make(map[*types.TypeName]bool)); bad != "" {
 			c.report("THREAD.0004", s.Fn.Sp, "worker result cannot cross threads at "+bad)
 		} else {
 			result = c.callResult(worker.Type, s.Args)
@@ -211,8 +209,8 @@ func (c *bodyChecker) joinTask(e *syntax.CallExpr, drop bool) types.Type {
 	c.calleeType(e.Fun, &types.Func{Params: []types.Param{{Type: task}}, Result: result})
 	c.calleeType(e.Args[0].X, task)
 	c.calleeType(move.Place, task)
-	// H3, H5, E31: the ownership walker follows obligations throughout
-	// the joined value as it does for any call result.
+	// T24, H3, H5, E31: joining yields the exact worker result type,
+	// including its handling obligations or divergence.
 	return result
 }
 

@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -21,10 +22,13 @@ extern void owned_payload_fixture(void *allocator);
 extern void borrowed_payloads_fixture(void *allocator);
 extern void joined_payloads_fixture(void *allocator);
 extern void trap_fixture(void);
+extern uint32_t never_fixture(bool early);
 extern uint8_t split_control(uint8_t reach);
 
 static pthread_t parent;
 static bool fail_reservation;
+static bool wait_for_never_join;
+static _Atomic bool never_join_entered;
 static _Atomic unsigned reservations, arguments, workers, joins;
 static _Atomic unsigned allocations, releases[12];
 
@@ -53,6 +57,7 @@ int fixture_pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 }
 
 int fixture_pthread_join(pthread_t thread, void **result) {
+    if (wait_for_never_join) atomic_store(&never_join_entered, true);
     int status = pthread_join(thread, result);
     if (status == 0) atomic_fetch_add(&joins, 1);
     return status;
@@ -67,6 +72,8 @@ uint32_t note_argument(uint32_t n) {
 uint32_t note_worker(uint32_t n) {
     assert(!pthread_equal(parent, pthread_self()));
     assert(atomic_load(&arguments) > atomic_load(&workers));
+    // Let the never worker trap only after the parent enters the native join.
+    while (wait_for_never_join && !atomic_load(&never_join_entered)) sched_yield();
     atomic_fetch_add(&workers, 1);
     return n * 2;
 }
@@ -76,6 +83,20 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "trap") == 0) {
         trap_fixture();
         return 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "never") == 0) {
+        wait_for_never_join = true;
+        never_fixture(false);
+        return 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "never-edges") == 0) {
+        fail_reservation = true;
+        assert(never_fixture(false) == 99);
+        assert(atomic_load(&reservations) == 1 && atomic_load(&arguments) == 0 && atomic_load(&joins) == 0);
+        fail_reservation = false;
+        assert(never_fixture(true) == 33);
+        assert(atomic_load(&reservations) == 2 && atomic_load(&arguments) == 0 && atomic_load(&joins) == 1);
+        return 0;
     }
     assert(run_fixture(false) == 29);
     assert(atomic_load(&reservations) == 1 && atomic_load(&arguments) == 1 && atomic_load(&workers) == 1);

@@ -369,7 +369,6 @@ are the evidence for each item.
   - `split_write` on a projected array whose elements hold views, such as
     `split_write(write h.v[..], 1usize)`. Even for a plain local array of
     views, passing a split half to `checked_slice` hits the limit.
-  - A worker returning `never`.
 
 - **Targets and products.** `pert build` builds only a `static_library`,
   for `aarch64-apple-darwin`. Another product kind on that target fails

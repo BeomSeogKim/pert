@@ -79,7 +79,15 @@ func (c *loanWalk) expr(e syntax.Expr, placeOnly bool) loanSlot {
 		c.array(e, out)
 	case *syntax.CallExpr:
 		if task := calledTask(c.info, e); task != nil {
-			c.joinTask(c.objectSlot(task), e.Sp, out, c.info.Types[e])
+			slot, result := c.objectSlot(task), c.info.Types[e]
+			if result == bodyNever {
+				// T24, H3, H9: the loan stays live through the join,
+				// and no successor receives a result or released loan.
+				c.joinTask(slot, e.Sp, 0, nil)
+				c.tails = nil
+				return 0
+			}
+			c.joinTask(slot, e.Sp, out, result)
 			break
 		}
 		if _, ok := c.object(e.Fun).(*TypeObj); ok {

@@ -386,6 +386,91 @@ func TestScopedThreadsAndSplit(t *testing.T) {
 	}
 }
 
+// T24, H1-H5, F8: the join ends only the dispatched path.
+func TestNeverWorkerJoin(t *testing.T) {
+	const worker = `fn w() -> never { unreachable(); }
+		fn consume(x: u8) { _ = x; } `
+	cases := []struct {
+		name, src, code string
+	}{
+		{"T177 C09", `fn f(t: read Threads) {
+			thread::spawn(t, w()) as task { thread::join(move(task)); } else (_) {}
+		}`, ""},
+		{"binding", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { let n: u8 = thread::join(move(task)); _ = n; } else (_) { return 1; }
+		}`, ""},
+		{"condition", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { if thread::join(move(task)) {} } else (_) { return 1; }
+		}`, ""},
+		{"match subject", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { match thread::join(move(task)) { _ => {} } } else (_) { return 1; }
+		}`, ""},
+		{"range bound", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { for _ in thread::join(move(task))..1usize {} } else (_) { return 1; }
+		}`, ""},
+		{"index", `fn f(t: read Threads) -> u8 {
+			let a = [1u8];
+			thread::spawn(t, w()) as task { _ = a[thread::join(move(task))]; } else (_) { return 1; }
+		}`, ""},
+		{"argument", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { consume(thread::join(move(task))); } else (_) { return 1; }
+		}`, ""},
+		{"return", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { return thread::join(move(task)); } else (_) { return 1; }
+		}`, ""},
+		{"propagation", `fn f(t: read Threads) -> Result<u8, bool> {
+			thread::spawn(t, w()) as task { _ = thread::join(move(task))?; } else (_) { return Err(true); }
+		}`, ""},
+		{"spawn argument", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task {
+				thread::spawn(t, consume(thread::join(move(task)))) as _ {} else (_) { thread::join(move(task)); }
+			} else (_) { return 1; }
+		}`, ""},
+		{"failure preserves fallthrough", `fn f(t: read Threads) -> u8 {
+			thread::spawn(t, w()) as task { thread::join(move(task)); } else (_) {}
+		}`, "FLOW.0001"},
+		{"explicit join required", `fn f(t: read Threads, p: bool) {
+			thread::spawn(t, w()) as task { if p { thread::join(move(task)); } } else (_) {}
+		}`, "THREAD.0002"},
+		{"discarded handle", `fn f(t: read Threads) {
+			thread::spawn(t, w()) as _ {} else (_) {}
+		}`, "THREAD.0002"},
+		{"dropped handle", `fn f(t: read Threads) {
+			thread::spawn(t, w()) as task { drop(move(task)); } else (_) {}
+		}`, "THREAD.0002"},
+		{"worker loan is live before join", `fn borrow(x: write u8) -> never { x = 1; unreachable(); }
+			fn f(t: read Threads, x: write u8) {
+				thread::spawn(t, borrow(write x)) as task { _ = x; thread::join(move(task)); } else (_) {}
+			}`, "LOAN.0010"},
+		{"loan on diverging path does not reach continuation", `fn f(t: read Threads, a: write [u8; 1], b: read [u8; 1]) {
+			var v = b[..];
+			thread::spawn(t, w()) as task { v = a[..]; thread::join(move(task)); } else (_) {}
+			a[0] = 2;
+			_ = len(v);
+		}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := program(t, map[string]string{"app::a": worker + tc.src})
+			var got []string
+			for _, stage := range []func(*Program) []diag.Occurrence{
+				Collect, Resolve, DeclTypes, func(p *Program) []diag.Occurrence { return Bodies(p, 64) }, Ownership, Loans,
+			} {
+				for _, d := range stage(p) {
+					got = append(got, d.Code)
+				}
+			}
+			var want []string
+			if tc.code != "" {
+				want = []string{tc.code}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("want %v, got %v", want, got)
+			}
+		})
+	}
+}
+
 func TestThreadWorkerFacts(t *testing.T) {
 	p := ownershipProgram(t, map[string]string{"app::a": `fn worker() {}
 		pub fn f(t: read Threads) { thread::spawn(t, worker()) as _ {} else (_) {} }`})

@@ -6,6 +6,7 @@ import (
 
 	"pert/internal/check"
 	"pert/internal/ir"
+	"pert/internal/types"
 )
 
 // O15: the preceding bounds branch proves this range. A non-inbounds
@@ -36,7 +37,8 @@ func (e *emitter) threadLayout(worker *ir.Func) threadLayout {
 			fields = append(fields, e.storageType(param.Type))
 		}
 	}
-	if !unit(worker.Result) {
+	// T24, H3: a never worker has no result to publish.
+	if !unit(worker.Result) && worker.Result != types.Typ[types.Never] {
 		layout.result = len(fields)
 		fields = append(fields, e.storageType(worker.Result))
 	}
@@ -132,7 +134,13 @@ run:
 	}
 	out.WriteString(trampoline.allocas.String())
 	out.WriteString(body.String())
-	out.WriteString("  br label %done\ndone:\n  ret ptr null\n}\n")
+	if worker.Result == types.Typ[types.Never] {
+		// T24, H2: only the undispatched reservation reaches done.
+		out.WriteString("  unreachable\n")
+	} else {
+		out.WriteString("  br label %done\n")
+	}
+	out.WriteString("done:\n  ret ptr null\n}\n")
 	return out.String()
 }
 

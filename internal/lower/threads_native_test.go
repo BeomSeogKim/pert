@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -71,6 +72,15 @@ func TestScopedThreadsNative(t *testing.T) {
 			if out, err := exec.CommandContext(ctx, exe, "trap").CombinedOutput(); err == nil ||
 				!strings.Contains(string(out), `"kind":"assert_failed"`) {
 				t.Fatalf("worker trap: %v\n%s", err, out)
+			}
+			if out, err := exec.CommandContext(ctx, exe, "never-edges").CombinedOutput(); err != nil {
+				t.Fatalf("never worker reservation edges: %v\n%s", err, out)
+			}
+			out, err := exec.CommandContext(ctx, exe, "never").CombinedOutput()
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGABRT ||
+				!strings.Contains(string(out), `"kind":"assert_failed"`) {
+				t.Fatalf("never worker trap: %v\n%s", err, out)
 			}
 		})
 	}
@@ -138,5 +148,9 @@ define void @joined_payloads_fixture(ptr %allocator) {
 define void @trap_fixture() {
   call void @"app::threads::worker_trap"({} zeroinitializer)
   ret void
+}
+define i32 @never_fixture(i1 zeroext %early) {
+  %v = call i32 @"app::threads::never_spawn_code"({} zeroinitializer, i1 %early)
+  ret i32 %v
 }
 `

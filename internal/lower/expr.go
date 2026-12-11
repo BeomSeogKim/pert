@@ -478,7 +478,8 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	case *check.Builtin:
 		if fn.Name() == "thread::join" || fn.Name() == "drop" {
 			if task, ok := b.task(e.Args); ok {
-				return b.emit(ir.Op{Kind: ir.ThreadJoin, Callee: task.worker, Args: []*ir.Value{task.value}}, t, e.Sp)
+				op := ir.Op{Kind: ir.ThreadJoin, Callee: task.worker, Args: []*ir.Value{task.value}}
+				return b.emitCall(op, t, e.Sp)
 			}
 		}
 		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
@@ -497,13 +498,7 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 			return nil
 		}
 		op = ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}
-		if t == types.Typ[types.Never] {
-			// T24, S26 (T143): as a direct never call.
-			b.emit(op, nil, e.Sp)
-			b.end(&ir.Trap{Kind: "unreachable_executed", Site: e.Sp})
-			return nil
-		}
-		return b.emit(op, t, e.Sp)
+		return b.emitCall(op, t, e.Sp)
 	}
 	if ft, ok := b.info.Types[e.Fun].(*types.Func); ok && op.Kind == ir.Call && lendsRead(ft) {
 		op.Args = b.lentArguments(e.Args, ft)
@@ -513,14 +508,18 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	if !b.live() {
 		return nil
 	}
+	return b.emitCall(op, t, e.Sp)
+}
+
+// T24, I7, H3: a never call or join has no value and does not return;
+// the trap after it is never executed.
+func (b *builder) emitCall(op ir.Op, t types.Type, site source.Span) *ir.Value {
 	if t == types.Typ[types.Never] {
-		// T24, I7: a never call has no value and does not return; the
-		// trap after it is never executed.
-		b.emit(op, nil, e.Sp)
-		b.end(&ir.Trap{Kind: "unreachable_executed", Site: e.Sp})
+		b.emit(op, nil, site)
+		b.end(&ir.Trap{Kind: "unreachable_executed", Site: site})
 		return nil
 	}
-	return b.emit(op, t, e.Sp)
+	return b.emit(op, t, site)
 }
 
 // T18, I1: field initializers are evaluated in written order and placed
