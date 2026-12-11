@@ -306,12 +306,7 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	switch {
 	case isVariant(subject.Type):
 		dispatch.Value = b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{subject}}, size, site)
-	case types.IsInteger(subject.Type), subject.Type == boolean:
-	case subject.Type == types.Typ[types.Char]:
-		// T8: stage 0 lowers no char value; a char subject is reported
-		// here so that its literal arms never reach the switch.
-		b.unsupported(site, "match on char")
-		return nil
+	case types.IsInteger(subject.Type), subject.Type == boolean, subject.Type == types.Typ[types.Char]:
 	default:
 		// For other checked subject types the only supported pattern is _.
 		dispatch.Value = b.constant(size, "0", site)
@@ -361,6 +356,8 @@ func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.P
 			if p.Neg {
 				key = -key
 			}
+		} else if p.Lit.Kind == "char" {
+			key = uint64(lit.Char(p.Lit.Text)) // Y24: a char pattern keys on its scalar value
 		} else if p.Lit.Text == "true" {
 			key = 1
 		}

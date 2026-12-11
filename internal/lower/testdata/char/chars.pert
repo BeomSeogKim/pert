@@ -1,0 +1,64 @@
+// T1, T8, Y6: a char is one Unicode scalar value. It has no C mapping
+// (A20), so each export takes and returns integers.
+struct Glyph { mark: char, width: u8 }
+enum Token { Letter(char), Space }
+
+fn pick(i: u32) -> char {
+	return match i {
+		0 => 'a',
+		1 => '\u{10FFFF}',
+		2 => 'é',
+		3 => '\u{D7FF}',
+		4 => '\u{E000}',
+		_ => '\u{0}',
+	};
+}
+
+// S16, Y24: a char pattern keys on the scalar value of its literal.
+fn code(c: char) -> u32 {
+	return match c {
+		'a' => 97,
+		'\u{10FFFF}' => 1114111,
+		'\u{E9}' => 233,
+		'\u{D7FF}' => 55295,
+		'\u{E000}' => 57344,
+		'\0' => 0,
+		_ => 4294967295,
+	};
+}
+
+@export("p_round") fn round(i: u32) -> u32 {
+	return code(pick(i));
+}
+
+// E25: char orders by scalar value.
+@export("p_order") fn order(i: u32, j: u32) -> u32 {
+	let a = pick(i);
+	let b = pick(j);
+	var r: u32 = 0;
+	if a < b { r = r + 1; }
+	if a <= b { r = r + 10; }
+	if a > b { r = r + 100; }
+	if a >= b { r = r + 1000; }
+	if a == b { r = r + 10000; }
+	if a != b { r = r + 100000; }
+	return r;
+}
+
+// Fields, payloads, Option, arrays and mutable locals of char.
+@export("p_places") fn places(i: u32) -> u32 {
+	let g = Glyph(mark: pick(i), width: 2);
+	let t = Token::Letter(g.mark);
+	var c = 'z';
+	match t {
+		Token::Letter(x) => { c = x; },
+		Token::Space => {}
+	}
+	let o: Option<char> = Some(c);
+	let marks = ['q', c, 'r'];
+	let n = match o {
+		Some(y) => code(y),
+		None => 7,
+	};
+	return n + code(marks[1]) + convert<u32>(g.width);
+}

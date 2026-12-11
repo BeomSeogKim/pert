@@ -1,7 +1,6 @@
 package lower_test
 
 import (
-	"strings"
 	"testing"
 
 	"pert/internal/ir"
@@ -40,16 +39,5 @@ func TestLowerBareIterationAndUnitPattern(t *testing.T) {
 	}
 	if _, err := llvm.Emit(m, target, "13.0"); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// T8, Y24: stage 0 lowers no char value, so a char match is unsupported in
-// lowering although Bodies accepts it.
-func TestLowerCharMatchUnsupported(t *testing.T) {
-	src := "fn f(c: char) -> u8 { return match c { 'a' => 1, _ => 0 }; }"
-	prog := checkedProgram(t, []string{"app::a"}, []*source.File{{Path: "app/src/a.pert", Bytes: []byte(src)}})
-	_, err := lower.Module(prog, prog.Packages[0].Modules[0], target)
-	if err == nil || !strings.Contains(err.Error(), "unsupported match on char") {
-		t.Errorf("lowering error %v", err)
 	}
 }
