@@ -349,6 +349,9 @@ The latency benchmark is off by default and is described in
 ## Documents
 
 - [`spec/`](spec/README.md): the specification, a draft.
+- [`docs/tour.md`](docs/tour.md): a short tour of Pert, from the examples:
+  the plan, modules, views, ownership and loans, `Result`, trusted code,
+  project rules, tests and queries.
 - [`examples/`](examples/README.md): small packages that show what stage 0
   supports; each one is checked and tested by `go test ./...`.
 - [`docs/stage0.md`](docs/stage0.md): a walkthrough of the stage-0
