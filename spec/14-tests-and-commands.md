@@ -28,6 +28,12 @@ their results.
   facts for those declarations or imports and compiles no test code; caches
   distinguish the views for view-dependent facts and results without changing
   the command-independent V7 plan ID.
+- **X30.** A Pert source reference to an X1 test function as a
+  direct callee or as a T25 function value is allowed only
+  inside the body of an `@test` function of the same package,
+  subject to the applicable visibility and import rules (S21,
+  S22, X26), with `NAME.0001` at a reference outside that scope
+  in either view under X29.
 - **X2.** A test ID is the resolved package identity, the module path and the
   function name, written as the declaration path, as in
   `app::codec::hot::valid`; it excludes source hash and line number; renaming

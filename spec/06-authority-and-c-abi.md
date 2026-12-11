@@ -61,6 +61,11 @@ operations and the boundary with C.
   -> T;` with an explicit signature and an `@unsafe_call` text stating its
   obligations; a foreign call is legal only in a trusted function body, and the
   declared obligations apply at every call.
+- **A36.** In Pert source the name of an A13 foreign declaration
+  denotes that declaration as a direct callee and supplies no
+  function value or C callback pointer, with `NAME.0001` at the
+  name when used as a value (A14, A19, A23, A35, T25, Y11, I17,
+  Q35).
 - **A14.** Every foreign declaration states the authority kinds it needs with
   `@authority(Kind, ...)` or asserts `@authority(none)`; each adapter that
   calls it receives grants covering the operation and its resource scope, or is

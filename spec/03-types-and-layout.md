@@ -134,12 +134,13 @@ layout.
   type is `Buffer`, one fixed-length owned byte buffer created through an
   explicit allocator with a typed failure ([chapter 04](04-ownership.md)).
 - **T29.** A constant expression may use literals, other constants without
-  cycles, named aggregate constructors, fieldless enum variants and their
-  equality, built-in scalar operations, layout queries, and the expression
-  forms of `if` and exhaustive `match` over these; evaluation is per target and
-  follows I2, so an arm that is not selected is not evaluated; an invalid
-  evaluation or overflow is diagnosed at the defining expression that was
-  evaluated.
+  cycles, named aggregate constructors, fieldless variant values, payload
+  variant constructors with constant payload operands (T20, T22), equality and
+  inequality on constant operands under E25–E28, built-in scalar operations,
+  layout queries, and the expression forms of `if` and exhaustive `match` over
+  these; evaluation is per target and follows I2, so an arm that is not
+  selected is not evaluated; an invalid evaluation or overflow is diagnosed at
+  the defining expression that was evaluated.
 - **T34.** The checker verifies that an expression required to be
   constant uses only the forms permitted by T29 and I19, recursively
   in every operand and arm, including parts that I2 skips, with
