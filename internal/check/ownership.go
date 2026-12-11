@@ -183,8 +183,7 @@ func (c *ownershipChecker) stmt(s syntax.Stmt) {
 		})
 	case *syntax.ForStmt:
 		iter := c.info.Types[s.Iter]
-		_, view := iter.(*types.View)
-		if s.End == nil && (view || iter == bodyNever) || s.End != nil && c.typed(s.Iter) && c.typed(s.End) {
+		if s.End == nil && (iterable(iter) || iter == bodyNever) || s.End != nil && c.typed(s.Iter) && c.typed(s.End) {
 			c.forStmt(s)
 		}
 	case *syntax.WhileStmt:

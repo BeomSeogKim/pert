@@ -131,11 +131,10 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"constant overflow", "const a: u8 = 200; const b: u8 = a + 100;", "CONST.0003"},
 		{"constant overflow in another constant", "const a: i8 = -100 - 100; const b: i8 = a;", "CONST.0003"},
 		{"return in a constant", "const a: u8 = match true { _ => return 1 };", "CONST.0002"},
-		{"out-of-subset statement", "fn f(a: [u8; 3]) { for x in a { _ = x; } }", "TOOL.0015"},
-		{"uncertain unsupported completion", "fn f(a: [u8; 3]) -> u8 { for x in a { return x; } }", "TOOL.0015"},
+		{"out-of-subset statement", "struct P { a: [u8; 3] } fn f(p: P) { for x in p.a { _ = x; } }", "TOOL.0015"},
+		{"uncertain unsupported completion", "struct P { a: [u8; 3] } fn f(p: P) -> u8 { for x in p.a { return x; } }", "TOOL.0015"},
 		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
 		{"out-of-subset assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TOOL.0015"},
-		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0015"},
 		{"multi-payload declaration", "enum E { A(u8, u16) }", ""},
 		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", ""},
 	}

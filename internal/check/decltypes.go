@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"math/big"
 	"sort"
 	"sync"
 
@@ -54,6 +55,9 @@ func newTypeChecker(prog *Program) *typeChecker {
 	}
 	if prog.Info.TypeOf == nil {
 		prog.Info.TypeOf = make(map[syntax.Type]types.Type)
+	}
+	if prog.Info.Discriminants == nil {
+		prog.Info.Discriminants = make(map[*syntax.Variant]*big.Int)
 	}
 	return &typeChecker{
 		info:        prog.Info,
@@ -238,51 +242,42 @@ func (c *typeChecker) array(t *syntax.ArrayType) types.Type {
 	return &types.Array{Elem: elem, Len: n}
 }
 
+// T9, T29, I19: the length is a constant usize evaluated by the stage-0
+// constant evaluator. A name that Resolve could not bind was reported there.
 func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
-	const unsupported = "array length expression not supported in stage 0"
-	expr := t.Len
-	if path, ok := expr.(*syntax.PathExpr); ok {
-		obj := c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]]
-		if obj == nil {
-			if c.builtinModule(path.Path) {
-				c.report(UnsupportedCode, t.Sp, unsupported)
-			}
-			return 0, false // otherwise Resolve reported the name
+	if path, ok := t.Len.(*syntax.PathExpr); ok && c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]] == nil {
+		if c.builtinModule(path.Path) {
+			c.report(UnsupportedCode, t.Sp, "array length expression not supported in stage 0")
 		}
-		k, ok := obj.(*Const)
-		if !ok {
-			c.report(UnsupportedCode, t.Sp, unsupported)
-			return 0, false
-		}
-		if c.visiting[k] {
-			c.report(UnsupportedCode, t.Sp, unsupported) // the length names a const whose type names it
-			return 0, false
-		}
-		typ := c.constType(k)
-		if typ == invalid {
-			return 0, false
-		}
-		if typ != types.Typ[types.Usize] {
-			c.report(UnsupportedCode, t.Sp, unsupported)
-			return 0, false
-		}
-		expr = k.Decl.Value
-	}
-	l, ok := expr.(*syntax.Lit)
-	if !ok || l.Kind != "int" {
-		c.report(UnsupportedCode, t.Sp, unsupported)
 		return 0, false
 	}
-	value, suffix := lit.Int(l.Text)
-	if suffix != "" && suffix != "usize" {
-		c.report(UnsupportedCode, t.Sp, unsupported)
-		return 0, false
+	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
+	if fail == nil && value.typ != types.Typ[types.Usize] {
+		fail = &lengthFailure{"CONST.0002", t.Len}
 	}
-	if !value.IsUint64() {
-		c.report("TYPE.0003", t.Sp, "array length is outside usize")
-		return 0, false
+	if fail == nil {
+		return value.number.Uint64(), true
 	}
-	return value.Uint64(), true
+	c.reportDeclConst(fail, t.Len, "cannot evaluate required array length as a constant usize")
+	return 0, false
+}
+
+// reportDeclConst reports a failed declaration constant at the failing
+// subexpression when it is in the module being checked, else at e.
+func (c *typeChecker) reportDeclConst(fail *lengthFailure, e syntax.Expr, message string) {
+	sp := bodySpan(fail.expr)
+	if sp.File != c.mod.Src {
+		sp = bodySpan(e)
+	}
+	switch _, literal := fail.expr.(*syntax.Lit); {
+	case fail.code == UnsupportedCode:
+		message = "constant expression depending on the target not supported in a declaration in stage 0"
+	case fail.code == "CONST.0003" && literal:
+		// T2: a literal outside its type is a typing error, not an
+		// evaluation failure.
+		fail.code, message = "TYPE.0003", "numeric literal is outside its type"
+	}
+	c.report(fail.code, sp, message)
 }
 
 // constType computes the type of k once, in k's own module.
@@ -439,18 +434,36 @@ func unsignedRepr(a *syntax.Attr) string {
 	return ""
 }
 
+// T21, T29, I19: a discriminant is a constant of the backing type; a
+// literal, negated or not, outside that type is TYPE.0019.
 func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen map[string]bool) {
-	l, ok := variant.Discr.(*syntax.Lit)
-	if !ok || l.Kind != "int" {
-		c.report(UnsupportedCode, variant.Sp, "enum discriminant expression not supported in stage 0")
-		return
+	e := variant.Discr
+	if u, ok := e.(*syntax.UnaryExpr); ok && u.Op == "-" {
+		e = u.X
 	}
-	value, _ := lit.Int(l.Text)
-	// usize is taken as 64 bits wide; the target-specific width is a later concern (T5).
-	if !lit.IntFits(value, false, backing, 64) {
-		c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
-		return
+	var value *big.Int
+	if l, ok := e.(*syntax.Lit); ok && l.Kind == "int" {
+		value, _ = lit.Int(l.Text)
+		// usize is taken as 64 bits wide; every v0 target has 64-bit usize (G1).
+		if !lit.IntFits(value, e != variant.Discr, backing, 64) {
+			c.report("TYPE.0019", variant.Sp, fmt.Sprintf("discriminant of %q is outside %s", variant.Name.Name, backing))
+			return
+		}
+		if e != variant.Discr {
+			value = new(big.Int).Neg(value)
+		}
+	} else {
+		v, fail := c.declConst(variant.Discr, types.ByName[backing])
+		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
+			fail = &lengthFailure{"CONST.0002", variant.Discr}
+		}
+		if fail != nil {
+			c.reportDeclConst(fail, variant.Discr, fmt.Sprintf("cannot evaluate the discriminant of %q as a constant %s", variant.Name.Name, backing))
+			return
+		}
+		value = v.number
 	}
+	c.info.Discriminants[variant] = value
 	key := value.String()
 	if seen[key] {
 		c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))

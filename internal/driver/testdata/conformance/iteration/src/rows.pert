@@ -31,6 +31,32 @@ fn sum_view(v: View<Bytes>) -> u32 {
 	return total;
 }
 
+// S14: a bare array binding, a bare slice and an array temporary; T9: a
+// length evaluated from a constant; Y24: the unit pattern.
+const quad: usize = 2 * 2;
+fn sum_slice(s: read Slice<u32>) -> u32 {
+	var total: u32 = 0;
+	for v in s { total += v; }
+	return total;
+}
+@export("p_sum_bare") fn sum_bare(x: u32) -> u32 {
+	let a: [u32; quad] = [1, 2, 3, x];
+	var total: u32 = 0;
+	for v in a {
+		if v == 3 { continue; }
+		if v == 99 { break; }
+		total += v;
+	}
+	for t in [10u32, 20] { total += t; }
+	total += sum_slice(a[..]) * 100;
+	return total + match () { () => 1000 };
+}
+@export("p_unit_arm") fn unit_arm(x: u8) -> u8 {
+	var n: u8 = x;
+	match () { () => { n += 1; } }
+	return n;
+}
+
 // S14, S15: ascending half-open ranges; empty when lo >= hi.
 @export("p_sum_range") fn sum_range(lo: i32, hi: i32, skip: i32, stop: i32) -> i32 {
 	var total: i32 = 0;

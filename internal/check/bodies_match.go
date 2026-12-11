@@ -98,8 +98,9 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 			c.patternBinding(id, payloads[j])
 		}
 	case *syntax.LitPat:
+		// Y24: an integer, char or bool literal matches by equality.
 		at = pat.Sp
-		if pat.Lit.Kind != "int" && pat.Lit.Kind != "bool" {
+		if pat.Lit.Kind != "int" && pat.Lit.Kind != "bool" && pat.Lit.Kind != "char" {
 			c.unsupported(pat.Sp, "literal pattern form")
 			c.info.Types[pat.Lit] = invalid
 			break
@@ -108,16 +109,23 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 		c.info.Types[pat.Lit] = t
 		if t != invalid && c.require(p.subject, t, pat.Sp, "TYPE.0001") {
 			key = pat.Lit.Text
-			if pat.Lit.Kind == "int" {
+			switch pat.Lit.Kind {
+			case "int":
 				n, _ := lit.Int(key)
 				if pat.Neg {
 					n.Neg(n)
 				}
 				key = n.String()
+			case "char":
+				key = fmt.Sprintf("'%d", lit.Char(key))
 			}
 		}
 	case *syntax.UnitPat:
-		c.unsupported(pat.Sp, "unit pattern")
+		// Y24, S16: `()` matches the one unit value.
+		at = pat.Sp
+		if c.require(p.subject, bodyUnit, pat.Sp, "TYPE.0001") && p.subject != invalid {
+			key = "()"
+		}
 	}
 	c.recordPattern(p, key, at)
 }
@@ -281,6 +289,8 @@ func (c *bodyChecker) coverage(p *bodyPatterns, sp source.Span) {
 			}
 		case p.subject == bodyBool:
 			missing = firstAbsent(p.seen, "true", "false")
+		case p.subject == bodyUnit:
+			missing = firstAbsent(p.seen, "()")
 		default:
 			missing = "_"
 		}

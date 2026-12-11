@@ -68,13 +68,13 @@ func (b *builder) checkedEnum(x *ir.Value, enum, t types.Type, site source.Span)
 	sw := &ir.Switch{Value: x, Default: none}
 	b.end(sw)
 	for i, v := range decl.Variants {
-		l, ok := v.Discr.(*syntax.Lit)
-		if !ok {
-			b.unsupported(site, "checked_enum to %s without literal discriminants", enum)
+		// T21, I19: DeclTypes evaluated every discriminant.
+		n := b.info.Discriminants[v]
+		if n == nil {
+			b.unsupported(site, "checked_enum to %s without evaluated discriminants", enum)
 			return nil
 		}
-		n, _ := lit.Int(l.Text)
-		if n == nil || !lit.IntFits(n, false, x.Type.String(), 64) {
+		if !lit.IntFits(n, false, x.Type.String(), 64) {
 			continue
 		}
 		some := b.block()

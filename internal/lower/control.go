@@ -307,6 +307,11 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 	case isVariant(subject.Type):
 		dispatch.Value = b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{subject}}, size, site)
 	case types.IsInteger(subject.Type), subject.Type == boolean:
+	case subject.Type == types.Typ[types.Char]:
+		// T8: stage 0 lowers no char value; a char subject is reported
+		// here so that its literal arms never reach the switch.
+		b.unsupported(site, "match on char")
+		return nil
 	default:
 		// For other checked subject types the only supported pattern is _.
 		dispatch.Value = b.constant(size, "0", site)
@@ -344,7 +349,8 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 
 func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.Pattern, site source.Span) {
 	switch p := pat.(type) {
-	case *syntax.WildPat:
+	case *syntax.WildPat, *syntax.UnitPat:
+		// Y24: `()` is the one unit value, so it takes every subject.
 		dispatch.Default = b.current
 		b.releaseIgnored(subject, p)
 	case *syntax.LitPat:
@@ -434,17 +440,18 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 		b.rangeFor(s)
 		return
 	}
-	view := b.expr(s.Iter)
+	// S14, O18: a bare array is traversed through a view of its slot, or of
+	// a spilled temporary; a bare slice is already a view.
+	view := b.sequence(s.Iter, s.Sp, false, nil)
 	if !b.live() {
 		return
 	}
-	viewType, ok := view.Type.(*types.View)
-	if !ok {
-		b.unsupported(s.Sp, "iteration over %s", view.Type)
-		return
+	seqType := view.Type
+	if v, ok := seqType.(*types.View); ok {
+		seqType = v.Seq
 	}
 	var elem types.Type
-	switch seq := viewType.Seq.(type) {
+	switch seq := seqType.(type) {
 	case *types.Slice:
 		elem = seq.Elem
 	case *types.Array:

@@ -13,6 +13,7 @@ extern int64_t p_checked_int_wide(int8_t, int64_t);
 extern int8_t p_low_bits_i8(uint32_t);
 extern uint16_t p_low_bits_u16(int64_t);
 extern uint8_t p_enum_i16(int16_t), p_enum_u8(uint8_t), p_enum_i8(int8_t), p_enum_u64(uint64_t);
+extern uint8_t p_shade(uint32_t);
 extern uint8_t p_wrapping_add_u8(uint8_t, uint8_t);
 extern int8_t p_wrapping_sub_i8(int8_t, int8_t);
 extern int16_t p_wrapping_mul_i16(int16_t, int16_t);
@@ -104,6 +105,10 @@ int main(int argc, char **argv) {
     EXPECT(p_enum_u64(257), 0);
     EXPECT(p_enum_u64(((uint64_t)1 << 32) + 1), 0);
     EXPECT(p_enum_u64(UINT64_MAX), 0);
+    EXPECT(p_shade(0x101), 1);
+    EXPECT(p_shade(0x2ff), 2);
+    EXPECT(p_shade(0x100), 0);
+    EXPECT(p_shade(0x10101), 0);
 
     EXPECT(p_wrapping_add_u8(250, 10), 4);
     EXPECT(p_wrapping_add_u8(255, 255), 254);

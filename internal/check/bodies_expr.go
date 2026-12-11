@@ -436,7 +436,7 @@ func (c *bodyChecker) hint(e syntax.Expr) types.Type {
 		case *Param:
 			return o.Type
 		case *Const:
-			return o.Type
+			return c.constType(o)
 		case *Func:
 			if o.Type != nil {
 				return o.Type

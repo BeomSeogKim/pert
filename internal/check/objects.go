@@ -213,6 +213,9 @@ type Info struct {
 	Types map[syntax.Expr]types.Type
 	// TypeOf gives the type each syntax type denotes.
 	TypeOf map[syntax.Type]types.Type
+	// Discriminants gives the evaluated discriminant of each enum variant
+	// that declares one and passes T21.
+	Discriminants map[*syntax.Variant]*big.Int
 }
 
 // NewInfo returns an empty Info.
@@ -222,5 +225,7 @@ func NewInfo() *Info {
 		Defs:   map[*syntax.Ident]Object{},
 		Types:  map[syntax.Expr]types.Type{},
 		TypeOf: map[syntax.Type]types.Type{},
+
+		Discriminants: map[*syntax.Variant]*big.Int{},
 	}
 }

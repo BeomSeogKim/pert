@@ -27,6 +27,8 @@ fn arithmetic(which: u8, x: i64, y: i64) -> i64 {
         13 => if checked_add(x, y) == checked_add(y, x) { 1i64 } else { 0i64 },
         14 => if checked_add(x, y) != checked_sub(x, y) { 1i64 } else { 0i64 },
         15 => array_len(),
+        81 => unit_arm(x),
+        82 => step(x),
         _ => 0i64
     };
     observe(2);
@@ -41,4 +43,18 @@ fn array_len() -> i64 {
     bytes = [1u8];
     let n = len(bytes);
     return if n == 1usize { -3i64 } else { 8i64 };
+}
+
+// Y24, T21, T29: a unit pattern and discriminants evaluated from constants.
+@repr(u8)
+enum Step { One = span - 2, Two = span * 2 - 4 }
+
+const span: u8 = 1 + 2;
+
+fn unit_arm(x: i64) -> i64 {
+    return match () { () => x * 2 };
+}
+
+fn step(x: i64) -> i64 {
+    return match checked_enum<Step>(x) { Some(s) => match s { Step::One => 10i64, Step::Two => 20i64 }, None => 0i64 };
 }

@@ -18,6 +18,14 @@ fn color(c: Option<Color>) -> u8 {
 @export("p_enum_i8") fn enum_i8(x: i8) -> u8 { return color(checked_enum<Color>(x)); }
 @export("p_enum_u64") fn enum_u64(x: u64) -> u8 { return color(checked_enum<Color>(x)); }
 
+// T21, T29: discriminants evaluated from a constant.
+const shade_base: u16 = 0x100;
+@repr(u16)
+enum Shade { Light = shade_base + 1, Dark = shade_base * 3 - 1 }
+@export("p_shade") fn shade(x: u32) -> u8 {
+	return match checked_enum<Shade>(x) { Some(s) => match s { Shade::Light => 1, Shade::Dark => 2 }, None => 0 };
+}
+
 @export("p_wrapping_add_u8") fn wrapping_add_u8(x: u8, y: u8) -> u8 { return wrapping_add(x, y); }
 @export("p_wrapping_sub_i8") fn wrapping_sub_i8(x: i8, y: i8) -> i8 { return wrapping_sub(x, y); }
 @export("p_wrapping_mul_i16") fn wrapping_mul_i16(x: i16, y: i16) -> i16 { return wrapping_mul(x, y); }

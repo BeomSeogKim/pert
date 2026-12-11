@@ -32,6 +32,17 @@ fn views(src: View<Bytes>) -> u32 {
 	}
 	return total;
 }
+const table: [u8; 2] = [4, 5];
+fn bare(a: [u16; 3], s: read Slice<u32>, b: read [u8; 2]) -> u32 {
+	var total: u32 = 0;
+	for x in a { total += convert<u32>(x); }
+	for y in s { total += y; }
+	for z in b { total += convert<u32>(z); }
+	for w in table { total += convert<u32>(w); }
+	for t in [7u8, 8] { total += convert<u32>(t); }
+	for _ in (a) { total += 1; }
+	return total;
+}
 fn text(src: read Bytes) -> bool {
 	let t = "h\u{e9}llo";
 	let n: usize = len(t);
@@ -63,6 +74,12 @@ func TestIterationDiagnostics(t *testing.T) {
 		{"range variable type", "fn f(n: usize) -> u8 { for i in 0..n { return i; } return 0; }", "TYPE.0001"},
 		{"range missing return", "fn f() -> u8 { for i in 0u8..3 { return i; } }", "FLOW.0001"},
 		{"text iteration", "fn f() { for c in \"ab\" { _ = c; } }", "TYPE.0022"},
+		{"text view iteration", "fn f(t: View<Text>) { for c in t { _ = c; } }", "TYPE.0022"},
+		{"bare array element type", "fn f(a: [u8; 2]) -> u16 { for x in a { return x; } return 0; }", "TYPE.0001"},
+		{"bare slice element type", "fn f(s: read Slice<u32>) -> u8 { for x in s { return x; } return 0; }", "TYPE.0001"},
+		{"projected array", "struct P { a: [u8; 2] } fn f(p: P) { for x in p.a { _ = x; } }", "TOOL.0015"},
+		{"array element of an array", "fn f(m: [[u8; 2]; 2]) { for x in m[0] { _ = x; } }", "TOOL.0015"},
+		{"temporary that does not copy", "fn g(b: Buffer) -> [Buffer; 1] { return [move(b)]; } fn f(b: Buffer) { for x in g(move(b)) { _ = x; } }", "TOOL.0015"},
 		{"validate_utf8 source", "fn f(t: read Text) { _ = validate_utf8(t); }", "TYPE.0001"},
 		{"validate_utf8 result", "fn f(s: read Bytes) -> Option<View<Bytes> from s> { return validate_utf8(s); }", "TYPE.0001"},
 		{"equal_text operand", "fn f(s: read Bytes) -> bool { return equal_text(s, \"a\"); }", "TYPE.0001"},
@@ -86,6 +103,12 @@ func TestIterationOwnershipAndLoans(t *testing.T) {
 		ownership []string
 		loans     []string
 	}{
+		{"write under a bare array loop", "fn w(x: write u8) { x = 1; } fn f() { var a: [u8; 2] = [0; 2]; for x in a { _ = x; w(write a[0]); } }",
+			nil, []string{"LOAN.0001"}},
+		{"move of a bare array in its loop", "fn f(a: [u8; 1]) { for x in a { _ = x; _ = move(a); } }",
+			[]string{"OWN.0003"}, []string{"LOAN.0007"}},
+		{"write after a bare array loop", "fn w(x: write u8) { x = 1; } fn f() { var a: [u8; 2] = [0; 2]; for x in a { _ = x; } w(write a[0]); }",
+			nil, nil},
 		{"move in a range loop", "fn f(x: [u8; 1], n: usize) { for i in 0..n { _ = i; _ = move(x); } }",
 			[]string{"OWN.0003"}, nil},
 		{"write under a view in a range loop", "fn f(n: usize) -> u8 { var a: [u8; 2] = [0; 2]; let v = a[..]; for i in 0..n { _ = i; fill(write a[..], 1); } return v[0]; }",

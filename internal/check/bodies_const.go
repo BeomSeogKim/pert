@@ -20,6 +20,16 @@ type lengthFailure struct {
 	expr syntax.Expr
 }
 
+// declConst evaluates a constant that a declaration requires: an array
+// length in a type or an enum discriminant (T9, T21, T29, I19). A
+// declaration is typed once for every target, so a layout query or a pinned
+// target constant, whose value is per target, fails with UnsupportedCode;
+// every v0 target has a 64-bit usize (G1).
+func (c *typeChecker) declConst(e syntax.Expr, want types.Type) (lengthValue, *lengthFailure) {
+	b := &bodyChecker{typeChecker: c, ptrBits: 64, decl: true}
+	return b.evalLength(e, want, make(map[*Const]bool))
+}
+
 // T9, T29, I19: type checking a repeat initializer requires the value of
 // its length. Only evaluate the selected paths of constant expressions.
 func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
@@ -111,17 +121,23 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			return c.lengthInteger(e, want, false)
 		case "bool":
 			return lengthValue{typ: bodyBool, boolean: e.Text == "true"}, nil
+		case "char":
+			return lengthValue{typ: types.Typ[types.Char], number: big.NewInt(int64(lit.Char(e.Text)))}, nil
 		}
+	case *syntax.UnitExpr:
+		return lengthValue{typ: bodyUnit}, nil
 	case *syntax.ParenExpr:
 		return c.evalLength(e.X, want, active)
 	case *syntax.PathExpr:
 		switch o := c.use(e.Path).(type) {
 		case *Const:
-			if active[o] {
+			// I19: a constant whose type is still being computed names
+			// itself through its type.
+			if active[o] || c.visiting[o] {
 				return lengthValue{}, &lengthFailure{"CONST.0001", e}
 			}
 			active[o] = true
-			v, failure := c.evalLength(o.Decl.Value, o.Type, active)
+			v, failure := c.evalLength(o.Decl.Value, c.constType(o), active)
 			delete(active, o)
 			return v, failure
 		case *VariantObj:
@@ -130,6 +146,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 		case *TargetConst:
 			// I19, G27: only a declared target pins the constant's value.
+			if c.decl {
+				return lengthValue{}, &lengthFailure{UnsupportedCode, e}
+			}
 			if c.target.ID != "" {
 				values := c.target.Values()
 				if v := findVariant(o.Type.Obj, values[o.Index]); v != nil {
@@ -141,6 +160,24 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		if e.Op == "-" {
 			if l, ok := e.X.(*syntax.Lit); ok && l.Kind == "int" {
 				return c.lengthInteger(l, want, true)
+			}
+		}
+		if e.Op == "-" || e.Op == "~" {
+			// E16, E21: signed negation traps out of range; ~ inverts the
+			// bits of the type's width.
+			v, fail := c.evalLength(e.X, want, active)
+			if fail != nil {
+				return v, fail
+			}
+			if v.number != nil && types.IsInteger(v.typ) && (e.Op == "~" || types.IsSigned(v.typ)) {
+				n := new(big.Int).Neg(v.number)
+				if e.Op == "~" {
+					n.Sub(n, big.NewInt(1))
+					if !types.IsSigned(v.typ) {
+						n.Add(n, new(big.Int).Lsh(big.NewInt(1), uint(c.intWidth(v.typ))))
+					}
+				}
+				return c.lengthRange(e, n, v.typ, false)
 			}
 		}
 		if e.Op == "!" {
@@ -157,6 +194,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		return c.evalLengthBinary(e, want, active)
 	case *syntax.LayoutExpr:
 		// T29: a layout query is a constant of the target (T17).
+		if c.decl {
+			return lengthValue{}, &lengthFailure{UnsupportedCode, e}
+		}
 		if t := c.typeOf(e.Type); layoutDefined(t, e, c.ptrBits) {
 			n := new(big.Int).SetUint64(LayoutValue(c.info, e, c.ptrBits))
 			return c.lengthRange(e, n, bodySize, false)
@@ -210,7 +250,7 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 	switch e.Op {
 	case "&&", "||":
 		want = bodyBool
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
 		if !types.IsInteger(want) {
 			want = c.lengthHint(e)
 		}
@@ -251,6 +291,11 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 			x.number.Mul(x.number, y.number)
 		}
 		return c.lengthRange(e, x.number, x.typ, false)
+	case "/", "%", "&", "|", "^", "<<", ">>":
+		if x.number == nil || y.number == nil || !types.IsInteger(x.typ) {
+			return lengthValue{}, &lengthFailure{"CONST.0002", e}
+		}
+		return c.lengthBits(e, x, y)
 	case "&&", "||":
 		if x.typ != bodyBool {
 			return lengthValue{}, &lengthFailure{"CONST.0002", e}
@@ -286,11 +331,56 @@ func (c *bodyChecker) lengthMatch(p syntax.Pattern, v lengthValue) bool {
 		case "int":
 			i, fail := c.lengthInteger(p.Lit, v.typ, p.Neg)
 			return fail == nil && v.number != nil && types.Identical(v.typ, i.typ) && v.number.Cmp(i.number) == 0
+		case "char":
+			return v.typ == types.Typ[types.Char] && v.number.Int64() == int64(lit.Char(p.Lit.Text))
 		}
+	case *syntax.UnitPat:
+		return v.typ == bodyUnit
 	case *syntax.VariantPat:
 		if o, ok := c.use(p.Head).(*VariantObj); ok && v.variant != nil {
 			return o.Variant == v.variant.Variant
 		}
 	}
 	return false
+}
+
+// lengthBits evaluates the division and bit operators on two integers of
+// one type: E18 truncates toward zero and traps on a zero divisor, E20
+// takes a count in [0, width) and E21 operates on the type's width.
+func (c *bodyChecker) lengthBits(e *syntax.BinaryExpr, x, y lengthValue) (lengthValue, *lengthFailure) {
+	n, width := new(big.Int), c.intWidth(x.typ)
+	switch e.Op {
+	case "/", "%":
+		if y.number.Sign() == 0 {
+			return lengthValue{}, &lengthFailure{"CONST.0003", e}
+		}
+		if e.Op == "/" {
+			n.Quo(x.number, y.number)
+		} else {
+			n.Rem(x.number, y.number)
+		}
+	case "&":
+		n.And(x.number, y.number)
+	case "|":
+		n.Or(x.number, y.number)
+	case "^":
+		n.Xor(x.number, y.number)
+	case "<<", ">>":
+		if y.number.Sign() < 0 || y.number.Cmp(big.NewInt(int64(width))) >= 0 {
+			return lengthValue{}, &lengthFailure{"CONST.0003", e}
+		}
+		count := uint(y.number.Uint64())
+		if e.Op == ">>" {
+			n.Rsh(x.number, count)
+			break
+		}
+		// E20: << discards the high bits; the rest is read back in the
+		// type's two's-complement range.
+		modulus := new(big.Int).Lsh(big.NewInt(1), uint(width))
+		n.Lsh(x.number, count).Mod(n, modulus)
+		if types.IsSigned(x.typ) && n.Bit(width-1) == 1 {
+			n.Sub(n, modulus)
+		}
+	}
+	return c.lengthRange(e, n, x.typ, false)
 }

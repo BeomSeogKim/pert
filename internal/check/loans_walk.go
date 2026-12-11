@@ -437,12 +437,18 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 // leaves the loop and continue re-enters through the same head. A range
 // evaluates its integer bounds once, left to right, and lends nothing.
 func (c *loanWalk) forStmt(s *syntax.ForStmt) {
-	_, view := c.info.Types[s.Iter].(*types.View)
 	ranged := s.End != nil && c.typed(s.Iter) && c.typed(s.End)
-	if s.End == nil && !view || s.End != nil && !ranged {
+	if s.End == nil && !iterable(c.info.Types[s.Iter]) || s.End != nil && !ranged {
 		return
 	}
-	iter := c.expr(s.Iter, false)
+	var iter loanSlot
+	if IterBorrows(c.info, s.Iter) {
+		// S14, O18: a bare array binding is lent whole, as by `a[..]`.
+		iter = c.slot()
+		c.index(&syntax.IndexExpr{X: s.Iter, Sp: bodySpan(s.Iter)}, iter, false)
+	} else {
+		iter = c.expr(s.Iter, false)
+	}
 	uses := []loanSlot{iter}
 	if ranged {
 		uses = append(uses, c.expr(s.End, false))

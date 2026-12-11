@@ -57,6 +57,7 @@ type bodyChecker struct {
 	target       targetfile.Descriptor // G10, I19: zero until a target pins the constants
 	trusted      bool                  // the body being checked is @trusted (A11)
 	pendingJoins map[*syntax.CallExpr]bool
+	decl         bool // evaluating a declaration constant (declConst)
 }
 
 var (
@@ -273,8 +274,8 @@ var compoundOps = map[string]bool{
 	"<<": true, ">>": true, "&": true, "^": true, "|": true,
 }
 
-// S14: the milestone iteration forms traverse a view of an array or slice
-// and the half-open range of two bounds of one integer type.
+// S14: iteration traverses an array, a slice or a view of either, and the
+// half-open range of two bounds of one integer type.
 func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	if s.End != nil {
 		return c.rangeFor(s)
@@ -286,13 +287,25 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 		elem = indexElem(t.Seq)
 		if elem == nil {
 			elem = invalid
-			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array or slice view")
+			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array, a slice or a view of one")
 		}
-	case *types.Array, *types.Slice:
-		c.unsupported(s.Sp, "iteration over a bare array or slice")
+	case *types.Slice:
+		elem = t.Elem
+	case *types.Array:
+		// S14, Y23: a bare array is traversed under a shared loan of its
+		// storage, as `a[..]` would lend it. Stage 0 lends only bindings
+		// and constants, and spills only a temporary that copies.
+		switch {
+		case IterBorrows(c.info, s.Iter):
+			elem = t.Elem
+		case c.arrayPlace(s.Iter) || !bodyCopies(t.Elem):
+			c.unsupported(s.Sp, "iteration over a projected array or an array temporary that does not copy")
+		default:
+			elem = t.Elem
+		}
 	default:
 		if iter != invalid && iter != bodyNever {
-			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array or slice view")
+			c.report("TYPE.0022", bodySpan(s.Iter), "iteration requires an array, a slice or a view of one")
 		}
 	}
 	c.setLocal(s.Binding, elem)
@@ -300,6 +313,33 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	c.block(s.Body)
 	c.loops--
 	return iter == bodyNever
+}
+
+// IterBorrows reports whether the source of a `for` loop is a bare array
+// that names a binding or a constant, whose storage the loop lends whole
+// (S14, O18). Any other bare array source is a temporary.
+func IterBorrows(info *Info, e syntax.Expr) bool {
+	if _, ok := info.Types[e].(*types.Array); !ok {
+		return false
+	}
+	path, ok := ungroupOwnership(e).(*syntax.PathExpr)
+	if !ok {
+		return false
+	}
+	switch info.Uses[path.Path.Segs[len(path.Path.Segs)-1]].(type) {
+	case *Local, *Param, *Const:
+		return true
+	}
+	return false
+}
+
+// iterable reports whether t is a source type S14 traverses.
+func iterable(t types.Type) bool {
+	switch t.(type) {
+	case *types.View, *types.Array, *types.Slice:
+		return true
+	}
+	return false
 }
 
 // S14, T2: an unsuffixed bound takes the type of the other bound, and the

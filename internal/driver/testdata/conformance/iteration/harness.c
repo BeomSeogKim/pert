@@ -5,6 +5,8 @@
 
 extern uint32_t p_sum_bytes(const uint8_t *, size_t);
 extern uint32_t p_sum_array(uint32_t);
+extern uint32_t p_sum_bare(uint32_t);
+extern uint8_t p_unit_arm(uint8_t);
 extern uint64_t p_sum_window(size_t, size_t);
 extern int32_t p_sum_range(int32_t, int32_t, int32_t, int32_t);
 extern uint32_t p_count_u8(uint8_t, uint8_t);
@@ -35,6 +37,9 @@ int main(void) {
 	expect("view prefix", p_sum_bytes(bytes, 3), 3);
 	expect("view empty", p_sum_bytes(NULL, 0), 0);
 	expect("array", p_sum_array(4), 10);
+	expect("bare", p_sum_bare(4), 7 + 30 + 1000 + 1000);
+	expect("bare break", p_sum_bare(99), 3 + 30 + 10500 + 1000);
+	expect("unit arm", p_unit_arm(41), 42);
 	expect("window", p_sum_window(1, 4), 1110);
 	expect("window empty", p_sum_window(5, 5), 0);
 	expect("window outside", p_sum_window(2, 6), 99999);
