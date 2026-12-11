@@ -437,8 +437,8 @@ cannot drift from the compiler.
 ## 9. Asking the compiler: `pert query`
 
 `pert query KIND SELECTOR` answers a question about the package from the
-compiler's own facts, in the same record format. Stage 0 answers nine kinds
-(README, "Commands"); the selector is a declaration or module ID.
+compiler's own facts, in the same record format. Stage 0 answers ten kinds
+with rows (README, "Commands"); the selector is a declaration or module ID.
 
 Which cleanups did the compiler put in `combined_checksum`? In an
 unmodified copy of `examples/buffer`:
@@ -480,10 +480,42 @@ id="callback::entry"	data={"unique_sites":2,"unknown_foreign_bodies":1}
 
 One trusted function and one foreign call inside it; the promise written in
 `@trusted(...)` is listed beside the site. [`docs/site-identity.md`](site-identity.md)
-describes these rows. The other kinds are `symbol-at`, `definition`,
-`callers`, `callee-at`, `facts` and `parameter-authority`; the kinds of
-[spec chapter 15](../spec/15-diagnostics-and-queries.md) not listed answer
-`unavailable`.
+describes these rows. The other kinds with rows are `symbol-at`, `definition`,
+`callers`, `callee-at`, `facts` and `parameter-authority`, and `test-ids`,
+which takes no selector and lists the IDs `pert test` accepts. In the
+decoder copy:
+
+```sh
+pert query test-ids | grep ^row | cut -f3
+```
+
+```text
+id="decoder::frame::decodes_payload"
+id="decoder::frame::limit_is_enforced"
+id="decoder::frame::short_header_is_truncated"
+id="decoder::frame::short_payload_is_truncated"
+id="decoder::frame::the_limit_is_inclusive"
+id="decoder::frame::unknown_kind_is_rejected"
+```
+
+Two kinds, `references` and `view-loans`, have no row evidence in stage 0.
+For a declaration that exists they answer with no rows and an incomplete
+collection, and for an unknown ID they answer `absent`:
+
+```sh
+pert query references decoder::frame::decode | grep -E '^(result|row|end)'
+pert query references decoder::frame::nope | grep -E '^(result|row|end)'
+```
+
+```text
+result 1.1 query answered
+end	complete=false	errors=0	reports=0	omitted=0
+result 1.1 query absent
+end	complete=false	errors=0	reports=0	omitted=0
+```
+
+Only `type-at`, `std`, `ir` and `asm` answer `unavailable`. The kinds are
+defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
 
 ## Where to go next
 
