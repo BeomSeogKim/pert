@@ -21,6 +21,12 @@ func (c *bodyChecker) exprInContext(e syntax.Expr, want types.Type, valueRequire
 	if e == nil {
 		return invalid
 	}
+	if c.decl && c.declConstant && c.outsideForm(e) {
+		// T29, T34, D6: a forbidden discriminant form supplies no
+		// operand type. The declaration reports the form itself.
+		c.info.Types[e] = invalid
+		return invalid
+	}
 	t := c.exprType(e, want, valueRequired)
 	c.info.Types[e] = t
 	return t
@@ -328,14 +334,17 @@ func isFloat(t types.Type) bool {
 	return t == types.Typ[types.F32] || t == types.Typ[types.F64]
 }
 
-// T4, T31, E16, E23, E25–E27, S30
+// T4, T31, E16, E23, E25–E27, S30, Q37
 func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	switch e.Op {
 	case "&&", "||":
 		x := c.expect(e.X, bodyBool, "TYPE.0004")
 		c.noteConstantBool(e.X)
-		y := c.expect(e.Y, bodyBool, "TYPE.0004")
+		y := c.exprInContext(e.Y, bodyBool, true)
 		if x == invalid || y == invalid {
+			return invalid
+		}
+		if !c.require(bodyBool, y, bodySpan(e.Y), "TYPE.0001") { // S30, Q3
 			return invalid
 		}
 		if x == bodyNever {
@@ -357,43 +366,99 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	default:
 		return c.unsupported(e.Sp, "binary "+e.Op)
 	}
-	x, y := c.operands(e.X, e.Y, want, e.Op != "==" && e.Op != "!=") // E27
+	x, y := c.binaryOperands(e.X, e.Y, want, e.Op != "==" && e.Op != "!=") // E27
 	if x == invalid || y == invalid {
 		return invalid
 	}
 	if x == bodyNever || y == bodyNever {
 		return bodyNever
 	}
-	_, xView := x.(*types.View)
-	_, yView := y.(*types.View)
-	if xView || yView {
-		c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on a view", e.Op))
+	result := binaryResult(e.Op, x)
+	if result == invalid {
+		c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on %s", e.Op, x))
 		return invalid
 	}
 	if !types.Identical(x, y) {
 		c.report("TYPE.0001", bodySpan(e.Y), fmt.Sprintf("expected %s, found %s", x, y))
 		return invalid
 	}
-	switch e.Op {
+	if e.Op == "==" || e.Op == "!=" {
+		c.comparedResults(e.X, e.Y)
+	}
+	return result
+}
+
+// Q37: test operator admissibility on the established left type before
+// comparing operand types. The same domain applies to compound assignment.
+func binaryResult(op string, left types.Type) types.Type {
+	switch op {
 	case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
-		if types.IsInteger(x) {
-			return x
+		if types.IsInteger(left) || isFloat(left) && strings.Contains("+-*/", op) {
+			return left // E16, E20, E21, E23
 		}
-		if isFloat(x) && strings.Contains("+-*/", e.Op) {
-			return x // E23
+	case "&&", "||":
+		if left == bodyBool {
+			return bodyBool // S30
 		}
 	case "==", "!=":
-		if bodyEquality(x, make(map[*types.TypeName]bool)) {
-			c.comparedResults(e.X, e.Y)
-			return bodyBool
+		if bodyEquality(left, make(map[*types.TypeName]bool)) {
+			return bodyBool // E25, E26
 		}
-	default:
-		if types.IsInteger(x) || isFloat(x) || x == types.Typ[types.Char] {
-			return bodyBool
+	case "<", "<=", ">", ">=":
+		if types.IsInteger(left) || isFloat(left) || left == types.Typ[types.Char] {
+			return bodyBool // E25
 		}
 	}
-	c.report("TYPE.0004", e.Sp, fmt.Sprintf("operator %s is undefined on %s", e.Op, x))
 	return invalid
+}
+
+// T2, T4, T31, Q37: the other operand and the enclosing context supply
+// types for expressions that need one, including unsuffixed literals.
+func (c *bodyChecker) binaryOperands(x, y syntax.Expr, want types.Type, valueRequired bool) (types.Type, types.Type) {
+	left, right := c.hint(x), c.hint(y)
+	if left == nil {
+		left = want
+		if left == nil {
+			left = right
+		}
+	}
+	if left == nil && c.needsLiteralContext(x) && !c.needsLiteralContext(y) {
+		b := c.binaryOperand(y, right, valueRequired)
+		if b != bodyNever {
+			left = b
+		}
+		return c.binaryOperand(x, left, valueRequired), b
+	}
+	a := c.binaryOperand(x, left, valueRequired)
+	if right == nil {
+		right = left
+		if a != bodyNever {
+			right = a
+		}
+	}
+	return a, c.binaryOperand(y, right, valueRequired)
+}
+
+func (c *bodyChecker) binaryOperand(e syntax.Expr, want types.Type, valueRequired bool) types.Type {
+	if _, arrayContext := want.(*types.Array); arrayContext && c.hint(e) == nil && c.arrayOperandHasType(e) {
+		// T31, Q37: a repeated array can determine its own type while
+		// checking its length. Compare the complete operand types.
+		want = nil
+	}
+	return c.exprInContext(e, want, valueRequired)
+}
+
+func (c *bodyChecker) arrayOperandHasType(e syntax.Expr) bool {
+	a, ok := ungroupOwnership(e).(*syntax.ArrayExpr)
+	if !ok {
+		return false
+	}
+	for _, elem := range a.Elems {
+		if c.hint(elem) != nil || c.arrayOperandHasType(elem) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *bodyChecker) operands(x, y syntax.Expr, want types.Type, valueRequired bool) (types.Type, types.Type) {

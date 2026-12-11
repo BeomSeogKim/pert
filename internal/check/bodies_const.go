@@ -50,8 +50,9 @@ func (v lengthValue) arrayLen() (uint64, bool) {
 }
 
 type lengthFailure struct {
-	code string
-	expr syntax.Expr
+	code    string
+	expr    syntax.Expr
+	message string // A failure that can state its typing premise (Q37).
 	// outside marks a form that T29 excludes from every constant
 	// expression, as against a T29 form the stage-0 evaluator lacks.
 	outside bool
@@ -68,6 +69,9 @@ type lengthFailure struct {
 // elsewhere reports a failure that another diagnostic already covers: a
 // form outside constant expressions (T34) or a failed typing premise (D6).
 func (f *lengthFailure) elsewhere() bool { return f.outside || f.premise }
+
+// binaryTyping reports a failed operator premise under Q37.
+func (f *lengthFailure) binaryTyping() bool { return f.code == "TYPE.0001" || f.code == "TYPE.0004" }
 
 // gapMessage is the TOOL.0015 text at a form that stage 0 cannot evaluate.
 const gapMessage = "constant evaluation of this form not supported in stage 0"
@@ -764,6 +768,10 @@ func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 	switch {
 	case fail.elsewhere():
 		return false
+	case fail.binaryTyping():
+		// D6, Q37: a binary typing failure in a named constant is
+		// reported at that constant's declaration by Bodies.
+		return within(fail.expr, e)
 	case fail.code == "CONST.0003":
 		return ownConstFailure(fail, e)
 	case fail.code == "CONST.0001":
@@ -866,6 +874,9 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 	if fail != nil {
 		return x, fail
 	}
+	if binaryResult(e.Op, x.typ) == invalid {
+		return lengthValue{}, &lengthFailure{code: "TYPE.0004", expr: e, message: fmt.Sprintf("operator %s is undefined on %s", e.Op, x.typ)}
+	}
 	if x.typ == bodyBool && (e.Op == "&&" && !x.boolean || e.Op == "||" && x.boolean) {
 		return x, nil
 	}
@@ -874,7 +885,9 @@ func (c *bodyChecker) evalLengthBinary(e *syntax.BinaryExpr, want types.Type, ac
 		return y, fail
 	}
 	if !types.Identical(x.typ, y.typ) {
-		return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e}
+		// Q37: an operator admitted by the left type requires that type
+		// on the right. Do not evaluate the mismatched binary operation.
+		return lengthValue{}, &lengthFailure{code: "TYPE.0001", expr: e.Y, message: fmt.Sprintf("expected %s, found %s", x.typ, y.typ)}
 	}
 	var result bool
 	switch e.Op {

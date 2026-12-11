@@ -136,7 +136,7 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 // expression, typed and checked for coverage as a constant initializer
 // is. DeclTypes evaluated the selected arms only; check every arm of a
 // length that evaluated, so that a failed one is reported once. Enum
-// discriminants are left to the T21 vote.
+// discriminants are checked separately during declaration elaboration.
 func (c *bodyChecker) requiredLengths() {
 	var lengths []*syntax.ArrayType
 	for t, typ := range c.info.TypeOf {
@@ -298,7 +298,7 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		c.returnValue(s.Value, s.Sp)
 		return true
 	case *syntax.DiscardStmt:
-		t := c.expr(s.Value, nil)
+		t := c.exprInContext(s.Value, nil, true) // S28, S40, O40
 		if _, ok := t.(*types.Result); ok {
 			c.report("RESULT.0001", bodySpan(s.Value), "a Result cannot be discarded")
 		}
@@ -390,7 +390,7 @@ func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
 		c.expr(s.Value, nil)
 		return false
 	}
-	if !types.IsInteger(t) && !(isFloat(t) && strings.Contains("+-*/", op)) {
+	if binaryResult(op, t) == invalid {
 		c.expr(s.Value, t)
 		c.report("TYPE.0004", s.Sp, fmt.Sprintf("operator %s is undefined on %s", s.Op, t))
 		return false

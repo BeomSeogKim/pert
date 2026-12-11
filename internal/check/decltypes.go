@@ -290,7 +290,7 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	if fail == nil {
 		return value.number.Uint64(), true
 	}
-	if fail.code == "CONST.0002" && !fail.outside {
+	if fail.code == "CONST.0002" && !fail.outside || fail.binaryTyping() {
 		// D6: Bodies types the length first; a type error there is the
 		// cause, and this failure is reported only without one.
 		if c.info.failedLengths == nil {
@@ -314,6 +314,8 @@ func (c *typeChecker) reportDeclConst(fail *lengthFailure, e syntax.Expr, messag
 		sp = bodySpan(e)
 	}
 	switch _, literal := fail.expr.(*syntax.Lit); {
+	case fail.message != "":
+		message = fail.message
 	case fail.gap:
 		message = gapMessage
 	case fail.code == UnsupportedCode:
@@ -537,8 +539,11 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 			value = new(big.Int).Neg(value)
 		}
 	} else {
-		// T21, T36: explicit discriminants still use the target-neutral
-		// pass until they receive the full required-expression typing.
+		// T21, T36: evaluate explicit discriminants in the target-neutral pass.
+		if !c.discriminantOperators(variant.Discr, types.ByName[backing]) {
+			c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
+			return
+		}
 		v, fail := c.declConst(variant.Discr, types.ByName[backing], targetfile.Descriptor{})
 		if fail != nil && fail.premise {
 			c.reportArity(fail.expr) // S26, B4, D6 (T157)
@@ -562,6 +567,47 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))
 	}
 	seen[key] = true
+}
+
+// Q37, T36: type binary operators in a required enum discriminant with
+// ordinary contextual typing, including arms that evaluation skips (T34).
+func (c *typeChecker) discriminantOperators(e syntax.Expr, backing types.Type) bool {
+	hasBinary := false
+	var references []Object
+	walkConstExpr(e, func(e syntax.Expr) bool {
+		if _, ok := e.(*syntax.BinaryExpr); ok {
+			hasBinary = true
+		}
+		if path, ok := e.(*syntax.PathExpr); ok {
+			references = append(references, c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]])
+		}
+		return !c.outsideForm(e)
+	})
+	if !hasBinary {
+		return true
+	}
+	// Discriminants are typed during declaration elaboration, so the
+	// declarations of their operands can still be ahead of this enum.
+	seen := make(map[*types.TypeName]bool)
+	for _, reference := range references {
+		switch o := reference.(type) {
+		case *Const:
+			c.prepareLayout(c.constType(o), seen)
+		case *TypeObj:
+			if o.Named != nil {
+				c.prepareLayout(o.Named, seen)
+			}
+		case *VariantObj:
+			c.prepareLayout(&types.Named{Obj: o.Enum}, seen)
+		}
+	}
+	if c.info.Types == nil {
+		c.info.Types = make(map[syntax.Expr]types.Type)
+	}
+	b := &bodyChecker{typeChecker: c, ptrBits: 64, decl: true, declConstant: true}
+	start := len(c.diagnostics[c.mod])
+	result := b.expect(e, backing, "TYPE.0001")
+	return result != invalid && len(c.diagnostics[c.mod]) == start
 }
 
 // O39: a write parameter of a Pert source function declaration or of a

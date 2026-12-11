@@ -8,14 +8,10 @@
 # cleanup/temporary
 # cleanup/temporary-view
 # probes, constants
-TestOwnershipOracleTwo/probe/r07/k1/k08_const_checked wrong-diagnostic
 # probes, loans
-TestOwnershipOracleTwo/probe/r09/c8/i06_replace_root_inside_loop wrong-diagnostic
-TestOwnershipOracleTwo/probe/r10/c12/t04_temp_iter_result_fenced wrong-diagnostic
 # probes, mixed-arms
 # probes, other
 # probes, results
 # probes, split
-TestOwnershipOracleTwo/probe/r13/c42/o05 rejects-valid
 # probes, threads
 # probes, views

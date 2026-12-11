@@ -481,7 +481,7 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 	}
 }
 
-// S14: keep the iteration view through each next-element access and
+// S14: keep the traversal loan through each next-element access and
 // every loop exit. Break leaves the loop and continue re-enters through
 // the same head. A range evaluates its integer bounds once, left to
 // right, and lends nothing.
@@ -495,11 +495,10 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	var iter loanSlot
 	switch c.info.Types[s.Iter].(type) {
 	case *types.Slice, *types.Array:
-		// S14, O18, O36: a slice or a bare array is lent whole, as by
-		// `a[..]`; a conditional selecting a stored array lends the
-		// place it selects, and a temporary array lends nothing.
+		// S14, O36: traverse the selected storage directly. A temporary
+		// array does not borrow any existing place.
 		iter = c.slot()
-		c.index(&syntax.IndexExpr{X: s.Iter, Sp: bodySpan(s.Iter)}, iter, false)
+		c.wholeSequence(s.Iter, bodySpan(s.Iter), iter, loanTraversal, false)
 	default:
 		iter = c.expr(s.Iter, false)
 	}

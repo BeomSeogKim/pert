@@ -1,2 +1,2 @@
-// want: LOAN.0001
+// want: LOAN.0010
 fn f() { var a = [1u8, 2u8]; for x in a { a[0usize] = x; } }

@@ -1,4 +1,4 @@
-// want: LOAN.0001
+// want: LOAN.0010
 struct Cell { a: [u8; 2] }
 struct S { cells: [Cell; 2], n: u8 }
 struct G { s: S }

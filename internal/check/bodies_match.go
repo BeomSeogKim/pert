@@ -9,6 +9,7 @@ import (
 )
 
 // S12, S16, S17: type the patterns before checking the arm bindings.
+// S40, F1: a named subject is inspected as a place.
 func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	subject := c.expr(e.Subject, nil)
 	c.noteConstantBool(e.Subject)
@@ -30,7 +31,7 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 }
 
 func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type, valueRequired bool) types.Type {
-	subject := c.expr(e.Subject, nil)
+	subject := c.expr(e.Subject, nil) // S40, F1
 	c.noteConstantBool(e.Subject)
 	c.noteConstantKey(e.Subject)
 	p := newBodyPatterns(subject)

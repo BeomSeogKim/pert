@@ -108,9 +108,9 @@ func TestIterationOwnershipAndLoans(t *testing.T) {
 		loans     []string
 	}{
 		{"write under a bare array loop", "fn w(x: write u8) { x = 1; } fn f() { var a: [u8; 2] = [0; 2]; for x in a { _ = x; w(write a[0]); } }",
-			nil, []string{"LOAN.0001"}},
+			nil, []string{"LOAN.0010"}},
 		{"move of a bare array in its loop", "fn f(a: [u8; 1]) { for x in a { _ = x; _ = move(a); } }",
-			[]string{"OWN.0003"}, []string{"LOAN.0007"}},
+			[]string{"OWN.0003"}, []string{"LOAN.0010"}},
 		{"write after a bare array loop", "fn w(x: write u8) { x = 1; } fn f() { var a: [u8; 2] = [0; 2]; for x in a { _ = x; } w(write a[0]); }",
 			nil, nil},
 		{"move in a range loop", "fn f(x: [u8; 1], n: usize) { for i in 0..n { _ = i; _ = move(x); } }",

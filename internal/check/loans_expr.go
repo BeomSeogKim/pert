@@ -287,6 +287,10 @@ func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 }
 
 func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
+	if e.Index == nil {
+		c.wholeSequence(e.X, e.Sp, out, loanView, placeOnly)
+		return
+	}
 	base := c.expr(e.X, true)
 	c.expr(e.Index, false)
 	places := func(in loanState) loanRefs { return loanBacking(in[base]) }
@@ -294,40 +298,64 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 	if !placeOnly {
 		event.places = places
 	}
-	if e.Index == nil {
-		event.value = func(in loanState) loanRefs {
-			refs := loanRetag(places(in), loanView)
-			maps.Copy(refs, loanWrap(in[base], "@"))
-			return refs
+	part := loanIndexPart(e.Index)
+	var rootSlot loanSlot = -1
+	if root := c.splitRoot(e.X); root != nil {
+		// O15, O20: an element of a split half is an element of the
+		// array split, at an index the half does not fix.
+		rootSlot = c.objectSlot(root)
+		event.uses = append(event.uses, rootSlot)
+	}
+	event.value = func(in loanState) loanRefs {
+		refs := loanProject(in[base], part)
+		if rootSlot >= 0 {
+			maps.Copy(refs, loanProject(in[rootSlot], "*"))
 		}
-	} else {
-		part := loanIndexPart(e.Index)
-		var rootSlot loanSlot = -1
-		if root := c.splitRoot(e.X); root != nil {
-			// O15, O20: an element of a split half is an element of the
-			// array split, at an index the half does not fix.
-			rootSlot = c.objectSlot(root)
-			event.uses = append(event.uses, rootSlot)
+		if _, view := c.info.Types[e.X].(*types.View); view {
+			refs = loanViewElement(in[base], part, c.info.Types[e])
 		}
-		event.value = func(in loanState) loanRefs {
-			refs := loanProject(in[base], part)
-			if rootSlot >= 0 {
-				maps.Copy(refs, loanProject(in[rootSlot], "*"))
+		for ref := range places(in) {
+			if ref.kind == loanView {
+				ref.kind = loanViewPlace
 			}
-			if _, view := c.info.Types[e.X].(*types.View); view {
-				refs = loanViewElement(in[base], part, c.info.Types[e])
-			}
-			for ref := range places(in) {
-				if ref.kind == loanView {
-					ref.kind = loanBorrowed
+			refs[ref] = struct{}{}
+		}
+		if _, temp := in[base][loanRef{kind: loanTemporary}]; temp {
+			refs[loanRef{kind: loanTemporary}] = struct{}{}
+		}
+		return refs
+	}
+	c.emit(event)
+}
+
+// O18, S14: a whole-sequence view and a direct traversal both track
+// the sequence's backing place and the views its elements contain.
+func (c *loanWalk) wholeSequence(x syntax.Expr, at source.Span, out loanSlot, kind loanKind, placeOnly bool) {
+	base := c.expr(x, true)
+	places := func(in loanState) loanRefs { return loanBacking(in[base]) }
+	event := loanEvent{at: at, uses: []loanSlot{base}, def: out, access: loanShared}
+	if !placeOnly {
+		event.places = places
+	}
+	event.value = func(in loanState) loanRefs {
+		refs := make(loanRefs)
+		for ref := range places(in) {
+			backing := kind
+			if kind == loanTraversal {
+				// O12, O13, O21: traversing through a loan keeps that
+				// loan alive; an explicit view retains its own trigger.
+				switch ref.kind {
+				case loanView, loanViewPlace:
+					backing = loanView
+				case loanBorrowed, loanBinder, loanSplit:
+					backing = loanTraversalReborrow
 				}
-				refs[ref] = struct{}{}
 			}
-			if _, temp := in[base][loanRef{kind: loanTemporary}]; temp {
-				refs[loanRef{kind: loanTemporary}] = struct{}{}
-			}
-			return refs
+			ref.kind = backing
+			refs[ref] = struct{}{}
 		}
+		maps.Copy(refs, loanWrap(in[base], "@"))
+		return refs
 	}
 	c.emit(event)
 }

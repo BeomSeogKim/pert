@@ -71,10 +71,13 @@ const (
 	loanStorage   loanKind = iota // a place, without an active loan
 	loanTemporary                 // a fresh value, borrowable for a full expression
 	loanBorrowed                  // a read/write parameter's place
+	loanViewPlace                 // an element place reached through a view
 	loanBinder                    // a shared match or iteration binding
 	loanView
 	loanPointer // A30: carries provenance without a loan
 	loanShared
+	loanTraversal         // S14: a shared loan of a directly traversed array or slice
+	loanTraversalReborrow // S14: shared traversal through an existing loan
 	loanExclusive
 	loanReserved // I6: compatible with reads
 	loanSplit    // O15: an exclusive split binding, which may be reborrowed
@@ -253,7 +256,7 @@ func loanUse(live loanLive, slot loanSlot, at source.Span) {
 func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	if e.escape != 0 {
 		for ref := range in[e.escape] {
-			if ref.kind == loanBinder || ref.kind == loanBorrowed || ref.kind == loanSplit {
+			if ref.kind == loanBinder || ref.kind == loanBorrowed || ref.kind == loanViewPlace || ref.kind == loanSplit {
 				c.report("LOAN.0004", e.at, "a loan cannot be stored, returned, or passed by value", source.Span{})
 				break
 			}
@@ -293,7 +296,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	for slot, refs := range in {
 		for ref := range refs {
 			switch ref.kind {
-			case loanView, loanBinder, loanShared, loanExclusive, loanReserved, loanSplit, loanThreadRead, loanThreadWrite, loanThreadView:
+			case loanView, loanBinder, loanShared, loanTraversal, loanTraversalReborrow, loanExclusive, loanReserved, loanSplit, loanThreadRead, loanThreadWrite, loanThreadView:
 			default:
 				continue
 			}
@@ -303,10 +306,10 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				record(2, "LOAN.0009", ref.root, live[slot]) // Q33: below LOAN.0007
 				continue
 			}
-			if e.kill != nil && ref.root == e.kill && (ref.kind == loanThreadRead || ref.kind == loanThreadWrite) {
-				// H4, H9, O13, Q2, Q4 (T162, VOTE10 2): a worker's own
-				// loan of the binding is no view or derived loan; moving
-				// or replacing the binding is an incompatible access.
+			if e.kill != nil && ref.root == e.kill && (ref.kind == loanTraversal || ref.kind == loanThreadRead || ref.kind == loanThreadWrite) {
+				// S14, H4, H9, O13, Q2, Q4 (VOTE10 2, VOTE11 3): a direct
+				// loan conflicts with moves and replacements as with other
+				// exclusive accesses. A view or reborrow takes precedence.
 				record(5, "LOAN.0010", ref.root, live[slot])
 				continue
 			}
@@ -492,7 +495,7 @@ func loanProject(refs loanRefs, part string) loanRefs {
 func loanPlace(refs loanRefs) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		if ref.kind == loanStorage || ref.kind == loanBorrowed || ref.kind == loanBinder || ref.kind == loanSplit {
+		if ref.kind == loanStorage || ref.kind == loanBorrowed || ref.kind == loanViewPlace || ref.kind == loanBinder || ref.kind == loanSplit {
 			out[ref] = struct{}{}
 		}
 	}
@@ -502,7 +505,7 @@ func loanPlace(refs loanRefs) loanRefs {
 func loanBacking(refs loanRefs) loanRefs {
 	out := make(loanRefs)
 	for ref := range refs {
-		if ref.kind == loanView && ref.path == "" {
+		if (ref.kind == loanView || ref.kind == loanTraversal || ref.kind == loanTraversalReborrow) && ref.path == "" {
 			out[ref] = struct{}{}
 		}
 	}

@@ -1,4 +1,4 @@
-// want: LOAN.0001
+// want: LOAN.0010
 struct P { x: u8 }
 fn sink(p: P) { _ = p.x; }
 fn see(p: read P) { _ = p.x; }
