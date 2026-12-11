@@ -70,7 +70,7 @@ func init() {
 		{"SYN.0006", "error", "M", "The assignment destination or write operand is not a storage place.", []string{"S18", "Y13", "Y23"}},
 		{"SYN.0007", "error", "M", "A comma is used in an empty list or to turn a parenthesized expression into a tuple.", []string{"S34"}},
 		{"SYN.0008", "error", "M", "A scoped split or spawn lacks its prescribed bindings or blocks, or is used as a value.", []string{"S35", "K18"}},
-		{"SYN.0009", "error", "M", "The operand of explicit move is not a place.", []string{"O4", "K11"}},
+		{"SYN.0009", "error", "M", "The operand of explicit move lacks place syntax or fails the move storage requirement.", []string{"O4", "O38", "K11"}},
 		{"NAME.0001", "error", "M", "A name or qualified member has no binding in this scope.", []string{"S21", "S24", "S26", "B3"}},
 		{"NAME.0002", "error", "M", "A cross-module use lacks a direct import required by S21 in the plan being checked, or uses a test-only import outside the functions that X26 permits.", []string{"S21", "X26"}},
 		{"NAME.0003", "error", "M", "A declaration, variant or struct field is inaccessible at this use.", []string{"S22"}},
