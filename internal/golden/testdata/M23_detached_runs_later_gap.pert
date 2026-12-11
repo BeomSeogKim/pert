@@ -1,0 +1,9 @@
+fn first() {}
+
+fn left() {}
+
+/// a
+
+/// b
+
+fn right() {}

@@ -163,7 +163,16 @@ func (p *layout) render() []byte {
 		if t.Kind == lex.EOF {
 			break
 		}
-		out.start(p.indent[i])
+		if g := p.gaps[i]; len(g.comments) != 0 && g.lines == 0 && g.group < 0 && !(t.pair >= 0 && t.pair < i) {
+			// M24: no syntax break is available at a fixed gap, so only a
+			// comment moved the token here; it takes the indentation of its
+			// enclosing statement or declaration within the innermost
+			// delimiter pair (M21's level), not continuation indentation.
+			// A closer keeps the level of its opener's line (M3).
+			out.start(p.delimiterLevel(i))
+		} else {
+			out.start(p.indent[i])
+		}
 		sort.SliceStable(starts[i], func(a, b int) bool {
 			return p.groups[starts[i][a]].end > p.groups[starts[i][b]].end
 		})

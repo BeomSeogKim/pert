@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -233,6 +234,50 @@ func TestCmpDotted(t *testing.T) {
 	}{{"13", "13.0", 0}, {"13.0.0.1", "13", 1}, {"5.4", "5.15", -1}, {"05.015", "5.15", 0}, {"9", "10", -1}} {
 		if got := CompareVersions(c.a, c.b); got != c.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// J14: the margin is the binary64 rounding of the decimal value, which must
+// be finite and greater than zero; int is digits only (chapter 11 Notation),
+// so an integral value spelled with a fraction or an exponent is PLAN.0005.
+func TestNumberTokens(t *testing.T) {
+	d := "sha256:" + strings.Repeat("a", 64)
+	bench := func(field string) string {
+		return `{` + base + `,` + tgt + `,"benchmarks":[{"id":"b","function":"app::f","fixture":"x","fixture_digest":"` + d +
+			`","checksum":"0","unit":"u","units":1` + field + `}]}`
+	}
+	cases := []struct{ name, src, want string }{
+		{"margin least subnormal", bench(`,"margin":5e-324`), ""},
+		{"margin exponent", bench(`,"margin":1e-3`), ""},
+		{"margin rounds to zero", bench(`,"margin":1e-999`), "PLAN.0005"},
+		{"margin rounds to infinity", bench(`,"margin":1e999`), "PLAN.0005"},
+	}
+	ints := map[string]func(string) string{
+		"units":        func(v string) string { return strings.Replace(bench(``), `"units":1`, `"units":`+v, 1) },
+		"warmup":       func(v string) string { return bench(`,"warmup":` + v) },
+		"samples":      func(v string) string { return bench(`,"samples":` + v) },
+		"batch":        func(v string) string { return bench(`,"batch":` + v) },
+		"max_parallel": func(v string) string { return `{` + base + `,` + tgt + `,"tests":{"max_parallel":` + v + `}}` },
+		"deadline_ms":  func(v string) string { return `{` + base + `,` + tgt + `,"tests":{"deadline_ms":` + v + `}}` },
+		"deadlines":    func(v string) string { return `{` + base + `,` + tgt + `,"tests":{"deadlines":{"a":` + v + `}}}` },
+	}
+	if p, ds := parse(bench(`,"margin":5e-324`)); len(ds) != 0 || *p.Benchmarks[0].Margin != math.SmallestNonzeroFloat64 {
+		t.Errorf("margin 5e-324: %v %v", p.Benchmarks[0].Margin, ds)
+	}
+	for field, src := range ints {
+		for v, want := range map[string]string{
+			"1": "", "1000": "", "2147483647": "",
+			"1.0": "PLAN.0005", "1e3": "PLAN.0005", "1E3": "PLAN.0005", "1000e0": "PLAN.0005",
+			"0": "PLAN.0005", "-1": "PLAN.0005", "2147483648": "PLAN.0005",
+		} {
+			cases = append(cases, struct{ name, src, want string }{field + " " + v, src(v), want})
+		}
+	}
+	for _, c := range cases {
+		_, ds := parse(c.src)
+		if got := codes(ds); got != c.want {
+			t.Errorf("%s: %s\n got  %s\n want %s", c.name, c.src, got, c.want)
 		}
 	}
 }

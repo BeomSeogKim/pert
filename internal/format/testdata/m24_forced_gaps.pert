@@ -7,4 +7,16 @@ b;
 
 f( // keep this line and break before the closer
 );
+let y = a + // operator group
+b;
+g(a + // inside a broken list
+b, 2);
 }
+
+struct S {
+x: // field type
+i32,
+}
+
+fn r() -> // result
+i32 {}

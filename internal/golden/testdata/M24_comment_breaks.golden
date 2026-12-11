@@ -8,5 +8,5 @@ fn f() {
     );
     let x = a
         + // forces the operator sequence to break
-        b;
+    b;
 }

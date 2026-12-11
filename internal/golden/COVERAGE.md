@@ -31,7 +31,7 @@ parse is also checked to be refused by `fmt` (S5).
 | Y12 | covered | Y12_statement_heads |
 | Y13 | covered | Y13_assignment_places, Y13_reject_call_destination, Y13_reject_literal_destination |
 | Y14 | n/a | Binding names, types, modes and payload counts are compared by the checker. |
-| Y15 | n/a | The restriction of a shared arm and coverage are checker rules; the parser accepts any alternative (Y15_literal_alternatives, under `patterns`). |
+| Y15 | n/a | The parser accepts any alternative (Y15_literal_alternatives, under `patterns`); `TYPE.0026` for a non-variant alternative, coverage and payload bindings are checker rules, tested in `internal/check`. |
 | Y16 | covered | Y16_left_fold, Y16_parenthesized_comparisons, Y16_reject_chained_comparison, Y16_reject_chained_equality |
 | Y17 | covered | S36_type_closers, S36_reject_shift_closer |
 | B4 | covered | Y18_typed_calls, Y18_reject_qualified_type_arguments |
@@ -65,7 +65,7 @@ parse is also checked to be refused by `fmt` (S5).
 | M20 | covered | M20_no_implicit_break |
 | M21 | covered | M21_comments |
 | M22 | covered | M22_erased_comma_comments |
-| M23 | covered | M23_documentation, M23_blank_before_first_declaration, M23_blank_lines_between_detached_runs, M23_detached_before_attached, M23_detached_runs_never_merge |
+| M23 | covered | M23_documentation, M23_blank_before_first_declaration, M23_blank_lines_between_detached_runs, M23_detached_before_attached, M23_detached_runs_never_merge, M23_detached_runs_later_gap |
 | M24 | covered | M24_comment_breaks, M24_forced_by_comment |
 | M25 | n/a | Withdrawn; its successor is M30. |
 | M26 | covered | M26_malformed_marker |

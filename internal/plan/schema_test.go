@@ -568,6 +568,8 @@ func TestSchemaLeavesToToolchain(t *testing.T) {
 		{lock, lockSubject, "J1 repeated key", strings.Replace(minLock, `"targets":{}`, `"targets":{},"targets":{}`, 1)},
 		{plan, planSubject, "int with a fraction", ok + `,"tests":{"max_parallel":1.0}}`},
 		{plan, planSubject, "int with an exponent", ok + `,"tests":{"deadline_ms":1e3}}`},
+		{plan, planSubject, "J14 margin rounding to zero", ok + `,"benchmarks":[` + strings.Replace(bench, `}`, `,"margin":1e-999}`, 1) + `]}`},
+		{plan, planSubject, "J14 margin rounding to infinity", ok + `,"benchmarks":[` + strings.Replace(bench, `}`, `,"margin":1e999}`, 1) + `]}`},
 		{plan, planSubject, "G4 repeated target", `{` + base + `,"targets":[{"id":"aarch64-apple-darwin"},{"id":"aarch64-apple-darwin"}]}`},
 		{plan, planSubject, "J6 repeated product name", ok + `,"products":[{"kind":"executable","name":"a","entry":"app"},{"kind":"static_library","name":"a","entry":"app::b"}]}`},
 		{plan, planSubject, "J21 repeated compile fixture", ok + `,"compile_fixtures":[{"path":"a"},{"path":"a","spanless":[]}]}`},

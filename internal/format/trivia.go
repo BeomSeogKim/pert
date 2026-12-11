@@ -102,7 +102,16 @@ func (g *gap) separateFirst(targetLine int) {
 	}
 }
 
+// M23 at every later gap: keep an empty line of the source between two
+// detached `///` runs as exactly one empty line, then keep the line that
+// stops the last detached run from documenting the target.
 func (g *gap) separateDocs(targetLine int) {
+	for i := 1; i < len(g.comments); i++ {
+		prev, c := g.comments[i-1], &g.comments[i]
+		if !c.inline && prev.doc && c.doc && prev.line+1 < c.line {
+			c.before = max(2, c.before)
+		}
+	}
 	i := len(g.comments) - 1
 	last := g.comments[i]
 	if last.inline || !strings.HasPrefix(last.text, "///") {
@@ -186,6 +195,15 @@ func validMarker(text string) bool {
 	return true
 }
 
+// M21, M24: indentation is relative to the enclosing delimiter's closer,
+// even when the next token has continuation indentation.
+func (p *layout) delimiterLevel(at int) int {
+	if open := p.tokens[at].inside; open >= 0 {
+		return p.indent[p.tokens[open].pair] + 1
+	}
+	return 0
+}
+
 func (p *layout) renderGap(out *output, at int) {
 	g := p.gaps[at]
 	if len(g.comments) == 0 {
@@ -197,12 +215,7 @@ func (p *layout) renderGap(out *output, at int) {
 		return
 	}
 
-	// M21, M24: indentation is relative to the enclosing delimiter's
-	// closer, even when the next token has continuation indentation.
-	level := 0
-	if open := p.tokens[at].inside; open >= 0 {
-		level = p.indent[p.tokens[open].pair] + 1
-	}
+	level := p.delimiterLevel(at)
 	blankPending := g.lines == 2
 	for _, c := range g.comments {
 		if c.inline {

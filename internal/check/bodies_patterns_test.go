@@ -42,3 +42,33 @@ func TestBodiesWrongPatternHead(t *testing.T) {
 		}
 	}
 }
+
+// Y15, S17, G9: a non-variant alternative of a shared arm is TYPE.0026 on
+// every target; a shared arm of variants passes Y15 and is still TOOL.0015
+// in stage 0, never TYPE.0026.
+func TestBodiesSharedArmAlternatives(t *testing.T) {
+	const decls = "enum Tag { A, B, C } "
+	cases := []struct {
+		fn   string
+		want []string
+	}{
+		{"fn f(x: u8) { match x { 1 | 2 => {}, _ => {} } }", []string{"TYPE.0026", "TYPE.0026"}},
+		{"fn f(x: u8) -> u8 { return match x { 1 | 2 => 0, _ => 1 }; }", []string{"TYPE.0026", "TYPE.0026"}},
+		{"fn f(x: bool) { match x { true | _ => {} } }", []string{"TYPE.0026", "TYPE.0026"}},
+		{"fn f(t: Tag) { match t { Tag::A | _ => {}, Tag::B => {}, Tag::C => {} } }", []string{"TYPE.0026"}},
+		{"fn f(t: Tag) { match t { Tag::A | Tag::B => {}, Tag::C => {} } }", []string{"TOOL.0015"}},
+	}
+	targets := []string{macTarget, linuxTarget, "x86_64-pc-windows-msvc"}
+	for _, tc := range cases {
+		prog, ds, _ := targetProgram(t, decls+tc.fn, targets...)
+		for _, target := range targets {
+			var want []string
+			for _, code := range tc.want {
+				want = append(want, code+"@"+target)
+			}
+			if got := occurrenceCodes(prog.TargetFindings(ds, target)); !slices.Equal(got, want) {
+				t.Errorf("%s on %s: %v, want %v", tc.fn, target, got, want)
+			}
+		}
+	}
+}

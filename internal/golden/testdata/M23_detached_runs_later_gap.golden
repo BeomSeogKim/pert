@@ -1,0 +1,14 @@
+== tree
+(FnDecl Name=first Body=(Block))
+(FnDecl Name=left Body=(Block))
+(FnDecl Name=right Body=(Block))
+== fmt
+fn first() {}
+
+fn left() {}
+
+/// a
+
+/// b
+
+fn right() {}

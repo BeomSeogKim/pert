@@ -71,7 +71,27 @@ func (p *bodyPatterns) isEnum() bool {
 
 func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, sp source.Span, last bool) {
 	if len(pats) != 1 {
-		c.unsupported(sp, "shared match arm")
+		// Y15, S17: every alternative of a shared arm is a variant pattern.
+		// A shared arm of variants (Y14) is not supported in stage 0.
+		variants := true
+		for _, pat := range pats {
+			var at source.Span
+			switch pat := pat.(type) {
+			case *syntax.VariantPat:
+				continue
+			case *syntax.WildPat:
+				at = pat.Sp
+			case *syntax.LitPat:
+				at = pat.Sp
+			case *syntax.UnitPat:
+				at = pat.Sp
+			}
+			c.report("TYPE.0026", at, "shared-arm alternative is not a variant pattern")
+			variants = false
+		}
+		if variants {
+			c.unsupported(sp, "shared match arm")
+		}
 		p.bad = true
 		for _, pat := range pats {
 			if v, ok := pat.(*syntax.VariantPat); ok {

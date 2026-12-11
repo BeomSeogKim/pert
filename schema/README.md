@@ -24,7 +24,7 @@ checks and the file does not.
   `x86_64-unknown-linux-gnu` (J7).
 - No repeated entry in `bindings`, `policy`, `tests.inputs` (J3) or a
   target's `features` (J8).
-- A `margin` greater than zero (J14).
+- A `margin` whose decoded value is greater than zero (J14).
 
 ## What the files leave to the toolchain
 
@@ -35,8 +35,13 @@ them.
 - J1: the encoding of the document (UTF-8, no byte-order mark) and a key
   repeated in one object; a JSON Schema validator sees the decoded value, in
   which a repeated key has already been dropped.
-- The written form of an `int`: the loader accepts only digits, while JSON
+- The written form of an `int`: the notation of chapter 11 defines it by the
+  number token, digits only, and the loader accepts only that, while JSON
   Schema accepts `1.0` and `1e3` as integers.
+- J14: the margin is the binary64 rounding of the decimal value, which must
+  be finite and greater than zero; `1e-999` rounds to zero and `1e999` to
+  infinity, so the loader rejects both, while their decoded values are
+  greater than zero.
 - J2: that the version is checked before any other key, and the diagnostic
   that a version other than 1.0 gets.
 - Uniqueness inside arrays of objects: target IDs (G4), product names (J6),
