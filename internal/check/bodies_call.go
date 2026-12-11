@@ -612,6 +612,8 @@ func (c *bodyChecker) origin(e syntax.Expr) types.Origin {
 		return c.origin(e.X)
 	case *syntax.IndexExpr:
 		return c.origin(e.X)
+	case *syntax.SelectExpr:
+		return c.origin(e.X) // O13: a field is part of its root's storage
 	case *syntax.CallExpr:
 		if p := bodyPath(e.Fun); p != nil {
 			if b, ok := c.use(p).(*Builtin); ok && b.Name() == "raw_data" && len(e.Args) == 1 {

@@ -1,0 +1,61 @@
+// T29, I19: constants that Bodies evaluates, materialized at each use.
+enum Mode { Off, On }
+const base: u8 = 200 + 50;
+const wide: bool = base > 3 && true;
+const mode: Mode = if wide { Mode::On } else { Mode::Off };
+const neg: i32 = -5 * 3;
+const picked: u8 = match mode { Mode::On => base - 240, Mode::Off => 0 };
+@export("p_consts") fn consts() -> u32 {
+	let w: u32 = if wide { 1 } else { 0 };
+	let m: u32 = match mode { Mode::On => 10, Mode::Off => 0 };
+	let n: u32 = if neg == -15 { 100 } else { 0 };
+	return convert<u32>(base) + w + m + n + convert<u32>(picked);
+}
+
+// O18, Y23: a field or element of a binding borrowed as a slice.
+struct Rec { tag: u8, data: [u8; 4] }
+struct Grid { rows: [[u8; 2]; 3] }
+fn ends(s: read Bytes) -> u32 {
+	return convert<u32>(s[0]) * 100 + convert<u32>(s[3]);
+}
+fn pair(s: read Bytes) -> u32 {
+	return convert<u32>(s[0]) * 10 + convert<u32>(s[1]);
+}
+@export("p_field_view") fn field_view(x: u8) -> u32 {
+	let r = Rec(tag: 1, data: [x, 2, 3, 4]);
+	return ends(r.data[..]) + convert<u32>(r.tag);
+}
+@export("p_row_view") fn row_view(i: usize) -> u32 {
+	let g = Grid(rows: [[1, 2], [3, 4], [5, 6]]);
+	return pair(g.rows[i][..]);
+}
+@export("p_field_fill") fn field_fill(v: u8) -> u32 {
+	var r = Rec(tag: 9, data: [0, 0, 0, 0]);
+	fill(write r.data[..], v);
+	return ends(r.data[..]) + convert<u32>(r.tag);
+}
+fn rec_ends(r: read Rec) -> u32 {
+	return ends(r.data[..]);
+}
+@export("p_param_view") fn param_view(v: u8) -> u32 {
+	let r = Rec(tag: 0, data: [v, 0, 0, 7]);
+	return rec_ends(r);
+}
+fn data_of(r: write Rec) -> View<Bytes> from r {
+	return r.data[..];
+}
+@export("p_returned") fn returned(v: u8) -> u32 {
+	var r = Rec(tag: 0, data: [v, 0, 0, 1]);
+	let d = data_of(write r);
+	return ends(d);
+}
+
+// E25, K8: unit values are equal; equal_elements of unit decides by length.
+@export("p_units") fn units() -> u32 {
+	assert_eq((), ());
+	let two: [(); 2] = [(); 2];
+	let three: [(); 3] = [(); 3];
+	let same: u32 = if equal_elements(two[..], two[..]) { 1 } else { 0 };
+	let other: u32 = if equal_elements(two[..], three[..]) { 10 } else { 0 };
+	return same + other;
+}

@@ -183,7 +183,6 @@ func TestBodiesMovePlaceForms(t *testing.T) {
 	for _, src := range []string{
 		"const K: [u8; 1] = [1u8]; fn f() { _ = move(K); }",
 		"fn g() {} fn f() { _ = move(g); }",
-		"struct S { a: [u8; 1] } fn f(s: S) { _ = move(s.a); }",
 		"fn f() { var x = [1u8]; _ = move(x[..]); }",
 	} {
 		prog := program(t, map[string]string{"app::a": src})
@@ -194,6 +193,19 @@ func TestBodiesMovePlaceForms(t *testing.T) {
 			t.Errorf("%s: expected TOOL.0015, got %+v", src, ds)
 		}
 		assertOwnershipCodes(t, prog, nil)
+	}
+}
+
+// O5: moving a field out of its owner is an error, also through grouping,
+// an element or another field, and of a copying field.
+func TestOwnershipFieldMove(t *testing.T) {
+	for _, src := range []string{
+		"struct S { a: [u8; 1] } fn f(s: S) { _ = move(s.a); }",
+		"struct S { a: u8 } fn f() -> u8 { let s = S(a: 1); return move((s).a); }",
+		"struct T { b: [u8; 1] } struct S { t: T } fn f(s: S) -> T { return move(s.t); }",
+		"struct S { a: [u8; 1] } fn f(s: [S; 1]) -> [u8; 1] { return move(s[0].a); }",
+	} {
+		assertOwnershipCodes(t, ownershipSource(t, src), []string{"OWN.0004"})
 	}
 }
 

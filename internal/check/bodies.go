@@ -104,8 +104,12 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		c.result = nil
 		c.trusted = false
 		if k, ok := c.info.Defs[d.Name].(*Const); ok {
+			start := len(c.diagnostics[c.mod])
 			c.expect(d.Value, k.Type, "TYPE.0001")
 			c.finishBodyTypes(d.Value)
+			if len(c.diagnostics[c.mod]) == start {
+				c.constValue(k)
+			}
 		}
 	case *syntax.EnumDecl:
 		for _, v := range d.Variants {
@@ -353,7 +357,8 @@ func (c *bodyChecker) rangeFor(s *syntax.ForStmt) bool {
 // S11, S33
 func (c *bodyChecker) returnValue(e syntax.Expr, sp source.Span) {
 	if c.result == nil {
-		c.unsupported(sp, "return outside a function")
+		// T29: return is not a form of a constant expression.
+		c.report("CONST.0002", sp, "return is not permitted in a constant expression")
 		return
 	}
 	if e != nil {

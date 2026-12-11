@@ -237,8 +237,8 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 	return invalid
 }
 
-// O4, O36: move(place) has the type of its place. Stage 0 accepts a local,
-// a parameter or an element of one; Ownership judges the move itself.
+// O4, O36: move(place) has the type of its place: a local, a parameter,
+// or a field or element of one. Ownership judges the move itself (O5).
 func (c *bodyChecker) moveExpr(e *syntax.MoveExpr, want types.Type) types.Type {
 	if !c.movePlace(e.Place) {
 		return c.unsupported(e.Sp, "move of this place form")
@@ -257,6 +257,8 @@ func (c *bodyChecker) movePlace(e syntax.Expr) bool {
 		}
 	case *syntax.IndexExpr:
 		return e.Index != nil && c.movePlace(e.X)
+	case *syntax.SelectExpr:
+		return c.movePlace(e.X)
 	}
 	return false
 }
@@ -643,12 +645,8 @@ func (c *bodyChecker) index(e *syntax.IndexExpr) types.Type {
 		if x == invalid || x == bodyNever {
 			return x
 		}
+		// Y23, O18: a field or element of a binding is a place too.
 		a, ok := x.(*types.Array)
-		if ok && c.arrayPlace(e.X) && projectsField(e.X) {
-			// Y23: a field is a place, but stage 0 borrows only bindings
-			// and their elements.
-			return c.unsupported(e.Sp, "borrow of an array field")
-		}
 		if !ok || !c.arrayPlace(e.X) {
 			c.report("TYPE.0009", e.Sp, "whole-array borrowing requires an array place")
 			return invalid
@@ -667,18 +665,6 @@ func (c *bodyChecker) index(e *syntax.IndexExpr) types.Type {
 	}
 	c.report("TYPE.0010", e.Sp, "indexing requires an array or slice")
 	return invalid
-}
-
-func projectsField(e syntax.Expr) bool {
-	switch e := e.(type) {
-	case *syntax.SelectExpr:
-		return true
-	case *syntax.ParenExpr:
-		return projectsField(e.X)
-	case *syntax.IndexExpr:
-		return projectsField(e.X)
-	}
-	return false
 }
 
 // Y23: an array borrow projects storage rather than an array temporary.

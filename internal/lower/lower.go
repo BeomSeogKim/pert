@@ -109,10 +109,10 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 				continue
 			}
 			lent = append(lent, nil)
-			if _, array := t.(*types.Array); array && obj.Type.Origin.Kind == types.ParamOrigin && obj.Type.Origin.Param == i {
+			if holdsArray(t) && obj.Type.Origin.Kind == types.ParamOrigin && obj.Type.Origin.Param == i {
 				// I7, T12: a by-value array parameter cannot provide the
 				// caller storage required by a returned borrow.
-				return nil, fmt.Errorf("%s: %s: unsupported returned view of an array parameter", fn.Name, p.Sp.At())
+				return nil, fmt.Errorf("%s: %s: unsupported returned view of a by-value parameter holding an array", fn.Name, p.Sp.At())
 			}
 			fn.Params = append(fn.Params, b.value(t))
 		}
@@ -260,6 +260,22 @@ func (b *builder) object(e syntax.Expr) check.Object {
 			return nil
 		}
 	}
+}
+
+// holdsArray reports whether a by-value t holds array storage, directly
+// or in a struct field, that a borrow could project (O18, Y23).
+func holdsArray(t types.Type) bool {
+	switch t := t.(type) {
+	case *types.Array:
+		return true
+	case *types.Named:
+		for _, f := range t.Obj.Fields {
+			if holdsArray(f.Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isVariant(t types.Type) bool {

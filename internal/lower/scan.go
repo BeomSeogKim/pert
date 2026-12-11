@@ -16,6 +16,38 @@ func (b *builder) address(e syntax.Expr) {
 	}
 }
 
+// O18, Y23: a borrowed field or element place needs the storage of the
+// binding it projects.
+func (b *builder) addressRoot(e syntax.Expr) {
+	if _, array := b.info.Types[e].(*types.Array); !array {
+		return
+	}
+	for {
+		switch x := e.(type) {
+		case *syntax.ParenExpr:
+			e = x.X
+		case *syntax.SelectExpr:
+			e = x.X
+		case *syntax.IndexExpr:
+			if x.Index == nil {
+				return
+			}
+			if _, array := b.info.Types[x.X].(*types.Array); !array {
+				return // an element of a view is caller storage
+			}
+			e = x.X
+		case *syntax.PathExpr:
+			switch obj := b.use(x.Path).(type) {
+			case *check.Local, *check.Param:
+				b.addressed[obj] = true
+			}
+			return
+		default:
+			return
+		}
+	}
+}
+
 // I7: determine which array bindings need stable storage before emitting
 // any of their initializers or uses. Resolution distinguishes shadowed names.
 func (b *builder) scan(node any) {
@@ -111,6 +143,9 @@ func (b *builder) scan(node any) {
 		}
 	case *syntax.IndexExpr:
 		b.address(n.X)
+		if n.Index == nil {
+			b.addressRoot(n.X)
+		}
 		b.scan(n.X)
 		b.scan(n.Index)
 	case *syntax.CallExpr:
@@ -118,6 +153,7 @@ func (b *builder) scan(node any) {
 		case *check.Builtin:
 			if fn.Name() == "checked_slice" && len(n.Args) > 0 {
 				b.address(n.Args[0].X)
+				b.addressRoot(n.Args[0].X)
 			}
 		case *check.Func, *check.VariantObj, *check.TypeObj:
 		default:

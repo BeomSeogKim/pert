@@ -30,6 +30,9 @@ func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 	if fail == nil {
 		fail = &lengthFailure{"CONST.0002", e}
 	}
+	if fail.code == "CONST.0001" {
+		return 0, false // constValue reports each constant on the cycle
+	}
 	message := "cannot evaluate required array length as a constant usize"
 	sp := bodySpan(fail.expr)
 	if sp.File != c.mod.Src {
@@ -39,6 +42,44 @@ func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 	}
 	c.report(fail.code, sp, message)
 	return 0, false
+}
+
+// T29, I19: evaluate a constant's initializer with the evaluator of
+// required lengths. A cycle (CONST.0001) and an invalid evaluated
+// operation (CONST.0003) are errors; a form the stage-0 evaluator lacks
+// leaves the value unknown, and lowering answers for it.
+func (c *bodyChecker) constValue(k *Const) {
+	e := k.Decl.Value
+	v, fail := c.evalLength(e, k.Type, map[*Const]bool{k: true})
+	if fail != nil {
+		var message string
+		switch fail.code {
+		case "CONST.0001":
+			message = "constant " + k.Name() + " depends cyclically on itself"
+		case "CONST.0003":
+			message = "evaluation of constant " + k.Name() + " is invalid"
+		default:
+			return
+		}
+		// A cycle is reported at each constant on it, and an invalid
+		// operation at the operation (T29) by the constant it belongs to.
+		sp, own := bodySpan(fail.expr), bodySpan(e)
+		if fail.code == "CONST.0001" {
+			sp = own
+		} else if sp.File != own.File || sp.Start < own.Start || sp.End > own.End {
+			return
+		}
+		c.report(fail.code, sp, message)
+		return
+	}
+	if !types.Identical(v.typ, k.Type) {
+		return
+	}
+	value := &ConstValue{Type: k.Type, Number: v.number, Bool: v.boolean, PtrBits: c.ptrBits}
+	if v.variant != nil {
+		value.Variant = v.variant.Variant
+	}
+	k.Value = value
 }
 
 func (c *bodyChecker) lengthInteger(e *syntax.Lit, want types.Type, negative bool) (lengthValue, *lengthFailure) {

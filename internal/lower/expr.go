@@ -179,6 +179,18 @@ func (b *builder) constRef(obj *check.Const, site source.Span) *ir.Value {
 				return b.targetConst(ref, site)
 			}
 		}
+		// T29, I19: Bodies evaluated the initializer at the width of
+		// the first target; another width needs its own evaluation.
+		if v := obj.Value; v != nil && v.PtrBits == b.target.PointerBits {
+			switch {
+			case v.Variant != nil:
+				return b.emit(ir.Op{Kind: ir.MakeVariant, Variant: v.Variant.Index}, v.Type, site)
+			case v.Number != nil:
+				return b.constant(v.Type, v.Number.String(), site)
+			default:
+				return b.constant(v.Type, strconv.FormatBool(v.Bool), site)
+			}
+		}
 		b.unsupported(site, "initializer of constant %s", obj.Name())
 		return nil
 	}
@@ -320,27 +332,31 @@ func (b *builder) index(e *syntax.IndexExpr, t types.Type) *ir.Value {
 }
 
 // O18, I1, I7: borrow the array's slot when the expression names a
-// binding. An array temporary may be spilled for indexing, but spilling
-// cannot implement a borrow of a projected place.
+// binding, and the address of a field or element place (Y23) otherwise.
+// An array temporary may be spilled for indexing, but spilling cannot
+// implement a borrow of a projected place.
 func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view types.Type) *ir.Value {
 	a, ok := b.info.Types[e].(*types.Array)
 	if !ok {
 		return b.expr(e)
 	}
+	if _, ok := view.(*types.View); !borrow || !ok {
+		view = &types.View{Seq: &types.Slice{Elem: a.Elem}}
+	}
 	slot := b.bindings[b.object(e)].slot
 	if slot == nil {
 		if borrow {
-			b.unsupported(site, "array borrow without a local or parameter slot")
-			return nil
+			ptr := b.placeAddr(e, site)
+			if !b.live() {
+				return nil
+			}
+			return b.emit(ir.Op{Kind: ir.SlotView, Args: []*ir.Value{ptr}}, view, site)
 		}
 		v := b.expr(e)
 		if !b.live() {
 			return nil
 		}
 		slot = b.slot("", v, site)
-	}
-	if _, ok := view.(*types.View); !borrow || !ok {
-		view = &types.View{Seq: &types.Slice{Elem: a.Elem}}
 	}
 	return b.emit(ir.Op{Kind: ir.SlotView, Slot: slot}, view, site)
 }
@@ -425,11 +441,20 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 	}
 	switch name {
 	case "assert_eq":
+		if vals[0].Type == unit {
+			return b.constant(unit, "()", site) // E25: () == () is true
+		}
 		if !scalarComparison(vals[0].Type) {
 			b.unsupported(site, "assert_eq on %s", vals[0].Type)
 			return nil
 		}
 	case "equal_elements":
+		if viewElem(vals[0].Type) == unit {
+			// K8, E25: unit elements are equal, so only the lengths decide.
+			x := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[:1]}, size, site)
+			y := b.emit(ir.Op{Kind: ir.ViewLen, Args: vals[1:]}, size, site)
+			return b.emit(ir.Op{Kind: ir.Eq, Args: []*ir.Value{x, y}}, boolean, site)
+		}
 		if elem := viewElem(vals[0].Type); elem == nil || !scalarComparison(elem) {
 			b.unsupported(site, "equal_elements on %s", vals[0].Type)
 			return nil

@@ -4,6 +4,8 @@
 package check
 
 import (
+	"math/big"
+
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/targetfile"
@@ -74,6 +76,19 @@ type Const struct {
 	Decl   *syntax.ConstDecl
 	Vis    syntax.Vis
 	Type   types.Type // nil until checked
+	// Value is the T29 value of the initializer when Bodies evaluated it,
+	// nil when the initializer is outside the stage-0 evaluator.
+	Value *ConstValue
+}
+
+// ConstValue is an evaluated constant (T29, I19): an integer, a bool or
+// a fieldless variant, computed at the pointer width PtrBits.
+type ConstValue struct {
+	Type    types.Type
+	Number  *big.Int // integer constants
+	Bool    bool     // bool constants
+	Variant *types.Variant
+	PtrBits int
 }
 
 // TypeObj is a struct or enum declaration.
