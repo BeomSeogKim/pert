@@ -390,11 +390,13 @@ func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
 func (c *typeChecker) enum(d *syntax.EnumDecl, enum *types.TypeName) {
 	for i, variant := range d.Variants {
 		enum.Variants[i].Payload = nil
+		enum.Variants[i].Payloads = nil
 		for j, payload := range variant.Payload {
 			typ := c.typeOf(payload)
 			if j == 0 {
 				enum.Variants[i].Payload = typ
 			}
+			enum.Variants[i].Payloads = append(enum.Variants[i].Payloads, typ)
 		}
 	}
 

@@ -1,0 +1,105 @@
+// I3, I4, O35: assignment to an element of a local array; the destination
+// is bounds-checked before the right-hand side is evaluated.
+@export("p_store") fn store(i: usize, d: u32) -> u32 {
+	var a: [u32; 3] = [1, 2, 3];
+	a[i] = 60 / d;
+	return a[0] + a[1] * 100 + a[2] * 10000;
+}
+@export("p_add") fn add(i: usize, v: u8) -> u32 {
+	var a: [u8; 2] = [250, 1];
+	a[i] += v;
+	a[1 - i] = a[1 - i] + 1;
+	return convert<u32>(a[0]) * 1000 + convert<u32>(a[1]);
+}
+
+// O14, I3: fields of elements, elements of fields and nested elements.
+struct Point { x: i32, y: i32 }
+struct Grid { cells: [u16; 4], origin: Point }
+@export("p_points") fn points(i: usize) -> i32 {
+	var ps: [Point; 2] = [Point(x: 1, y: 2), Point(x: 3, y: 4)];
+	ps[i].x = 10;
+	ps[i].y *= 5;
+	return ps[0].x * 1000 + ps[0].y * 100 + ps[1].x * 10 + ps[1].y;
+}
+@export("p_grid") fn grid(i: usize) -> u32 {
+	var g = Grid(cells: [0; 4], origin: Point(x: 0, y: 0));
+	g.cells[i] = 7;
+	g.cells[3 - i] += 2;
+	g.origin.x = -1;
+	return convert<u32>(g.cells[0]) * 1000 + convert<u32>(g.cells[1]) * 100 + convert<u32>(g.cells[2]) * 10 + convert<u32>(g.cells[3]);
+}
+@export("p_nested") fn nested(i: usize, j: usize) -> u32 {
+	var m: [[u8; 2]; 2] = [[1, 2], [3, 4]];
+	m[i][j] = 9;
+	return convert<u32>(m[0][0]) * 1000 + convert<u32>(m[0][1]) * 100 + convert<u32>(m[1][0]) * 10 + convert<u32>(m[1][1]);
+}
+
+// O8, O10, O35: places reached through write parameters.
+fn set(a: write [u32; 4], i: usize, v: u32) { a[i] = v; }
+fn bump_all(s: write Slice<u32>, by: u32) {
+	for i in 0..len(s) { s[i] += by; }
+}
+fn shift(g: write Grid) {
+	g.cells[0] = g.cells[1];
+	g.origin.y += 1;
+}
+// O15, O35: elements of the names bound by split_write are mutable.
+fn split_set(s: write Slice<u32>) {
+	split_write(write s, 1) as left, right { left[0] = 7; right[0] += 10; } else { s[0] = 1; }
+}
+@export("p_write") fn write_params(i: usize) -> u32 {
+	var a: [u32; 4] = [0; 4];
+	set(write a, i, 5);
+	bump_all(write a[..], 1);
+	split_set(write a[..]);
+	var g = Grid(cells: [1, 2, 3, 4], origin: Point(x: 0, y: 0));
+	shift(write g);
+	return a[0] + a[1] * 10 + a[2] * 100 + a[3] * 1000 + convert<u32>(g.cells[0]) * 10000 + convert<u32>(g.cells[3]) * 100000;
+}
+
+// T20, Y21, F4: variants with several payloads, constructed in declared
+// order, matched with a binding or _ per payload, and stored in places.
+enum Shape { Rect(u32, u32), Circle(u32), Empty, Tri(u8, u16, u64) }
+enum Pair { Both(Option<u32>, bool), Neither }
+fn area(s: read Shape) -> u64 {
+	return match s {
+		Shape::Rect(w, h) => convert<u64>(w) * convert<u64>(h),
+		Shape::Circle(r) => 3 * convert<u64>(r) * convert<u64>(r),
+		Shape::Empty => 0,
+		Shape::Tri(a, _, c) => convert<u64>(a) + c,
+	};
+}
+// Y14: a shared arm binds the same name from different payload positions.
+fn first(s: read Shape) -> u32 {
+	return match s { Shape::Rect(w, _) | Shape::Circle(w) => w, Shape::Empty => 0, Shape::Tri(_, b, _) => convert<u32>(b) };
+}
+fn width(s: read Shape) -> u32 {
+	return match s { Shape::Rect(w, _) => w, Shape::Circle(r) => 2 * r, Shape::Empty => 0, Shape::Tri(_, b, _) => convert<u32>(b) };
+}
+@export("p_shapes") fn shapes(w: u32, h: u32) -> u64 {
+	var all: [Shape; 3] = [Shape::Empty, Shape::Circle(1), Shape::Empty];
+	all[0] = Shape::Rect(w, h);
+	all[2] = Shape::Tri(1, 500, 1000);
+	var total: u64 = 0;
+	for i in 0..3usize { total += area(all[i]); }
+	return total * 1000 + convert<u64>(width(all[0])) + convert<u64>(width(all[2])) + convert<u64>(first(all[0]) + first(all[1])) * 1000000000;
+}
+@export("p_pair") fn pair(x: u32, on: bool) -> u32 {
+	var p = Pair::Neither;
+	if on { p = Pair::Both(Some(x), true); }
+	return match p {
+		Pair::Both(v, b) => match v { Some(n) => if b { n } else { 0 }, None => 1 },
+		Pair::Neither => 2,
+	};
+}
+@export("p_shape_size") fn shape_size() -> usize { return sizeof(Shape); }
+@export("p_shape_align") fn shape_align() -> usize { return alignof(Shape); }
+
+// I20, I24, I25: the differential case. Without the store, the run stays
+// inside the I24 table and the reference interpreter agrees with native
+// code; an element store is outside the table and the run is unavailable.
+@export("p_pick") fn pick(i: usize, on: bool) -> u8 {
+	var a: [u8; 2] = [4, 5];
+	if on { a[i] = 9; }
+	return a[1];
+}

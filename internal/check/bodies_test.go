@@ -125,11 +125,10 @@ func TestBodiesDiagnosticCoverage(t *testing.T) {
 		{"out-of-subset statement", "fn f(a: [u8; 3]) { for x in a { _ = x; } }", "TOOL.0015"},
 		{"uncertain unsupported completion", "fn f(a: [u8; 3]) -> u8 { for x in a { return x; } }", "TOOL.0015"},
 		{"out-of-subset intrinsic", "fn f() { _ = atomic_u32(0u32); }", "TOOL.0015"},
-		{"out-of-subset layout", "enum E { A(u8) } fn f() -> usize { return sizeof(E); }", "TOOL.0015"},
-		{"out-of-subset assignment", "fn f() { let x: u8 = 0; x = 1; }", "TOOL.0015"},
+		{"out-of-subset assignment", "fn f() { var a = [0u8; 2]; a[..] = a[..]; }", "TOOL.0015"},
 		{"out-of-subset pattern", "fn f() { match () { () => {} } }", "TOOL.0015"},
-		{"multi-payload declaration", "enum E { A(u8, u16) }", "TOOL.0015"},
-		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", "TOOL.0015 TOOL.0015"},
+		{"multi-payload declaration", "enum E { A(u8, u16) }", ""},
+		{"multi-payload use", "enum E { A(u8, u16) } fn f() { _ = E::A(1, 2); }", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

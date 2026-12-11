@@ -116,11 +116,15 @@ func (b *builder) tryExpr(e *syntax.TryExpr) *ir.Value {
 // evaluating the replacement. I4: a compound assignment reads the old
 // value once before the right-hand side and applies the checked operator.
 func (b *builder) assign(s *syntax.AssignStmt) {
+	op, compound := binaryOps[strings.TrimSuffix(s.Op, "=")]
+	if s.Op != "=" && (!compound || op >= ir.Eq) {
+		b.unsupported(s.Sp, "assignment %s", s.Op)
+		return
+	}
 	root, fields := b.fieldPath(s.Target)
 	slot := b.bindings[b.object(root)].slot
-	op, compound := binaryOps[strings.TrimSuffix(s.Op, "=")]
-	if slot == nil || s.Op != "=" && (!compound || op >= ir.Eq) {
-		b.unsupported(s.Sp, "assignment %s to a non-local or projected place", s.Op)
+	if slot == nil {
+		b.assignAddr(s, op)
 		return
 	}
 	var old *ir.Value
@@ -142,6 +146,28 @@ func (b *builder) assign(s *syntax.AssignStmt) {
 	} else {
 		b.emit(ir.Op{Kind: ir.StoreField, Slot: slot, Fields: fields, Args: []*ir.Value{v}}, nil, s.Sp)
 	}
+}
+
+// I3, I4, I6: a destination selected by an element index is addressed,
+// its subexpressions evaluated left to right and its index bounds-checked,
+// once and before the right-hand side; the store goes through that address.
+func (b *builder) assignAddr(s *syntax.AssignStmt, op ir.OpKind) {
+	ptr := b.placeAddr(s.Target, s.Sp)
+	if !b.live() {
+		return
+	}
+	var old *ir.Value
+	if s.Op != "=" {
+		old = b.emit(ir.Op{Kind: ir.LoadAddr, Args: []*ir.Value{ptr}}, b.info.Types[s.Target], s.Sp)
+	}
+	v := b.expr(s.Value)
+	if !b.live() {
+		return
+	}
+	if old != nil {
+		v = b.emit(ir.Op{Kind: op, Args: []*ir.Value{old, v}}, old.Type, s.Sp)
+	}
+	b.emit(ir.Op{Kind: ir.StoreAddr, Args: []*ir.Value{ptr, v}}, nil, s.Sp)
 }
 
 // fieldPath splits a place into its root and the T15 field indices that
@@ -336,10 +362,10 @@ func (b *builder) variantArm(subject *ir.Value, dispatch *ir.Switch, p *syntax.V
 	dispatch.Values = append(dispatch.Values, uint64(v.Variant.Index))
 	dispatch.Cases = append(dispatch.Cases, b.current)
 	values := make(map[check.Object]*ir.Value)
-	for _, id := range p.Bindings {
+	for j, id := range p.Bindings {
 		if id.Name != "_" {
 			obj := b.info.Defs[id].(*check.Local)
-			values[obj] = b.emit(ir.Op{Kind: ir.VariantPayload, Variant: v.Variant.Index,
+			values[obj] = b.emit(ir.Op{Kind: ir.VariantPayload, Variant: v.Variant.Index, Fields: []int{j},
 				Args: []*ir.Value{subject}}, obj.Type, p.Sp)
 		}
 	}

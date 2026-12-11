@@ -17,6 +17,8 @@ func TestLayout(t *testing.T) {
 		@repr(u32) enum R { A = 1 }
 		enum E { A, B }
 		enum P { A(u8) }
+		enum M { A(u8, u32), B, C(u16, u64) }
+		enum Loop { A(u8, Loop) }
 	`})
 	Collect(prog)
 	Resolve(prog)
@@ -44,7 +46,9 @@ func TestLayout(t *testing.T) {
 		{"by-value cycle", named["Cycle"], 0, 0, Unsized},
 		{"repr enum", named["R"], 4, 4, Sized},
 		{"native enum", named["E"], 1, 1, Sized},
-		{"payload enum", named["P"], 0, 0, Unsupported},
+		{"payload enum", named["P"], 2, 1, Sized},
+		{"several payloads", named["M"], 24, 8, Sized}, // T20: tag, u8, u32, u16, u64
+		{"payload cycle", named["Loop"], 0, 0, Unsized},
 		{"unit", types.Typ[types.Unit], 0, 1, Sized},
 		{"never", types.Typ[types.Never], 0, 1, Sized},
 		{"char", types.Typ[types.Char], 4, 4, Sized},

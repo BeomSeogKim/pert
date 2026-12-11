@@ -111,12 +111,6 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 				c.constValue(k)
 			}
 		}
-	case *syntax.EnumDecl:
-		for _, v := range d.Variants {
-			if len(v.Payload) > 1 {
-				c.unsupported(v.Sp, "variant with multiple payload types")
-			}
-		}
 	}
 }
 
@@ -243,39 +237,18 @@ func (c *bodyChecker) loopTransfer(sp source.Span) {
 	}
 }
 
-// S8, S18, I4: this subset assigns to a var binding or a write
-// parameter, or to a field path of one; a compound assignment applies its
+// S8, S18, I4, Y13, Y23: the destination is a place, a binding followed by
+// fields and element indices, and the ownership pass checks that it is
+// mutable storage (O35, LOAN.0002); a compound assignment applies its
 // integer operator (E16-E21) or its float operator (E23).
 func (c *bodyChecker) assign(s *syntax.AssignStmt) bool {
-	root := s.Target
-	for {
-		if sel, ok := root.(*syntax.SelectExpr); ok {
-			root = sel.X
-			continue
-		}
-		if paren, ok := root.(*syntax.ParenExpr); ok {
-			root = paren.X
-			continue
-		}
-		break
-	}
-	path := bodyPath(root)
 	op := strings.TrimSuffix(s.Op, "=")
-	if path == nil || op != "" && !compoundOps[op] {
+	if op != "" && !compoundOps[op] {
 		c.unsupported(s.Sp, "assignment form")
 		return false
 	}
-	// O35: a var local and the storage lent through a write parameter are
-	// mutable.
-	mutable := false
-	switch obj := c.use(path).(type) {
-	case *Local:
-		mutable = obj.Var
-	case *Param:
-		mutable = obj.Mode == syntax.Write
-	}
-	if !mutable {
-		c.unsupported(s.Sp, "assignment to a destination other than a var local or write parameter")
+	if wholeArrayPlace(s.Target) {
+		c.unsupported(s.Sp, "assignment to a whole-array place")
 		return false
 	}
 	t := c.expr(s.Target, nil)

@@ -3,6 +3,7 @@ package check
 import (
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 
 	"pert/internal/diag"
@@ -419,6 +420,15 @@ func loanComponents(refs loanRefs) loanRefs {
 // itself for O19.
 func loanViewContents(path string) bool {
 	return strings.Contains("/"+path, "/@/")
+}
+
+// loanPayloadKey is the path component of payload j of a variant with n
+// payloads: the variant name, with the position when there are several.
+func loanPayloadKey(variant string, j, n int) string {
+	if n <= 1 {
+		return variant
+	}
+	return variant + "#" + strconv.Itoa(j)
 }
 
 func loanWrap(refs loanRefs, part string) loanRefs {

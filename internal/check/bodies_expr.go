@@ -214,9 +214,6 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 			return o.Type
 		}
 	case *VariantObj:
-		if multiPayload(o) {
-			return c.unsupported(e.Sp, "variant with multiple payload types")
-		}
 		if variantArity(o) != 0 {
 			c.report("TYPE.0007", e.Sp, "variant constructor requires a payload argument")
 			return invalid
@@ -612,8 +609,10 @@ func bodyEquality(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, v := range t.Obj.Variants {
-			if v.Payload != nil && !bodyEquality(v.Payload, active) {
-				return false
+			for _, p := range v.Payloads {
+				if !bodyEquality(p, active) {
+					return false
+				}
 			}
 		}
 		return true

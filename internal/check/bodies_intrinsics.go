@@ -154,8 +154,10 @@ func duplicable(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, v := range t.Obj.Variants {
-			if v.Payload != nil && !duplicable(v.Payload, active) {
-				return false
+			for _, p := range v.Payloads {
+				if !duplicable(p, active) {
+					return false
+				}
 			}
 		}
 		return true

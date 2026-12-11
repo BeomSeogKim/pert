@@ -213,11 +213,13 @@ func (n *TypeName) ID() string {
 	return n.Module + "::" + n.Name
 }
 
-// Variant is one enum variant; Payload is nil for a fieldless one.
+// Variant is one enum variant. Payloads are its payload types in declared
+// order (Y21); Payload is the first of them, nil for a fieldless variant.
 type Variant struct {
-	Name    string
-	Payload Type
-	Index   int
+	Name     string
+	Payload  Type
+	Payloads []Type
+	Index    int
 }
 
 // Field is one struct field.

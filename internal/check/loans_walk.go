@@ -209,7 +209,10 @@ func (c *loanWalk) store(def loanSlot, at source.Span, value loanSlot, kill Obje
 // I3, I4, I6: reserve the destination while evaluating the RHS. The old
 // value remains in place until the replacement is installed.
 func (c *loanWalk) assign(s *syntax.AssignStmt) {
-	if _, field := ungroupOwnership(s.Target).(*syntax.SelectExpr); field {
+	if !(&ownershipChecker{info: c.info}).mutable(s.Target) {
+		return // LOAN.0002 (ownership pass)
+	}
+	if _, whole := ungroupOwnership(s.Target).(*syntax.PathExpr); !whole {
 		c.assignField(s)
 		return
 	}
@@ -256,9 +259,11 @@ func (c *loanWalk) reserve(at source.Span, places func(loanState) loanRefs) loan
 	return hold
 }
 
-// O13, O14, O21, I3, I4, I6: a field destination is reserved before its
-// RHS; storing is then an exclusive access to that field, and the stored
-// value replaces the views the aggregate held in that field (O20).
+// O13, O14, O21, I3, I4, I6: a field or element destination is reserved
+// before its RHS; storing is then an exclusive access to that place. The
+// stored value replaces the views the aggregate held in that field (O20);
+// an element is one of several places a path may select, so storing into
+// one adds its views to those already held.
 func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 	if !c.typed(s.Target) || !c.typed(s.Value) {
 		return
@@ -272,14 +277,14 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 		at: at, uses: []loanSlot{place, value}, access: loanExclusive,
 		places: func(in loanState) loanRefs { return loanPlace(in[place]) },
 	}
-	if root, fields := c.fieldPath(s.Target); root != nil && s.Op == "=" {
+	if root, fields, element := c.fieldPath(s.Target); root != nil && s.Op == "=" {
 		slot, prefix := c.objectSlot(root), strings.Join(fields, "/")+"/"
 		store.def = slot
 		store.uses = append(store.uses, slot)
 		store.value = func(in loanState) loanRefs {
 			refs := make(loanRefs)
 			for ref := range in[slot] {
-				if (ref.kind == loanView || ref.kind == loanPointer) && strings.HasPrefix(ref.path, prefix) {
+				if !element && (ref.kind == loanView || ref.kind == loanPointer) && strings.HasPrefix(ref.path, prefix) {
 					continue
 				}
 				refs[ref] = struct{}{}
@@ -291,20 +296,30 @@ func (c *loanWalk) assignField(s *syntax.AssignStmt) {
 	c.emit(store)
 }
 
-// fieldPath returns the root object of a field destination and the field
-// names that select the destination within it.
-func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string) {
-	var fields []string
+// fieldPath returns the root object of a projected destination, the path
+// components that select the destination within it (as index and field
+// name them), and whether an element index selects it.
+func (c *loanWalk) fieldPath(e syntax.Expr) (Object, []string, bool) {
+	var parts []string
+	element := false
 	for {
 		switch x := ungroupOwnership(e).(type) {
 		case *syntax.SelectExpr:
-			fields = append([]string{x.Name.Name}, fields...)
+			parts = append([]string{x.Name.Name}, parts...)
+			e = x.X
+			continue
+		case *syntax.IndexExpr:
+			if _, array := c.info.Types[x.X].(*types.Array); !array {
+				return nil, nil, false // an element of borrowed storage
+			}
+			parts = append([]string{loanIndexPart(x.Index)}, parts...)
+			element = true
 			e = x.X
 			continue
 		case *syntax.PathExpr:
-			return c.object(x), fields
+			return c.object(x), parts, element
 		}
-		return nil, nil
+		return nil, nil, false
 	}
 }
 
@@ -398,12 +413,13 @@ func (c *loanWalk) arm(pats []syntax.Pattern, subject loanSlot, at source.Span, 
 }
 
 func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
-	key := pat.Head.Segs[len(pat.Head.Segs)-1].Name
-	for _, id := range pat.Bindings {
+	name := pat.Head.Segs[len(pat.Head.Segs)-1].Name
+	for j, id := range pat.Bindings {
 		obj, ok := c.info.Defs[id].(*Local)
 		if !ok || obj.Type == nil || obj.Type == invalid {
 			continue
 		}
+		key := loanPayloadKey(name, j, len(pat.Bindings))
 		c.define(c.objectSlot(obj), id.Sp, []loanSlot{subject}, func(in loanState) loanRefs {
 			refs := loanProject(in[subject], key)
 			if !bodyCopies(obj.Type) {
@@ -532,7 +548,9 @@ func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanR
 		if !active[t.Obj] {
 			active[t.Obj] = true
 			for _, v := range t.Obj.Variants {
-				maps.Copy(out, loanWrap(loanTypeRefs(v.Payload, root, active), v.Name))
+				for j, p := range v.Payloads {
+					maps.Copy(out, loanWrap(loanTypeRefs(p, root, active), loanPayloadKey(v.Name, j, len(v.Payloads))))
+				}
 			}
 			for _, f := range t.Obj.Fields {
 				maps.Copy(out, loanWrap(loanTypeRefs(f.Type, root, active), f.Name))

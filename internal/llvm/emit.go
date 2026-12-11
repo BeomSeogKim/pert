@@ -199,15 +199,13 @@ func (e *emitter) storageType(t types.Type) string {
 			if fieldlessVariant(t) {
 				return "i8"
 			}
-			// T20: use an internal tag and one field per variant. Only the
-			// active payload has a value. This encoding has no C ABI.
-			fields := make([]types.Type, 1+len(t.Obj.Variants))
-			fields[0] = types.Typ[types.U8]
-			for i, v := range t.Obj.Variants {
-				fields[i+1] = v.Payload
-				if v.Payload == nil {
-					fields[i+1] = types.Typ[types.Unit]
-				}
+			// T20: an internal tag followed by every payload of every
+			// variant in declared order, the encoding check.Layout reports.
+			// Only the active variant's payloads have values. This encoding
+			// has no C ABI.
+			fields := []types.Type{types.Typ[types.U8]}
+			for _, v := range t.Obj.Variants {
+				fields = append(fields, v.Payloads...)
 			}
 			return e.aggregateType(t, fields)
 		}

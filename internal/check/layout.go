@@ -22,9 +22,9 @@ const (
 // and usize have ptrBits bits. T15 places struct fields in order at their
 // alignment and rounds the size to the largest one; on every v0 target
 // this is the C layout T16 requires of a @repr(C) struct, whose permitted
-// fields have their C size and alignment. Option and Result use the
-// native encoding of the LLVM backend: a u8 tag followed by the payloads
-// (T20).
+// fields have their C size and alignment. Option, Result and an enum with
+// payloads use the native encoding of the LLVM backend: a u8 tag followed
+// by the payloads (T20).
 func Layout(t types.Type, ptrBits int) (size, align uint64, state LayoutState) {
 	return newLayouts(ptrBits).of(t)
 }
@@ -109,10 +109,21 @@ func (l layouts) named(t *types.Named) (size, align uint64, state LayoutState) {
 		return 0, 0, Unsupported // a built-in nominal type
 	}
 	if obj.Kind == types.EnumType {
+		// T20: the native encoding of an enum with payloads is a u8 tag
+		// followed by every payload of every variant in declared order,
+		// as the LLVM backend stores it; it carries no C guarantee.
+		fields := []types.Type{types.Typ[types.U8]}
 		for _, v := range obj.Variants {
-			if v.Payload != nil {
-				return 0, 0, Unsupported // T20: the payload encoding is not fixed in stage 0
+			fields = append(fields, v.Payloads...)
+		}
+		if len(fields) > 1 {
+			if l.active[obj] {
+				return 0, 0, Unsized // T32: a by-value recursion cycle
 			}
+			l.active[obj] = true
+			defer delete(l.active, obj)
+			size, align, _, state = l.record(fields)
+			return size, align, state
 		}
 		// T21: a @repr enum has the layout of its backing type.
 		if d, ok := obj.Decl.(*syntax.EnumDecl); ok {

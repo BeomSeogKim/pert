@@ -245,12 +245,7 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 			return refs
 		}
 	} else {
-		part := "*"
-		if index, ok := ungroupOwnership(e.Index).(*syntax.Lit); ok && index.Kind == "int" {
-			if n, _ := lit.Int(index.Text); n != nil {
-				part = n.String()
-			}
-		}
+		part := loanIndexPart(e.Index)
 		event.value = func(in loanState) loanRefs {
 			refs := loanProject(in[base], part)
 			if _, view := c.info.Types[e.X].(*types.View); view {
@@ -269,6 +264,17 @@ func (c *loanWalk) index(e *syntax.IndexExpr, out loanSlot, placeOnly bool) {
 		}
 	}
 	c.emit(event)
+}
+
+// loanIndexPart is the path component an index selects: a literal
+// element, or any element.
+func loanIndexPart(index syntax.Expr) string {
+	if index, ok := ungroupOwnership(index).(*syntax.Lit); ok && index.Kind == "int" {
+		if n, _ := lit.Int(index.Text); n != nil {
+			return n.String()
+		}
+	}
+	return "*"
 }
 
 // O13, O14: a field place is the part of its root's storage that the
@@ -423,8 +429,13 @@ func (c *loanWalk) call(at source.Span, args []*syntax.Arg, f *types.Func, targe
 	event := loanEvent{at: at, uses: uses, def: out}
 	switch target := target.(type) {
 	case *VariantObj:
-		if len(values) == 1 {
-			event.value = func(in loanState) loanRefs { return loanWrap(in[values[0]], target.Name()) }
+		// T20, Y21: each payload is wrapped under its own position.
+		event.value = func(in loanState) loanRefs {
+			refs := make(loanRefs)
+			for j, v := range values {
+				maps.Copy(refs, loanWrap(in[v], loanPayloadKey(target.Name(), j, len(values))))
+			}
+			return refs
 		}
 	case *Builtin:
 		event = c.intrinsic(event, target.Name(), args, values)
@@ -507,8 +518,10 @@ func loanContainsSequence(t types.Type, active map[*types.TypeName]bool) bool {
 			active[t.Obj] = true
 			defer delete(active, t.Obj)
 			for _, v := range t.Obj.Variants {
-				if loanContainsSequence(v.Payload, active) {
-					return true
+				for _, p := range v.Payloads {
+					if loanContainsSequence(p, active) {
+						return true
+					}
 				}
 			}
 		}

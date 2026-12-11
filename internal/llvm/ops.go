@@ -75,7 +75,11 @@ func (e *emitter) operation(op *ir.Op) {
 	case ir.VariantPayload:
 		if result != "" {
 			arg := op.Args[0]
-			e.emitValue(result, "extractvalue %s %s, %d", e.storageType(arg.Type), valueName(arg), payloadField(arg.Type, op.Variant))
+			position := 0
+			if len(op.Fields) > 0 {
+				position = op.Fields[0]
+			}
+			e.emitValue(result, "extractvalue %s %s, %d", e.storageType(arg.Type), valueName(arg), payloadField(arg.Type, op.Variant, position))
 		}
 	case ir.MakeArray:
 		e.makeArray(op, result, typ)
@@ -113,6 +117,14 @@ func (e *emitter) operation(op *ir.Op) {
 		e.splitPart(op, result)
 	case ir.ThreadReserve, ir.ThreadReady, ir.ThreadStart, ir.ThreadJoin:
 		e.thread(op, result)
+	case ir.LoadAddr:
+		if result != "" {
+			e.emitValue(result, "load %s, ptr %s", typ, valueName(op.Args[0]))
+		}
+	case ir.StoreAddr:
+		if arg := op.Args[1]; hasValue(arg) {
+			e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), valueName(op.Args[0]))
+		}
 	default:
 		e.fail("unsupported LLVM operation %d", op.Kind)
 	}
@@ -321,10 +333,19 @@ func (e *emitter) pertCall(target string, resultType types.Type, operands []*ir.
 	}
 }
 
-func payloadField(t types.Type, variant int) int {
-	switch t.(type) {
-	case *types.Result, *types.Named:
+// payloadField is the aggregate index of payload position of variant
+// (T20): after the tag, Result has one field per variant, and an enum one
+// field per payload of each variant in declared order.
+func payloadField(t types.Type, variant, position int) int {
+	switch t := t.(type) {
+	case *types.Result:
 		return 1 + variant
+	case *types.Named:
+		field := 1
+		for _, v := range t.Obj.Variants[:variant] {
+			field += len(v.Payloads)
+		}
+		return field + position
 	}
 	return 1
 }
@@ -348,13 +369,18 @@ func (e *emitter) makeVariant(op *ir.Op, result, typ string) {
 		e.emitValue(result, "freeze i8 %s", tag)
 		return
 	}
-	if len(op.Args) == 0 || !hasValue(op.Args[0]) {
-		e.emitValue(result, "insertvalue %s undef, i8 %s, 0", typ, tag)
-		return
+	aggregate := "undef"
+	insert := "i8 " + tag
+	field := 0
+	for j, arg := range op.Args {
+		if !hasValue(arg) {
+			continue
+		}
+		aggregate = e.temp("insertvalue %s %s, %s, %d", typ, aggregate, insert, field)
+		insert = e.storageType(arg.Type) + " " + valueName(arg)
+		field = payloadField(op.Result.Type, op.Variant, j)
 	}
-	withTag := e.temp("insertvalue %s undef, i8 %s, 0", typ, tag)
-	arg := op.Args[0]
-	e.emitValue(result, "insertvalue %s %s, %s %s, %d", typ, withTag, e.storageType(arg.Type), valueName(arg), payloadField(op.Result.Type, op.Variant))
+	e.emitValue(result, "insertvalue %s %s, %s, %d", typ, aggregate, insert, field)
 }
 
 func fieldIndices(fields []int) string {

@@ -125,7 +125,7 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			delete(active, o)
 			return v, failure
 		case *VariantObj:
-			if !genericVariant(o) && !multiPayload(o) && variantArity(o) == 0 {
+			if !genericVariant(o) && variantArity(o) == 0 {
 				return lengthValue{typ: &types.Named{Obj: o.Enum}, variant: o}, nil
 			}
 		case *TargetConst:

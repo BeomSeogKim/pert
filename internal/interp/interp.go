@@ -236,7 +236,7 @@ func (e *execution) operation(f *frame, op *ir.Op, args []Value) (Value, error) 
 	case ir.VariantTag:
 		return Value{Type: size, Bits: uint64(args[0].Tag)}, nil
 	case ir.VariantPayload:
-		if args[0].Tag == op.Variant && args[0].Payload != nil {
+		if args[0].Tag == op.Variant && args[0].Payload != nil && (len(op.Fields) == 0 || op.Fields[0] == 0) {
 			return *args[0].Payload, nil
 		}
 	case ir.MakeArray:

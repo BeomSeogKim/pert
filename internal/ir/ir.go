@@ -87,7 +87,7 @@ const (
 	Intrinsic      // a chapter 09 intrinsic named Callee, with TypeArgs
 	MakeVariant    // enum, Option or Result value: Variant index, Args = payload
 	VariantTag     // the variant index of Args[0], as usize
-	VariantPayload // the payload of Args[0], known to be variant Variant
+	VariantPayload // payload Fields[0] (0 when Fields is empty) of Args[0], known to be variant Variant
 	MakeArray      // Args are the elements
 	Load           // Slot -> value
 	Store          // Args[0] -> Slot
@@ -108,6 +108,8 @@ const (
 	ThreadReady    // whether reservation of context Args[0] succeeded
 	ThreadStart    // dispatch context Args[0] with the remaining arguments to Callee (H2)
 	ThreadJoin     // join or release context Args[0], optionally yielding the result of Callee (H3-H5)
+	LoadAddr       // the value at the RawPtr Args[0]
+	StoreAddr      // Args[1] -> the place at the RawPtr Args[0]
 )
 
 // Op is one operation. Result is nil when the operation has no value.
@@ -120,7 +122,7 @@ type Op struct {
 	TypeArgs []types.Type // Intrinsic: the B4 type arguments
 	Variant  int          // MakeVariant, VariantPayload
 	Slot     *Slot        // Load, Store, SlotView, StoreField, SlotAddr
-	Fields   []int        // Field, StoreField, FieldAddr: field indices, outermost first
+	Fields   []int        // Field, StoreField, FieldAddr: field indices, outermost first; VariantPayload: the payload position
 	Site     source.Span  // source provenance; for a trapping op its trap site
 }
 

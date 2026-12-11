@@ -215,12 +215,18 @@ func (c *ownershipChecker) transfer(isBreak bool, at source.Span) {
 // I3, I4, O6: identifying the destination does not read its value, except
 // that a compound assignment reads the old value before the right-hand
 // side, and a field is replaced only inside an initialized aggregate.
-// Only an assignment to a whole var reinitializes it.
+// Only an assignment to a whole var reinitializes it. O35, Y23: the
+// destination is mutable storage.
 func (c *ownershipChecker) assign(s *syntax.AssignStmt) {
 	if !c.typed(s.Target) || !c.typed(s.Value) {
 		return
 	}
 	target := ungroupOwnership(s.Target)
+	if c.state != nil && !c.mutable(target) {
+		c.report("LOAN.0002", bodySpan(target), "an assignment requires mutable storage")
+		c.expr(s.Value, ownershipTake)
+		return
+	}
 	if _, whole := target.(*syntax.PathExpr); whole && s.Op == "=" {
 		if param, ok := c.placeObject(target).(*Param); ok && param.Mode == syntax.Write {
 			// O8, O35: the caller's storage stays initialized; the
@@ -338,11 +344,11 @@ func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, 
 	// same ownership modes, so the body has one ownership entry state.
 	pat, bound := pats[0].(*syntax.VariantPat)
 	if bound {
-		for _, id := range pat.Bindings {
+		for j, id := range pat.Bindings {
 			c.bind(id, borrowed)
 			if !borrowed && ownershipContains(c.info.Types[subject], ownershipResultType, make(map[*types.TypeName]bool)) {
 				if local, ok := c.info.Defs[id].(*Local); ok && ownershipContains(local.Type, ownershipResultType, make(map[*types.TypeName]bool)) {
-					c.setResult(local, c.ignoredPayloadObligation(subject, matchKnownVariant(c.info, subject), local.Type))
+					c.setResult(local, c.ignoredPayloadObligation(subject, matchKnownVariant(c.info, subject), local.Type, j))
 				}
 			}
 		}
@@ -361,33 +367,44 @@ func (c *ownershipChecker) checkIgnoredMatchPayloads(subject syntax.Expr, pats [
 	selected := matchKnownVariant(c.info, subject)
 	for _, pattern := range pats {
 		pat, ok := pattern.(*syntax.VariantPat)
-		if !ok || len(pat.Bindings) != 1 || pat.Bindings[0].Name != "_" {
+		if !ok {
 			continue
 		}
 		v, ok := c.info.Uses[pat.Head.Segs[len(pat.Head.Segs)-1]].(*VariantObj)
-		if !ok || multiPayload(v) || (selected != nil && selected.Variant != v.Variant) {
+		if !ok || len(pat.Bindings) != variantArity(v) || (selected != nil && selected.Variant != v.Variant) {
 			continue
 		}
 		payload, same := variantPayload(v, c.info.Types[subject])
-		if !same || !ownershipContains(payload, ownershipResultType, make(map[*types.TypeName]bool)) {
+		if !same {
 			continue
 		}
-		switch c.ignoredPayloadObligation(subject, selected, payload) {
-		case pendingArgumentResult:
-			c.report("RESULT.0001", pat.Bindings[0].Sp, "an ignored owned payload contains a pending Result")
-		case unknownArgumentResult:
-			c.report(UnsupportedCode, pat.Bindings[0].Sp, "discarding an owned payload with unresolved Result obligations not supported in stage 0")
+		for j, id := range pat.Bindings {
+			if id.Name != "_" {
+				continue
+			}
+			if !genericVariant(v) {
+				payload = v.Variant.Payloads[j] // F4: the payload at this position
+			}
+			if !ownershipContains(payload, ownershipResultType, make(map[*types.TypeName]bool)) {
+				continue
+			}
+			switch c.ignoredPayloadObligation(subject, selected, payload, j) {
+			case pendingArgumentResult:
+				c.report("RESULT.0001", id.Sp, "an ignored owned payload contains a pending Result")
+			case unknownArgumentResult:
+				c.report(UnsupportedCode, id.Sp, "discarding an owned payload with unresolved Result obligations not supported in stage 0")
+			}
 		}
 	}
 }
 
 // E4, E30: a freshly constructed payload exposes its obligations directly.
 // Moving a local can transfer a Result already matched by a previous owner.
-func (c *ownershipChecker) ignoredPayloadObligation(subject syntax.Expr, selected *VariantObj, payload types.Type) argumentResult {
+func (c *ownershipChecker) ignoredPayloadObligation(subject syntax.Expr, selected *VariantObj, payload types.Type, position int) argumentResult {
 	switch e := ungroupOwnership(subject).(type) {
 	case *syntax.CallExpr:
-		if selected != nil && len(e.Args) == 1 {
-			return c.argumentResult(e.Args[0].X)
+		if selected != nil && position < len(e.Args) {
+			return c.argumentResult(e.Args[position].X)
 		}
 		if alwaysContainsResult(payload, make(map[*types.TypeName]bool)) {
 			return pendingArgumentResult
@@ -420,7 +437,7 @@ func alwaysContainsResult(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, variant := range t.Obj.Variants {
-			if !alwaysContainsResult(variant.Payload, active) {
+			if !slices.ContainsFunc(variant.Payloads, func(p types.Type) bool { return alwaysContainsResult(p, active) }) {
 				return false
 			}
 		}

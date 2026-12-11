@@ -148,8 +148,10 @@ func loanHasView(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, v := range t.Obj.Variants {
-			if loanHasView(v.Payload, active) {
-				return true
+			for _, p := range v.Payloads {
+				if loanHasView(p, active) {
+					return true
+				}
 			}
 		}
 	}
@@ -176,8 +178,10 @@ func loanHasInvalid(t types.Type, active map[*types.TypeName]bool) bool {
 			}
 		}
 		for _, v := range t.Obj.Variants {
-			if loanHasInvalid(v.Payload, active) {
-				return true
+			for _, p := range v.Payloads {
+				if loanHasInvalid(p, active) {
+					return true
+				}
 			}
 		}
 	}

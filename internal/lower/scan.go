@@ -68,6 +68,7 @@ func (b *builder) scan(node any) {
 	case *syntax.ExprStmt:
 		b.scan(n.X)
 	case *syntax.AssignStmt:
+		b.scan(n.Target)
 		b.scan(n.Value)
 	case *syntax.IfStmt:
 		b.scan(n.Cond)

@@ -72,7 +72,6 @@ func TestBodiesSubsetDiagnostics(t *testing.T) {
 		{"field initializer type", "fn f() -> Point { return Point(x: 1, y: true); }", "TYPE.0001"},
 		{"unknown field selection", "fn f(p: read Point) -> i32 { return p.z; }", "NAME.0001"},
 		{"selection on a scalar", "fn f(p: i32) -> i32 { return p.x; }", "NAME.0001"},
-		{"field assignment to a let", "fn f() { let p = Point(x: 1, y: 2); p.x = 3; }", "TOOL.0015"},
 		{"compound assignment on bool", "fn f() { var b = true; b += false; }", "TYPE.0004"},
 		{"compound operand type", "fn f(x: u8) { var n: u32 = 1; n += x; }", "TYPE.0001"},
 		{"shift operand types", "fn f(x: u32, c: u8) -> u32 { return x << c; }", "TYPE.0001"},

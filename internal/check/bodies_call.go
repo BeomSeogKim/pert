@@ -153,14 +153,13 @@ func (c *bodyChecker) argumentCount(args []*syntax.Arg, n int, sp source.Span) {
 }
 
 func (c *bodyChecker) variantCall(v *VariantObj, e *syntax.CallExpr, want types.Type) (types.Type, types.Type) {
-	if multiPayload(v) {
-		t := c.unsupported(e.Sp, "constructor with multiple payloads")
-		return t, t
-	}
 	n := variantArity(v)
 	if len(e.Args) != n {
 		c.argumentCount(e.Args, n, e.Sp)
 		return invalid, invalid
+	}
+	if !genericVariant(v) {
+		return c.payloadsCall(v, e)
 	}
 	var actual types.Type
 	if n != 0 {
@@ -187,6 +186,29 @@ func (c *bodyChecker) variantCall(v *VariantObj, e *syntax.CallExpr, want types.
 		return f, bodyNever
 	}
 	return f, ret
+}
+
+// T20, Y21: the arguments of a declared variant are its payloads in
+// declared order, each checked against its declared type.
+func (c *bodyChecker) payloadsCall(v *VariantObj, e *syntax.CallExpr) (types.Type, types.Type) {
+	f := &types.Func{Result: &types.Named{Obj: v.Enum}}
+	bad, never := false, false
+	for j, payload := range v.Variant.Payloads {
+		f.Params = append(f.Params, types.Param{Type: payload})
+		switch c.expect(e.Args[j].X, payload, "TYPE.0001") {
+		case invalid:
+			bad = true
+		case bodyNever:
+			never = true
+		}
+	}
+	switch {
+	case bad:
+		return invalid, invalid
+	case never:
+		return f, bodyNever
+	}
+	return f, f.Result
 }
 
 // T20, T22: Option can be inferred from Some's payload. The unused type
@@ -228,15 +250,13 @@ func genericVariant(v *VariantObj) bool {
 }
 
 func variantArity(v *VariantObj) int {
-	if genericVariant(v) && v.Name() != "None" || v.Variant.Payload != nil {
+	if genericVariant(v) {
+		if v.Name() == "None" {
+			return 0
+		}
 		return 1
 	}
-	return 0
-}
-
-func multiPayload(v *VariantObj) bool {
-	d, ok := v.Enum.Decl.(*syntax.EnumDecl)
-	return ok && len(d.Variants[v.Variant.Index].Payload) > 1
+	return len(v.Variant.Payloads)
 }
 
 func variantPayload(v *VariantObj, subject types.Type) (types.Type, bool) {

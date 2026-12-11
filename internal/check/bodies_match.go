@@ -92,10 +92,10 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 		return
 	case *syntax.VariantPat:
 		at = pat.Sp
-		var payload types.Type
-		key, payload = c.variantPattern(p.subject, pat)
-		for _, id := range pat.Bindings {
-			c.patternBinding(id, payload)
+		var payloads []types.Type
+		key, payloads = c.variantPattern(p.subject, pat)
+		for j, id := range pat.Bindings {
+			c.patternBinding(id, payloads[j])
 		}
 	case *syntax.LitPat:
 		at = pat.Sp
@@ -122,12 +122,13 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 	c.recordPattern(p, key, at)
 }
 
-// Y14, Y15, S17: each alternative contributes to coverage. The one payload
-// that stage 0 supports has the same F1 mode in every alternative once its
-// type agrees, because all alternatives inspect or own the same subject.
+// Y14, Y15, S17: each alternative contributes to coverage. Every
+// alternative binds the same names with the same types; a binding then has
+// the same F1 mode in every alternative, because all alternatives inspect or
+// own the same subject.
 func (c *bodyChecker) sharedPattern(p *bodyPatterns, pats []syntax.Pattern) {
-	var first *syntax.Ident
-	var firstType types.Type
+	var first []*syntax.Ident
+	firstTypes := make(map[string]types.Type)
 	valid, haveVariant := true, false
 	for _, pat := range pats {
 		v, ok := pat.(*syntax.VariantPat)
@@ -145,28 +146,31 @@ func (c *bodyChecker) sharedPattern(p *bodyPatterns, pats []syntax.Pattern) {
 			valid = false
 			continue
 		}
-		key, payload := c.variantPattern(p.subject, v)
+		key, payloads := c.variantPattern(p.subject, v)
 		c.recordPattern(p, key, v.Sp)
 		if key == "" {
 			valid = false
 			continue
 		}
-		var binding *syntax.Ident
-		if len(v.Bindings) == 1 && v.Bindings[0].Name != "_" {
-			binding = v.Bindings[0]
+		named := make(map[string]types.Type)
+		var bindings []*syntax.Ident
+		for j, id := range v.Bindings {
+			if id.Name != "_" {
+				named[id.Name] = payloads[j]
+				bindings = append(bindings, id)
+			}
 		}
 		if !haveVariant {
-			first, firstType = binding, payload
+			first, firstTypes = bindings, named
 			haveVariant = true
-		} else if (first == nil) != (binding == nil) || first != nil &&
-			(first.Name != binding.Name || !types.Identical(firstType, payload)) {
+		} else if !sameBindings(firstTypes, named) {
 			c.report("TYPE.0026", v.Sp, "shared-arm alternatives must bind the same names with the same types and ownership modes")
 			valid = false
 		}
 	}
 	if valid {
-		if first != nil {
-			c.patternBinding(first, firstType)
+		for _, id := range first {
+			c.patternBinding(id, firstTypes[id.Name])
 		}
 		return
 	}
@@ -180,24 +184,46 @@ func (c *bodyChecker) sharedPattern(p *bodyPatterns, pats []syntax.Pattern) {
 	}
 }
 
-// S16: a head that resolves to no variant is TYPE.0023; one without a
-// binding is NAME.0001 from Resolve.
-func (c *bodyChecker) variantPattern(subject types.Type, pat *syntax.VariantPat) (string, types.Type) {
+func sameBindings(a, b map[string]types.Type) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, t := range a {
+		if u, ok := b[name]; !ok || !types.Identical(t, u) {
+			return false
+		}
+	}
+	return true
+}
+
+// S16, F4: a head that resolves to no variant is TYPE.0023; one without a
+// binding is NAME.0001 from Resolve. Each binding takes the type of its
+// payload position; all are invalid when the pattern does not match.
+func (c *bodyChecker) variantPattern(subject types.Type, pat *syntax.VariantPat) (string, []types.Type) {
 	obj := c.use(pat.Head)
 	v, _ := obj.(*VariantObj)
 	switch {
 	case obj != nil && v == nil:
 		c.report("TYPE.0023", pat.Sp, "pattern head names no variant")
-	case v != nil && multiPayload(v):
-		c.unsupported(pat.Sp, "pattern with multiple payloads")
 	case subject != invalid && subject != bodyNever && v != nil:
 		payload, same := variantPayload(v, subject)
 		if same && len(pat.Bindings) == variantArity(v) {
-			return v.Name(), payload
+			payloads := make([]types.Type, len(pat.Bindings))
+			for j := range payloads {
+				payloads[j] = payload
+				if !genericVariant(v) {
+					payloads[j] = v.Variant.Payloads[j]
+				}
+			}
+			return v.Name(), payloads
 		}
 		c.report("TYPE.0023", pat.Sp, "variant does not match the subject type or payload arity")
 	}
-	return "", invalid
+	payloads := make([]types.Type, len(pat.Bindings))
+	for j := range payloads {
+		payloads[j] = invalid
+	}
+	return "", payloads
 }
 
 // F12: the arm shares one local per name, so report an unused name once.

@@ -238,8 +238,10 @@ func ownershipContains(t types.Type, test func(types.Type) bool, active map[*typ
 			}
 		}
 		for _, variant := range t.Obj.Variants {
-			if ownershipContains(variant.Payload, test, active) {
-				return true
+			for _, payload := range variant.Payloads {
+				if ownershipContains(payload, test, active) {
+					return true
+				}
 			}
 		}
 	}
