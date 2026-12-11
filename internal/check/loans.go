@@ -119,6 +119,13 @@ func loanFieldsOverlap(a, b string) bool {
 	return true
 }
 
+// O8, O13, O15: on a traversal reborrow, a write parameter or a split
+// range (marked by an @ component) supplies the exclusive parent loan.
+func (ref loanRef) hasExclusiveParent() bool {
+	param, ok := ref.root.(*Param)
+	return ok && param.Mode == syntax.Write || strings.Contains(ref.field, "@")
+}
+
 // O4, O8, O21: a view held in a parameter's incoming value points into
 // caller storage, which outlives the invocation: moving or destroying the
 // parameter does not invalidate it. The parameter remains its origin for
@@ -283,6 +290,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 		root     string
 		use      source.Span
 	}
+	const traversalReborrowPriority = 4
 	// The choice is a total order, independent of map iteration: priority,
 	// then the earlier surviving use, the root's name and the code.
 	record := func(priority int, code string, root any, use source.Span) {
@@ -310,7 +318,7 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 				// S14, H4, H9, O13, Q2, Q4 (VOTE10 2, VOTE11 3): a direct
 				// loan conflicts with moves and replacements as with other
 				// exclusive accesses. A view or reborrow takes precedence.
-				record(5, "LOAN.0010", ref.root, live[slot])
+				record(6, "LOAN.0010", ref.root, live[slot])
 				continue
 			}
 			if e.kill != nil && ref.root == e.kill && ref.kind != loanReserved {
@@ -327,12 +335,16 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 					// Access through the split binding itself (including descendants).
 				case exclusive && (ref.kind == loanView || ref.kind == loanThreadView):
 					record(3, "LOAN.0001", ref.root, live[slot])
+				case exclusive && ref.kind == loanTraversalReborrow && ref.hasExclusiveParent():
+					// S14, O13, O33, Q4 (VOTE12): identify the live
+					// traversal even if its split parent is also live.
+					record(traversalReborrowPriority, "LOAN.0008", ref.root, c.traversalSources[slot])
 				case ref.kind == loanSplit:
-					record(4, "LOAN.0008", ref.root, live[slot])
+					record(5, "LOAN.0008", ref.root, live[slot])
 				case exclusive || ref.kind == loanExclusive || ref.kind == loanThreadWrite:
 					// Q4: LOAN.0010 applies only absent the more specific
 					// reborrow trigger, LOAN.0008.
-					record(5, "LOAN.0010", ref.root, live[slot])
+					record(6, "LOAN.0010", ref.root, live[slot])
 				}
 			}
 		}
@@ -345,7 +357,12 @@ func (c *loanWalk) checkEvent(e loanEvent, in loanState, live loanLive) {
 	case "LOAN.0009":
 		c.report(best.code, e.at, "invalidation of the reserved destination "+best.root+" before its store", best.use)
 	case "LOAN.0008", "LOAN.0010":
-		c.report(best.code, e.at, "incompatible overlapping accesses to "+best.root, best.use)
+		d := c.report(best.code, e.at, "incompatible overlapping accesses to "+best.root, best.use)
+		if best.priority == traversalReborrowPriority {
+			// I6, O33: the reservation may have already reported the
+			// split conflict at the same store. Attach the traversal.
+			d.Related = append(d.Related[:0], diag.Related{Role: "surviving_use", Span: diag.FromSource(best.use)})
+		}
 	}
 }
 
@@ -383,20 +400,21 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 	}
 }
 
-func (c *loanWalk) report(code string, at source.Span, msg string, related source.Span) {
+func (c *loanWalk) report(code string, at source.Span, msg string, related source.Span) *diag.Occurrence {
 	key := struct {
 		code string
 		span source.Span
 	}{code, at}
-	if c.reported[key] {
-		return
+	if index, ok := c.reported[key]; ok {
+		return &c.ds[index]
 	}
-	c.reported[key] = true
+	c.reported[key] = len(c.ds)
 	d := diag.At(code, diag.Error, at, msg)
 	if related.File != nil {
 		d.Related = []diag.Related{{Role: "surviving_use", Span: diag.FromSource(related)}}
 	}
 	c.ds = append(c.ds, d)
+	return &c.ds[len(c.ds)-1]
 }
 
 func loanRootName(root any) string {

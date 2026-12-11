@@ -27,10 +27,8 @@ func oracleSeeds() []oracleRow {
 		add("R04-03-explicit-view-"+edge, "element", "iteration", edge, view, ordinary, "S14,O18,O21,Q4",
 			"fn f() { var a: [u8; 1] = [1]; for b in a[..] { _ = b; a[0] = 2; "+edge+"; } }", "LOAN.0001")
 	}
-	add("R04-03-writable-slice", "element", "iteration", next, view, ordinary, "S14,O13,O21,Q4",
-		"fn f(a: write Bytes) { for b in a { _ = b; a[0] = 0; } }")
-	rows[len(rows)-1].errors = []string{"LOAN.0001", "LOAN.0010"}
-	rows[len(rows)-1].vote = "S14/Q4: exact code for conflict with implicit shared iteration of a write slice"
+	add("R04-03-writable-slice", "element", "iteration", next, view, ordinary, "S14,O13,O21,Q4,VOTE12",
+		"fn f(a: write Bytes) { for b in a { _ = b; a[0] = 0; } }", "LOAN.0008")
 	add("R04-04-reservation", "binding", "assignment-rhs", next, "reservation", ordinary, "I3,I6,Q4",
 		"fn identity(b: Buffer) -> Buffer { return move(b); } fn f(b: Buffer) -> Buffer { var x = move(b); x = identity(move(x)); return move(x); }", "LOAN.0009")
 	const pairChange = "struct Pair { value: u8 } fn changing(p: write Pair) -> Pair { p.value = 2u8; return Pair(value: 3u8); } "

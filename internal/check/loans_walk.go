@@ -33,8 +33,11 @@ type loanWalk struct {
 	reported    map[struct {
 		code string
 		span source.Span
-	}]bool
+	}]int
 	excluded map[any]bool // G10: arms excluded from the target's checking
+
+	// S14, O33: the source of each traversal loan.
+	traversalSources map[loanSlot]source.Span
 }
 
 // armExcluded marks the edge into an arm that G10 excludes as unreachable.
@@ -64,7 +67,7 @@ func newLoanWalk(contracts *loanContracts, f *syntax.FnDecl, excluded map[any]bo
 		reported: make(map[struct {
 			code string
 			span source.Span
-		}]bool),
+		}]int),
 	}
 	c.events = append(c.events, loanEvent{})
 	c.tails = []int{0}
@@ -493,12 +496,17 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 		return
 	}
 	var iter loanSlot
+	at := bodySpan(s.Iter)
 	switch c.info.Types[s.Iter].(type) {
 	case *types.Slice, *types.Array:
 		// S14, O36: traverse the selected storage directly. A temporary
 		// array does not borrow any existing place.
 		iter = c.slot()
-		c.wholeSequence(s.Iter, bodySpan(s.Iter), iter, loanTraversal, false)
+		if c.traversalSources == nil {
+			c.traversalSources = make(map[loanSlot]source.Span)
+		}
+		c.traversalSources[iter] = at
+		c.wholeSequence(s.Iter, at, iter, loanTraversal, false)
 	default:
 		iter = c.expr(s.Iter, false)
 	}
@@ -506,7 +514,7 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 	if ranged {
 		uses = append(uses, c.expr(s.End, false))
 	}
-	head := c.emit(loanEvent{at: bodySpan(s.Iter), uses: uses})
+	head := c.emit(loanEvent{at: at, uses: uses})
 	if head < 0 {
 		return
 	}

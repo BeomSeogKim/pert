@@ -362,8 +362,8 @@ func oracleIterationRows() []oracleRow {
 // field, an element or a field of a write parameter, lends that storage
 // through every exit of the body. A write into the traversed array
 // conflicts; a write to a disjoint sibling does not. VOTE11 Q3 pins bare
-// local traversal to LOAN.0010. An explicit view gives LOAN.0001, and bare
-// traversal through a write parameter remains open.
+// local traversal to LOAN.0010. An explicit view gives LOAN.0001, and
+// VOTE12 pins bare traversal through a write parameter to LOAN.0008.
 func oracleProjectedIterationRows() []oracleRow {
 	const helpers = oracleScalarHelpers + `
 struct Row { a: [u8; 2], n: u8 }
@@ -401,8 +401,9 @@ struct Grid { r: Row, m: [[u8; 2]; 2] }
 					case form.name == "view":
 						row.errors = []string{"LOAN.0001"}
 					case c.carrier == "write-parameter":
-						row.errors = []string{"LOAN.0001", "LOAN.0010"}
-						row.vote = "S14/Q4: does implicit iteration count as a view for LOAN.0001, or use LOAN.0010?"
+						row.live = "shared-loan"
+						row.rules += ",VOTE12"
+						row.errors = []string{"LOAN.0008"}
 					default:
 						row.live = "shared-loan"
 						row.rules += ",VOTE11 Q3"

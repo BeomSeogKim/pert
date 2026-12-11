@@ -131,9 +131,9 @@ func TestLoansSoundness(t *testing.T) {
 		{"write before return under an iteration loan",
 			"fn f() { var a: [u8; 1] = [1]; for b in a { _ = b; a[0] = 2; return; } }",
 			[]string{"LOAN.0010"}},
-		{"write under the iteration loan of a writable slice",
+		{"write under the iteration loan of a writable slice", // S14, O13, Q4 (VOTE12)
 			"fn f(a: write Bytes) { for b in a { _ = b; a[0] = 0; } }",
-			[]string{"LOAN.0010"}},
+			[]string{"LOAN.0008"}},
 		{"write after the iteration loan ends",
 			"fn f(a: write Bytes) { var c: [u8; 1] = [1]; for b in c { _ = b; break; } c[0] = 2; for b in a { _ = b; } a[0] = 0; }",
 			nil},
@@ -218,7 +218,7 @@ func TestLoansSoundness(t *testing.T) {
 			var got []string
 			for _, d := range Loans(prog) {
 				got = append(got, d.Code)
-				if (d.Code == "LOAN.0001" || d.Code == "LOAN.0007" || d.Code == "LOAN.0010") &&
+				if (d.Code == "LOAN.0001" || d.Code == "LOAN.0007" || d.Code == "LOAN.0008" || d.Code == "LOAN.0010") &&
 					(len(d.Related) != 1 || d.Related[0].Role != "surviving_use" || d.Related[0].Span == (diag.Span{})) {
 					t.Errorf("missing surviving use on %+v", d)
 				}

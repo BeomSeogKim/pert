@@ -23,6 +23,8 @@ func TestBatch11TraversalLoans(t *testing.T) {
 			nil},
 		{"scalar copy element store", "fn f() { var a = [1u8]; for x in a { a[0usize] = x; } }",
 			[]string{"LOAN.0010@a[0usize]"}},
+		{"store through a local in a nested traversal", structs + "fn f() { " + makeS + "for item in s.cells { for x in item.a { s.cells[0usize].a[0usize] = x; } } }",
+			[]string{"LOAN.0010@s.cells[0usize].a[0usize]"}},
 		{"scalar copy root replacement", "fn f() { var a = [1u8]; for x in a { a = [x]; } }",
 			[]string{"LOAN.0010@a"}},
 		{"compound element store before continue", "fn f() { var a = [1u8]; for x in a { a[0usize] += x; continue; } }",
@@ -49,8 +51,8 @@ func TestBatch11TraversalLoans(t *testing.T) {
 	}
 }
 
-// S14, O13, I5: the traversal loan remains live when an exclusive
-// operand access happens in any expression context in the loop body.
+// S14, O13, I5, Q4 (VOTE11, VOTE12): the traversal loan remains live
+// when an exclusive operand access happens in any expression context.
 func TestBatch11TraversalAccessContexts(t *testing.T) {
 	const prelude = `
 fn set(x: write u8) -> u8 { x = 1u8; return x; }
@@ -72,14 +74,20 @@ fn worker(x: u8) { _ = x; }
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			params := ""
+			localParams, loanParams := "", "a: write [u8; 1]"
 			if test.name == "spawn argument" {
-				params = "t: read Threads"
+				localParams = "t: read Threads"
+				loanParams += ", " + localParams
 			}
-			src := prelude + "fn f(" + params + ") -> Result<u8, u8> { var a = [1u8]; for _ in a { " + test.body + " } return Ok(1u8); }"
-			want := []string{"LOAN.0010@write a[0usize]"}
-			if got := batch11LoanDiagnostics(t, src); !slices.Equal(got, want) {
-				t.Errorf("got %v, want %v", got, want)
+			for _, carrier := range []struct{ params, setup, code string }{
+				{localParams, "var a = [1u8]; ", "LOAN.0010"},
+				{loanParams, "", "LOAN.0008"},
+			} {
+				src := prelude + "fn f(" + carrier.params + ") -> Result<u8, u8> { " + carrier.setup + "for _ in a { " + test.body + " } return Ok(1u8); }"
+				want := []string{carrier.code + "@write a[0usize]"}
+				if got := batch11LoanDiagnostics(t, src); !slices.Equal(got, want) {
+					t.Errorf("got %v, want %v", got, want)
+				}
 			}
 		})
 	}
