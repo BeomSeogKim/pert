@@ -316,14 +316,17 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 	case *types.Slice:
 		elem = t.Elem
 	case *types.Array:
-		// S14, Y23: a bare array is traversed under a shared loan of its
-		// storage, as `a[..]` would lend it. Stage 0 lends only bindings
-		// and constants, and spills only a temporary that copies.
+		// S14, Y23: a bare array place is traversed under a shared loan of
+		// its storage, as `a[..]` would lend it. Stage 0 lends a binding, a
+		// constant and a projection of a binding, and spills only a
+		// temporary that copies.
 		switch {
 		case IterBorrows(c.info, s.Iter):
 			elem = t.Elem
-		case c.arrayPlace(s.Iter) || !bodyCopies(t.Elem):
-			c.unsupported(s.Sp, "iteration over a projected array or an array temporary that does not copy")
+		case c.arrayPlace(s.Iter):
+			c.unsupported(s.Sp, "iteration over a projection of a constant array")
+		case !bodyCopies(t.Elem):
+			c.unsupported(s.Sp, "iteration over an array temporary that does not copy")
 		default:
 			elem = t.Elem
 		}
@@ -340,21 +343,44 @@ func (c *bodyChecker) forStmt(s *syntax.ForStmt) bool {
 }
 
 // IterBorrows reports whether the source of a `for` loop is a bare array
-// that names a binding or a constant, whose storage the loop lends whole
-// (S14, O18). Any other bare array source is a temporary.
+// place whose storage the loop lends whole (S14, O18, Y23): a binding or a
+// constant, or a field or an element reached from a binding through any
+// chain of projections, also through a write parameter. Any other bare
+// array source is a temporary.
 func IterBorrows(info *Info, e syntax.Expr) bool {
 	if _, ok := info.Types[e].(*types.Array); !ok {
 		return false
 	}
-	path, ok := ungroupOwnership(e).(*syntax.PathExpr)
-	if !ok {
-		return false
+	if path, ok := ungroupOwnership(e).(*syntax.PathExpr); ok {
+		_, constant := info.Uses[path.Path.Segs[len(path.Path.Segs)-1]].(*Const)
+		return constant || iterBinding(info, path)
 	}
-	switch info.Uses[path.Path.Segs[len(path.Path.Segs)-1]].(type) {
-	case *Local, *Param, *Const:
-		return true
+	return iterBinding(info, e)
+}
+
+// iterBinding reports a binding, or a field or an element projected from
+// one, that has storage to lend.
+func iterBinding(info *Info, e syntax.Expr) bool {
+	switch e := e.(type) {
+	case *syntax.PathExpr:
+		switch info.Uses[e.Path.Segs[len(e.Path.Segs)-1]].(type) {
+		case *Local, *Param:
+			return true
+		}
+	case *syntax.ParenExpr:
+		return iterBinding(info, e.X)
+	case *syntax.IndexExpr:
+		return e.Index != nil && iterBinding(info, e.X)
+	case *syntax.SelectExpr:
+		return iterBinding(info, e.X)
 	}
 	return false
+}
+
+// CopiesImplicitly reports whether a value of t is copied by a read
+// (O1); otherwise S14 lends a traversed element instead of copying it.
+func CopiesImplicitly(t types.Type) bool {
+	return bodyCopies(t)
 }
 
 // iterable reports whether t is a source type S14 traverses.

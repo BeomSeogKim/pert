@@ -231,7 +231,7 @@ func TestLoansTypedMove(t *testing.T) {
 
 func TestLoansSkipUnsupportedBodies(t *testing.T) {
 	prog := program(t, map[string]string{
-		"app::a": "struct P { a: [u8; 1] } fn f(p: P) { var a = [0u8]; let v = a[..]; for x in p.a { _ = x; } _ = len(v); }",
+		"app::a": "fn g(b: Buffer) -> [Buffer; 1] { return [move(b)]; } fn f(b: Buffer) { var a = [0u8]; let v = a[..]; for x in g(move(b)) { _ = x; } _ = len(v); }",
 	})
 	for _, stage := range []func(*Program) []diag.Occurrence{Collect, Resolve, DeclTypes} {
 		if ds := stage(prog); len(ds) != 0 {

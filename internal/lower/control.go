@@ -438,9 +438,11 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 		b.rangeFor(s)
 		return
 	}
-	// S14, O18: a bare array is traversed through a view of its slot, or of
-	// a spilled temporary; a bare slice is already a view.
-	view := b.sequence(s.Iter, s.Sp, false, nil)
+	// S14, O18, Y23: a bare array is traversed through a view of its
+	// storage: a binding's slot, the place a projection of a binding
+	// selects, or a spilled temporary; a bare slice is already a view.
+	projected := check.IterBorrows(b.info, s.Iter) && b.object(s.Iter) == nil
+	view := b.sequence(s.Iter, s.Sp, projected, nil)
 	if !b.live() {
 		return
 	}
@@ -460,6 +462,15 @@ func (b *builder) forStmt(s *syntax.ForStmt) {
 	}
 	length := b.emit(ir.Op{Kind: ir.ViewLen, Args: []*ir.Value{view}}, size, s.Sp)
 	zero := b.constant(size, "0", s.Sp)
+	if !check.CopiesImplicitly(elem) {
+		// S14, O19: an element that does not copy is a shared loan of the
+		// element in the traversed storage, so the loop variable names
+		// that place and never a copy of it.
+		b.countedPlaces(s, zero, length, func(index *ir.Value) *ir.Value {
+			return b.emit(ir.Op{Kind: ir.ElemAddr, Args: []*ir.Value{view, index}}, &types.RawPtr{Elem: elem}, s.Binding.Sp)
+		})
+		return
+	}
 	b.counted(s, zero, length, func(index *ir.Value) *ir.Value {
 		return b.emit(ir.Op{Kind: ir.ViewIndex, Args: []*ir.Value{view, index}}, elem, s.Binding.Sp)
 	})
@@ -483,6 +494,27 @@ func (b *builder) rangeFor(s *syntax.ForStmt) {
 // binding the value that element gives for the index. The increment cannot
 // overflow because index < limit holds before it.
 func (b *builder) counted(s *syntax.ForStmt, start, limit *ir.Value, element func(index *ir.Value) *ir.Value) {
+	b.countedLoop(s, start, limit, func(index *ir.Value) {
+		b.bind(s.Binding, element(index), s.Binding.Sp)
+	})
+}
+
+// countedPlaces binds the loop variable, for each index, to the storage
+// that the address element returns.
+func (b *builder) countedPlaces(s *syntax.ForStmt, start, limit *ir.Value, element func(index *ir.Value) *ir.Value) {
+	b.countedLoop(s, start, limit, func(index *ir.Value) {
+		addr := element(index)
+		if s.Binding.Name == "_" || !b.live() {
+			return
+		}
+		elem := addr.Type.(*types.RawPtr).Elem
+		slot := &ir.Slot{ID: len(b.fn.Slots), Name: s.Binding.Name, Type: elem, Ref: addr}
+		b.fn.Slots = append(b.fn.Slots, slot)
+		b.bindings[b.info.Defs[s.Binding]] = binding{slot: slot}
+	})
+}
+
+func (b *builder) countedLoop(s *syntax.ForStmt, start, limit *ir.Value, bindElement func(index *ir.Value)) {
 	t := start.Type
 	head, body, done := b.block(t), b.block(), b.block()
 	b.end(&ir.Jump{To: head, Args: []*ir.Value{start}})
@@ -496,7 +528,7 @@ func (b *builder) counted(s *syntax.ForStmt, start, limit *ir.Value, element fun
 	current := &loop{done: done}
 	b.loop = current
 	b.current = body
-	b.bind(s.Binding, element(index), s.Binding.Sp)
+	bindElement(index)
 	b.stmts(s.Body)
 	if b.live() {
 		b.continueLoop(s.Sp)

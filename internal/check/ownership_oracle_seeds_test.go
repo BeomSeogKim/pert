@@ -307,5 +307,24 @@ func oracleSeeds() []oracleRow {
 		"const D: bool = false; fn stop() -> never { unreachable(); } fn f() -> never { _ = D && stop(); }", "FLOW.0001")
 	add("T113-length-float-selects", "element", "const-length", next, plain, "constant-pruned", "T3,T29,E24,I19",
 		"fn f(x: read [u8; if 2.0f64 > 1.0f64 { 1usize / 0usize } else { 1usize }]) -> usize { return len(x); }", "CONST.0003")
+	// T115, S14, O19, O21: a non-copy loop variable is a shared loan of
+	// the element in the traversed storage, so a view through it has the
+	// caller's origin and stays live after the loop.
+	const cells = "struct Cell { a: [u8; 1] } struct S { cells: [Cell; 2] } "
+	add("T115-return-element-view-write", "write-parameter", "iteration", "return", view, ordinary, "S14,O19,O21",
+		cells+"fn f(s: write S) -> View<Bytes> from s { for item in s.cells { return item.a[..]; } return s.cells[0].a[..]; }")
+	add("T115-return-element-view-read", "nested-field", "iteration", "return", view, ordinary, "S14,O19",
+		cells+"fn f(s: read S) -> View<Bytes> from s { for item in s.cells { if item.a[0usize] == 2u8 { return item.a[..]; } } return s.cells[0].a[..]; }")
+	add("T115-return-binding-element-view", "binding", "iteration", "return", view, ordinary, "S14,O19",
+		"struct Cell { a: [u8; 1] } fn f(s: read [Cell; 2]) -> View<Bytes> from s { for item in s { return item.a[..]; } return s[0usize].a[..]; }")
+	add("T115-write-after-loop", "field", "iteration", "break", view, ordinary, "S14,O13,O21",
+		"struct Row { a: [u8; 2], n: u8 } fn f() -> u8 { var r = Row(a: [1u8, 2u8], n: 0u8); for x in r.a { _ = x; break; } r.a[0usize] = 9u8; return r.a[0usize]; }")
+	add("T115-element-view-outlives-loop", "element", "iteration", "break", view, ordinary, "S14,O21,Q4",
+		cells+"fn f(s: write S) -> u8 { var v = s.cells[1usize].a[..]; for item in s.cells { v = item.a[..]; break; } s.cells[0usize].a[0usize] = 1u8; return v[0usize]; }", "LOAN.0001")
+	add("T115-element-view-ends", "element", "iteration", "break", view, ordinary, "S14,O21",
+		cells+"fn f(s: write S) -> u8 { var v = s.cells[1usize].a[..]; for item in s.cells { v = item.a[..]; break; } let n = v[0usize]; s.cells[0usize].a[0usize] = 1u8; return n; }")
+	add("T115-non-copy-temporary", "fresh-temporary", "iteration", next, plain, ordinary, "S14,Y23",
+		"struct Cell { a: [u8; 1] } fn mk() -> [Cell; 1] { return [Cell(a: [1u8])]; } fn f() -> u8 { var n = 0u8; for item in mk() { n = item.a[0usize]; } return n; }")
+	rows[len(rows)-1].vote = "S14: may a non-copy array temporary be traversed (spilled for the loop) or is it unsupported in stage 0?"
 	return rows
 }

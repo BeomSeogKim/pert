@@ -1,4 +1,3 @@
 # The known-mismatch list may only shrink. Remove an entry when the cell
 # agrees with the spec. Never add an entry to make a regression pass.
 # Cell ID followed by mismatch kind.
-TestOwnershipOracle/seed/R06-01-projected-iteration-source rejects-valid

@@ -216,6 +216,7 @@ func oracleMatrix() []oracleRow {
 	}
 	rows = append(rows, oracleComparisonRows()...)
 	rows = append(rows, oracleIterationRows()...)
+	rows = append(rows, oracleProjectedIterationRows()...)
 	rows = append(rows, oracleCarrierRows()...)
 	return append(rows, oracleLifetimeRows()...)
 }
@@ -351,6 +352,59 @@ func oracleIterationRows() []oracleRow {
 				edge: edge, live: "shared-view", arm: "ordinary", rules: "S14,O18,O21,Q4", errors: []string{"LOAN.0001"},
 				source: oracleScalarHelpers + fmt.Sprintf("fn f(flag: bool) -> %s { _ = flag; %s %s return %s; }", result, setup, stmt, last),
 			})
+		}
+	}
+	return rows
+}
+
+// S14, O13, O18, O21: a loop over a projected array, a field, a nested
+// field, an element or a field of a write parameter, lends that storage
+// through every exit of the body. A write into the traversed array
+// conflicts; a write to a disjoint sibling does not. The bare form shares
+// the S14/Q4 vote of R04-03; the explicit view makes LOAN.0001 definite.
+func oracleProjectedIterationRows() []oracleRow {
+	const helpers = oracleScalarHelpers + `
+struct Row { a: [u8; 2], n: u8 }
+struct Grid { r: Row, m: [[u8; 2]; 2] }
+`
+	const grid = "var g = Grid(r: Row(a: [1u8, 2u8], n: 0u8), m: [[1u8, 2u8], [3u8, 4u8]]);"
+	var rows []oracleRow
+	for _, c := range []struct{ carrier, source, overlap, disjoint, param, setup string }{
+		{"field", "r.a", "r.a[0usize]", "r.n", "", "var r = Row(a: [1u8, 2u8], n: 0u8);"},
+		{"nested-field", "g.r.a", "g.r.a[1usize]", "g.r.n", "", grid},
+		{"element", "g.m[1usize]", "g.m[1usize][0usize]", "g.r.n", "", grid},
+		{"write-parameter", "p.a", "p.a[0usize]", "p.n", ", p: write Row", ""},
+	} {
+		for _, edge := range oracleEdges {
+			for _, form := range []struct{ name, suffix string }{{"bare", ""}, {"view", "[..]"}} {
+				for _, relation := range []string{"overlap", "disjoint"} {
+					access := c.overlap
+					if relation == "disjoint" {
+						access = c.disjoint
+					}
+					exit := oracleEffect(edge, "touch(write "+access+")", "0u8")
+					result, last := "u8", "0u8"
+					if edge == "propagate" {
+						result, last = "Result<u8, u8>", "Ok(0u8)"
+					}
+					row := oracleRow{
+						name:    "iteration-projected/" + c.carrier + "/" + form.name + "/" + edge + "/" + relation,
+						carrier: c.carrier, operand: "iteration-body", edge: edge, live: "shared-view", arm: "ordinary",
+						rules: "S14,O13,O18,O21,Q4",
+						source: helpers + fmt.Sprintf("fn f(flag: bool%s) -> %s { _ = flag; %s for item in %s%s { _ = item; _ = %s; } return %s; }",
+							c.param, result, c.setup, c.source, form.suffix, exit, last),
+					}
+					switch {
+					case relation == "disjoint":
+					case form.name == "view":
+						row.errors = []string{"LOAN.0001"}
+					default:
+						row.errors = []string{"LOAN.0001", "LOAN.0010"}
+						row.vote = "S14/Q4: does implicit iteration count as a view for LOAN.0001, or use LOAN.0010?"
+					}
+					rows = append(rows, row)
+				}
+			}
 		}
 	}
 	return rows

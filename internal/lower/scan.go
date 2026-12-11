@@ -86,6 +86,11 @@ func (b *builder) scan(node any) {
 			}
 		}
 	case *syntax.ForStmt:
+		if n.End == nil && check.IterBorrows(b.info, n.Iter) && b.object(n.Iter) == nil {
+			// S14, O18, Y23: the loop lends the storage of a projected
+			// array place.
+			b.addressRoot(n.Iter)
+		}
 		b.scan(n.Iter)
 		b.scan(n.End)
 		b.scan(n.Body)
