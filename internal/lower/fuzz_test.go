@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,11 +23,39 @@ import (
 	"pert/internal/syntax"
 )
 
+// maxFuzzLen bounds the work of one fuzz input. The checker tracks every
+// element of an array, so the time of the pipeline grows with the longest
+// array: the T135 seed's 1048576-element arrays took 8 s unloaded and
+// failed the deadline under load (B-8). 70000 is the longest array the
+// seeds need to cross the in-memory threshold of T135 (8192) and keeps
+// the work of an input far below the hang deadline. The large-array
+// behaviour at full size is run natively by large_arrays_native_test.go.
+const maxFuzzLen = 70000
+
+// arrayLen matches the length of an array type or repeat expression: a
+// decimal literal after the semicolon of `[T; N]` and `[v; N]`.
+var arrayLen = regexp.MustCompile(`(;\s*)(\d[\d_]*)`)
+
+// boundArrays rewrites every array length above maxFuzzLen to maxFuzzLen,
+// so the work of an input does not depend on how large an array it names.
+func boundArrays(s string) string {
+	return arrayLen.ReplaceAllStringFunc(s, func(m string) string {
+		parts := arrayLen.FindStringSubmatch(m)
+		n, err := strconv.ParseUint(strings.ReplaceAll(parts[2], "_", ""), 10, 64)
+		if err == nil && n <= maxFuzzLen {
+			return m
+		}
+		return parts[1] + strconv.Itoa(maxFuzzLen)
+	})
+}
+
 // FuzzPipeline checks that one module's source gets an answer from every
 // stage of pert check, and, when the check finds no error, from lowering
 // and LLVM emission: no stage panics (D22: a panic is an internal failure)
 // and the whole pipeline terminates within a deadline. The stages run in
-// the order of the driver's checkProgram. The seeds are every .pert file
+// the order of the driver's checkProgram. Array lengths above maxFuzzLen
+// are lowered to it first, so that the work of an input is bounded; the
+// deadline only detects a hang and is far above the work of any seed. The seeds are every .pert file
 // under a testdata directory of internal/; testdata/fuzz/FuzzPipeline holds
 // the inputs that once crashed or hung a stage.
 func FuzzPipeline(f *testing.F) {
@@ -57,7 +87,7 @@ func FuzzPipeline(f *testing.F) {
 					done <- fmt.Sprintf("panic in %s: %v\n%s", stage.Load(), r, debug.Stack())
 				}
 			}()
-			runPipeline(s, func(name string) { stage.Store(name) })
+			runPipeline(boundArrays(s), func(name string) { stage.Store(name) })
 			done <- ""
 		}()
 		select {
@@ -133,4 +163,19 @@ func failed(ds []diag.Occurrence) bool {
 	return slices.ContainsFunc(ds, func(d diag.Occurrence) bool {
 		return d.Sev == diag.Error || d.Code == check.UnsupportedCode
 	})
+}
+
+func TestBoundArrays(t *testing.T) {
+	for in, want := range map[string]string{
+		"[7u8; 1048576]":                "[7u8; 70000]",
+		"[u8; 1_048_576]":               "[u8; 70000]",
+		"[0u16; 70000]":                 "[0u16; 70000]",
+		"[1u8;99999999999999999999999]": "[1u8;70000]",
+		"[0u8; 16]":                     "[0u8; 16]",
+		"let x = 1048576;":              "let x = 1048576;",
+	} {
+		if got := boundArrays(in); got != want {
+			t.Errorf("boundArrays(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
