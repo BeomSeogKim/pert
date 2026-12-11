@@ -106,6 +106,7 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 		// Y24: an integer, char or bool literal matches by equality.
 		at = pat.Sp
 		if pat.Lit.Kind != "int" && pat.Lit.Kind != "bool" && pat.Lit.Kind != "char" {
+			// Guard: the parser rejects float and text patterns (Y24, SYN.0005).
 			c.unsupported(pat.Sp, "literal pattern form")
 			c.info.Types[pat.Lit] = invalid
 			break

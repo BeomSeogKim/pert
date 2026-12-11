@@ -230,6 +230,8 @@ type Info struct {
 	Defs map[*syntax.Ident]Object
 	// Types gives the type of each checked expression.
 	Types map[syntax.Expr]types.Type
+	// writeViews marks each write parameter type reported under O39.
+	writeViews map[syntax.Type]bool
 	// ConstantBools gives the value of each condition, short-circuit
 	// left operand and Boolean match subject that I19 constant evaluation
 	// establishes in Bodies, beyond a literal (G30). Target constants are

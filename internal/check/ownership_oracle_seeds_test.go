@@ -243,10 +243,11 @@ func oracleSeeds() []oracleRow {
 	add("R07-01-false-and-mixed-arms", "fresh-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,E4,O37",
 		"fn see(x: read Option<Result<u8, u8>>) -> bool { _ = x; return true; } fn f(flag: bool, x: read Option<Result<u8, u8>>) -> bool { return false && see(if flag { x } else { Some(Ok(1u8)) }); }", "RESULT.0001")
 	for _, op := range []struct{ name, left string }{{"false-and", "false &&"}, {"true-or", "true ||"}} {
-		// Stage-0 fence (T104): a projection from a call result holding an
-		// Option<Result> answers TOOL.0015, in unselected code as well.
-		add("R07-01-"+op.name+"-projected-fence", "projected-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,O36",
-			"struct H { a: Option<Result<u8, u8>>, b: u8 } fn mkh() -> H { return H(a: None, b: 1u8); } fn f() -> bool { return "+op.left+" mkh().b == 1u8; }", "TOOL.0015")
+		// A projection from a call result holding an Option<Result> ends
+		// the whole temporary, whose possibly present Result is pending
+		// (E31, 1cecbdf; was the T104 TOOL.0015 fence), also unselected.
+		add("R07-01-"+op.name+"-projected-fence", "projected-temporary", "short-circuit", next, result, "constant-pruned", "G9,G10,O36,E31",
+			"struct H { a: Option<Result<u8, u8>>, b: u8 } fn mkh() -> H { return H(a: None, b: 1u8); } fn f() -> bool { return "+op.left+" mkh().b == 1u8; }", "RESULT.0001")
 	}
 	add("R07-01-false-and-break-stays", "binding", "short-circuit", "break", flow, "constant-pruned", "G10,S16,O6",
 		uses+"fn f(flag: bool) { var p = Pair(x: 1u8); while flag { sink(move(p)); _ = false && (if flag { break } else { true }); p = Pair(x: 2u8); } see(p); }")
@@ -623,6 +624,26 @@ func oracleSeeds() []oracleRow {
 		{"move-out", next, "fn f(a: read Allocator) -> usize { let b = mk(a).b; return len(b.bytes); }", []string{"OWN.0004"}},
 	} {
 		add("T135-temporary-projection-"+tc.name, "projected-temporary", "projection", tc.edge, "cleanup", ordinary, "O37,E4,O22,S14", tempS+tc.src, tc.codes...)
+	}
+	// T136, E31 (VOTE8 J2): a possibly present owned Result is pending for
+	// E4 and E5: discarding, overwriting or abandoning it on a normal exit,
+	// the error exit of another ? included, is RESULT.0001 unless it is
+	// discharged or transferred.
+	const maybe = "fn maybe(flag: bool) -> Option<Result<u8, u8>> { if flag { return Some(Ok(1u8)); } return None; } "
+	const handle = "match move(x) { Some(r) => { match move(r) { Ok(_) => {}, Err(_) => {} } }, None => {} }"
+	for _, tc := range []struct {
+		name, edge, src string
+		codes           []string
+	}{
+		{"discard", next, "fn f(flag: bool) { _ = maybe(flag); }", []string{"RESULT.0001"}},
+		{"scope-exit", next, "fn f(flag: bool) { let x = maybe(flag); }", []string{"RESULT.0001"}},
+		{"held-across-propagate", "propagate", "fn f(flag: bool, step: Result<u8, u8>) -> Result<u8, u8> { let x = maybe(flag); let n = move(step)?; " + handle + " return Ok(n); }", []string{"RESULT.0001"}},
+		{"overwrite", next, "fn f(flag: bool) { var x = maybe(flag); x = None; " + handle + " }", []string{"RESULT.0001"}},
+		{"explicit-none", next, "fn f() { let x: Option<Result<u8, u8>> = None; _ = x; }", nil},
+		{"handled", next, "fn f(flag: bool) { let x = maybe(flag); " + handle + " }", nil},
+		{"transferred", "return", "fn f(flag: bool) -> Option<Result<u8, u8>> { let x = maybe(flag); return move(x); }", nil},
+	} {
+		add("T136-possible-result-"+tc.name, "binding", "possible-result", tc.edge, result, ordinary, "E31,E4,E5", maybe+tc.src, tc.codes...)
 	}
 	return rows
 }

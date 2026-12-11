@@ -23,9 +23,8 @@ func TestWriteParamBodies(t *testing.T) {
 		{"store through a write struct field", "struct S { a: u8, b: u16 } fn set(s: write S) { s.b = 7; s.a += 1; }", ""},
 		{"replace a write array", "fn reset(a: write [u8; 2]) { a = [0; 2]; }", ""},
 		{"store of the wrong type", "fn bump(n: write u32) { n = true; }", "TYPE.0001"},
-		{"write view parameter", "fn keep(v: write View<Text>, t: View<Text>) { v = t; }", "TOOL.0015"},
-		{"write slice of views", "fn keep(v: write Slice<View<Text>>, t: View<Text>) { fill(write v, t); }", "TOOL.0015"},
-		{"write struct holding a view", "struct H { v: View<Bytes> } fn keep(h: write H) { _ = h; }", "TOOL.0015"},
+		// The view-bearing write parameters are TYPE.0029 under O39, in
+		// declaration typing: TestBatch8.
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -38,7 +38,8 @@ func (c *ownershipChecker) tryExpr(e *syntax.TryExpr) {
 			c.report("RESULT.0001", e.Sp, "propagation abandons a live value with a pending Result")
 		}
 		if unknownResult && !pendingLocal {
-			c.report(UnsupportedCode, e.Sp, "propagation past a value with unresolved Result obligations not supported in stage 0")
+			// E31: a possibly present Result is pending.
+			c.report("RESULT.0001", e.Sp, "propagation abandons a live value with a possibly pending Result")
 		}
 	}
 	if constructor == "Err" {

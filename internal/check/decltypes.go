@@ -224,6 +224,7 @@ func (c *typeChecker) function(t *syntax.FnType) types.Type {
 	f := &types.Func{Noalloc: t.Kind == syntax.NoallocFn, C: t.Kind == syntax.ExternCFn, Result: types.Typ[types.Unit]}
 	for _, param := range t.Params {
 		f.Params = append(f.Params, types.Param{Mode: param.Mode, Type: c.typeOf(param.Type)})
+		c.writeViewParam(param.Mode, param.Type, f.Params[len(f.Params)-1].Type)
 	}
 	if t.Result != nil {
 		f.Result = c.typeOf(t.Result)
@@ -316,11 +317,11 @@ func (c *typeChecker) decl(decl syntax.Decl) {
 	switch d := decl.(type) {
 	case *syntax.FnDecl:
 		if f, ok := c.info.Defs[d.Name].(*Func); ok {
-			f.Type = c.signature(d.Attrs, d.Params, d.Result)
+			f.Type = c.signature(d.Attrs, d.Params, d.Result, true)
 		}
 	case *syntax.ExternDecl:
 		if f, ok := c.info.Defs[d.Name].(*Func); ok {
-			f.Type = c.signature(d.Attrs, d.Params, d.Result)
+			f.Type = c.signature(d.Attrs, d.Params, d.Result, false)
 		}
 	case *syntax.ConstDecl:
 		if k, ok := c.info.Defs[d.Name].(*Const); ok {
@@ -342,10 +343,13 @@ func (c *typeChecker) decl(decl syntax.Decl) {
 }
 
 // T25
-func (c *typeChecker) signature(attrs []*syntax.Attr, params []*syntax.Param, result syntax.Type) *types.Func {
+func (c *typeChecker) signature(attrs []*syntax.Attr, params []*syntax.Param, result syntax.Type, source bool) *types.Func {
 	f := &types.Func{Noalloc: attr(attrs, "noalloc") != nil, Result: types.Typ[types.Unit]}
 	for _, param := range params {
 		f.Params = append(f.Params, types.Param{Mode: param.Mode, Type: c.typeOf(param.Type)})
+		if source {
+			c.writeViewParam(param.Mode, param.Type, f.Params[len(f.Params)-1].Type)
+		}
 	}
 	if result != nil {
 		f.Result = c.typeOf(result)
@@ -493,4 +497,35 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		c.report("TYPE.0018", variant.Sp, fmt.Sprintf("discriminant of %q repeats an earlier value", variant.Name.Name))
 	}
 	seen[key] = true
+}
+
+// O39: a write parameter of a Pert source function declaration or of a
+// function type has no view-bearing type (TYPE.0029 at the type). One
+// syntax type is reported once, whichever pass types it.
+func (c *typeChecker) writeViewParam(mode syntax.Mode, syntaxType syntax.Type, t types.Type) {
+	if mode != syntax.Write || !writeHoldsView(t) {
+		return
+	}
+	if c.info.writeViews == nil {
+		c.info.writeViews = make(map[syntax.Type]bool)
+	}
+	if c.info.writeViews[syntaxType] {
+		return
+	}
+	c.info.writeViews[syntaxType] = true
+	c.report("TYPE.0029", syntaxTypeSpan(syntaxType), "a write parameter cannot have a view-bearing type")
+}
+
+func syntaxTypeSpan(t syntax.Type) source.Span {
+	switch t := t.(type) {
+	case *syntax.NamedType:
+		return t.Sp
+	case *syntax.ArrayType:
+		return t.Sp
+	case *syntax.FnType:
+		return t.Sp
+	case *syntax.UnitType:
+		return t.Sp
+	}
+	return source.Span{}
 }

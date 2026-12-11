@@ -25,7 +25,7 @@ fn borrow_second(a: read Bytes, b: read Bytes) -> Option<View<Bytes>> from b {
 		{"A13 untrusted C call", `fn f(cb: extern(C) fn(u8)) { cb(1); }`, "AUTH.0008"},
 		{"A12 caller obligation", `@unsafe_call("fixture") fn g() {} fn f() { let cb = g; _ = cb; }`, UnsupportedCode},
 		{"B4 typed call arity", `fn f() { _ = convert<u32, u64>(1u8); }`, "TYPE.0006"},
-		{"B3 bare builtin", `fn f() { let cb = assert; _ = cb; }`, UnsupportedCode},
+		{"B3 bare builtin", `fn f() { let cb = assert; _ = cb; }`, "NAME.0001"}, // Q35
 		{"H3 join requires a scoped handle", `fn f() { thread::join(); }`, "THREAD.0003"},
 	}
 	for _, tc := range cases {

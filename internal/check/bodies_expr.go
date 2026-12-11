@@ -226,12 +226,18 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 	case *TargetConst:
 		return o.Type // G8, G27
 	case *Builtin:
-		return c.unsupported(e.Sp, "bare builtin in value position")
+		// Q35: a built-in operation without a value form.
+		c.report("NAME.0001", e.Sp, fmt.Sprintf("%s has no value binding", e.Path.Segs[len(e.Path.Segs)-1].Name))
+		return invalid
 	case *TypeObj, *ModuleObj:
-		return c.unsupported(e.Sp, "type or module in value position")
+		// Q35: a type or a module is not a value.
+		c.report("NAME.0001", e.Sp, fmt.Sprintf("%s names a type or module, not a value", e.Path.Segs[len(e.Path.Segs)-1].Name))
+		return invalid
 	case nil:
 		if c.builtinModule(e.Path) {
-			return c.unsupported(e.Sp, "qualified builtin expression")
+			// Q35: an absent member of a built-in module.
+			c.report("NAME.0001", e.Sp, "the built-in module has no such value member")
+			return invalid
 		}
 	}
 	return invalid

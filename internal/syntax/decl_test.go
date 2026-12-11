@@ -59,6 +59,10 @@ func TestDeclDiagnostics(t *testing.T) {
 		{"fn f() { 1 + ; }", "SYN.0001"},
 		{"fn f() { if a b }", "SYN.0001"},
 		{"fn f() { _ += 1; }", "SYN.0001"},
+		// Y24 (VOTE8 J3): float and text literals have no pattern form.
+		{"fn f(x: f32) { match x { 1.0f32 => {}, _ => {} } }", "SYN.0005"},
+		{"fn f(x: read Text) { match x { \"cat\" => {}, _ => {} } }", "SYN.0005"},
+		{"fn f(x: Option<u8>) { match x { Some(1) => {}, _ => {} } }", "SYN.0004"},
 		// S38 (VOTE7): a range index is not a place form; it stays a
 		// parse error, not TYPE.0028.
 		{"fn f() { var a = [1u8, 2u8]; a[0usize..1usize] = [3u8]; }", "SYN.0001"},

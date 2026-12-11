@@ -82,11 +82,6 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 			return
 		}
 		c.setParams(d.Params, f.Type)
-		for i, p := range d.Params {
-			if p.Mode == syntax.Write && writeHoldsView(f.Type.Params[i].Type) {
-				c.unsupported(p.Sp, "write parameter whose type holds a view")
-			}
-		}
 		c.result = f.Type.Result
 		c.trusted = hasAttr(d.Attrs, "trusted")
 		if d.Body == nil {

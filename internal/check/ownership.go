@@ -528,7 +528,7 @@ func (c *ownershipChecker) checkIgnoredMatchPayloads(subject syntax.Expr, pats [
 			case pendingArgumentResult:
 				c.report("RESULT.0001", id.Sp, "an ignored owned payload contains a pending Result")
 			case unknownArgumentResult:
-				c.report(UnsupportedCode, id.Sp, "discarding an owned payload with unresolved Result obligations not supported in stage 0")
+				c.report("RESULT.0001", id.Sp, "an ignored owned payload may contain a pending Result") // E31
 			}
 		}
 	}

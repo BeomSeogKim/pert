@@ -166,7 +166,8 @@ func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 		case temp.obligation == pendingArgumentResult:
 			c.report("RESULT.0001", bodySpan(temp.value), "an exit abandons this evaluated value with a pending Result")
 		case temp.obligation == unknownArgumentResult && !propagation:
-			c.report(UnsupportedCode, bodySpan(temp.value), "an exit past an evaluated value with unresolved Result obligations not supported in stage 0")
+			// E31: a possibly present Result is pending.
+			c.report("RESULT.0001", bodySpan(temp.value), "an exit abandons this evaluated value with a possibly pending Result")
 		}
 		c.recordCleanup(node, Cleanup{Span: at, Type: c.info.Types[temp.value], Value: temp.value})
 	}
@@ -180,14 +181,14 @@ func (c *ownershipChecker) releaseExit(node any, at source.Span, depth int) {
 	c.releaseOwners(node, at, depth)
 }
 
-// E4, E5, F2: ending ownership cannot silently discharge a Result inside
-// the value. Unknown nested obligations keep their existing stage-0 boundary.
+// E4, E5, F2, E31: ending ownership cannot silently discharge a Result
+// inside the value, also one that is only possibly present.
 func (c *ownershipChecker) checkCleanupResult(status argumentResult, at source.Span) {
 	switch status {
 	case pendingArgumentResult:
 		c.report("RESULT.0001", at, "cleanup would abandon a pending Result")
 	case unknownArgumentResult:
-		c.report(UnsupportedCode, at, "cleanup of a value with unresolved Result obligations not supported in stage 0")
+		c.report("RESULT.0001", at, "cleanup would abandon a possibly pending Result")
 	}
 }
 

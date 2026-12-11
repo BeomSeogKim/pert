@@ -121,7 +121,7 @@ func TestOwnershipUses(t *testing.T) {
 			[]string{"RESULT.0001"}},
 		{"field store after a write borrow of the field",
 			"fn w(x: write Option<Result<u8, u8>>) { x = None; } struct Pair { a: Option<Result<u8, u8>>, b: u8 } fn f() -> Pair { var p = Pair(a: None, b: 1); w(write p.a); p.a = None; return move(p); }",
-			[]string{UnsupportedCode}},
+			[]string{"RESULT.0001"}}, // E31: overwriting a possibly pending Result
 		{"scope exit after field stores keeps the sibling's Result",
 			"struct Pair { a: Option<Result<u8, u8>>, b: Result<u8, u8> } fn f() { var p = Pair(a: None, b: Ok(1)); p.a = None; }",
 			[]string{"RESULT.0001"}},
