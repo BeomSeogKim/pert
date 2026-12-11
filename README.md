@@ -304,8 +304,10 @@ are the evidence for each item.
   `Result`, such as a call result of type `Option<Result<..>>`, is
   `RESULT.0001` when it is discarded, overwritten or abandoned (spec E31).
   A conditional whose arms are a place on one path and an owned value on
-  another may be a `read` argument or be discarded; the owned value is
-  released only on the path that made it (spec O36).
+  another may be a `read` argument, be discarded, be the subject of a
+  `match`, be the base of a projection, be an iterated array or be a spawn
+  argument; the owned value is released only on the path that made it
+  (spec O36).
 - **Function values.** `fn` values, indirect calls and C callback pointers.
   A function value carries the caller obligation of its function
   (`@unsafe_call`), and a call through a `@noalloc` function type keeps
@@ -314,9 +316,13 @@ are the evidence for each item.
   `Result` bound, passed, returned, propagated or matched later, and
   `split_write`, also over a local array of views, whose halves may be
   indexed, iterated, passed on, filled or split again (spec chapter 07).
-  `AtomicU32` cells (`atomic_u32`, `atomic_load`, `atomic_store`,
-  `atomic_fetch_add`) are shared between threads by `read` loans, as a
-  binding, a field or an array element (spec chapter 07).
+  A spawn argument may read a temporary in place, such as
+  `thread::spawn(t, work(make(a).n))`; the temporary ends after dispatch.
+  Binding a split half to another name by value (`let m = r;`) is
+  `OWN.0008`. `AtomicU32` cells (`atomic_u32`, `atomic_load`,
+  `atomic_store`, `atomic_fetch_add`) are shared between threads by `read`
+  loans, as a binding, a field or an array element, and a cell bound by a
+  `match` pattern from a place is that place's cell (spec chapter 07).
 - **C ABI.** `extern(C)` declarations checked against the pinned binding
   catalogs of the toolchain, `@export` functions, and `@repr(C)` structs passed
   by value and by pointer. See [`docs/target-files.md`](docs/target-files.md).
@@ -356,29 +362,27 @@ are the evidence for each item.
     layout query or a target constant (`sizeof(u32)`, `target::os`), where
     the same expression in a function body is supported
     (`internal/check/decltypes_const_test.go`);
-  - a `checked_enum` in a declaration constant whose enum is declared later
-    in the package, or is the enum being declared
-    (`TestConstCheckedEnumOrder`);
+  - a `checked_enum` in an array length or an enum discriminant of a
+    declaration, whose enum is declared later in the package or is the enum
+    being declared (`TestConstCheckedEnumOrder`); in a `const` the same
+    expression is supported;
   - a constant that depends on the target and has a float type or another
     form that lowering cannot keep as a value;
-  - a conditional with a place arm and an owned arm, where it is not a
-    `read` argument or discarded: as a `match` subject, as the operand of a
-    projection, as an iterated array or as a spawn argument
-    (`internal/check/ownership_oracle_seeds_test.go`);
+  - a conditional with a place arm and an owned arm that is itself in a
+    conditionally evaluated position: the right operand of `&&` or `||`, or
+    an arm of another conditional, such as
+    `k || (if k { s } else { make_s(a) }).n > 5u8`;
   - a projection of a field or an element out of a temporary that needs
-    cleanup, inside a conditional operand or a spawn argument, such as
-    `thread::spawn(t, work(make(a).n))`;
-  - a half of `split_write` over views that is bound to another name
-    (`let m = r;`) instead of being used where it is;
-  - an `AtomicU32` bound by a pattern from a `match` on a place, such as
-    `match o { Some(c) => ... }` for `o: Option<AtomicU32>`; a `match` on
-    the temporary itself is supported;
-  - a worker argument or result that holds an enum payload or a `Result`
-    nested in another type: `thread::spawn(t, work(E::A(1u8)))` for an
-    enum `E` with a payload;
-  - a view into the inline payload of an enum variant that is returned or
-    kept past its arm, and `raw_data` of such a view
-    (`internal/check/loans_test.go`).
+    cleanup, inside a conditionally evaluated operand: `k && make_s(a).n > 0u8`
+    or `if k { make_s(a).n } else { 0u8 }`; the same projection outside a
+    conditional operand, a spawn argument included, is supported;
+  - a layout query on a built-in nominal type, such as `sizeof(Threads)`;
+  - `split_write` over elements that hold views, when the array is not a
+    local variable, such as `split_write(write h.v[..], 1usize)` for a
+    field `v: [View<Bytes>; 2]` of a local `h`;
+  - a worker argument or result that holds an enum payload, such as
+    `thread::spawn(t, work(E::A(1u8)))` for an enum `E` with a payload, or
+    that holds a `Result` nested in another type.
 
   The list is not complete. The step that lowers a checked package to IR
   keeps a refusal for every form it cannot translate; a program that the
