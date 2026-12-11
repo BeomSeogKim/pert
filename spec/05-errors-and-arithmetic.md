@@ -39,6 +39,12 @@ arithmetic, comparison and byte order.
   normal exit including the error exit of another `?`, is
   `RESULT.0001` unless the obligation is discharged or transferred
   (E2, E6, E30, F1, I5, O22).
+- **E32.** For E31, in one execution of an integer-range
+  `for` (S14), checking an assignment to `a[i]` whose
+  base `a` denotes the same array storage across iterations
+  and whose index `i` is the loop binding distinguishes
+  elements selected by different iterations of that
+  assignment when checking for an overwrite (I3).
 
 ## Traps and process termination
 

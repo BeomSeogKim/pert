@@ -40,6 +40,9 @@ names, modules, operators and the attributes of a declaration.
 - **S10.** Statements execute in braced blocks, and a block is a lexical scope.
 - **S11.** A function with a non-unit return type must `return` explicitly on
   every path that can complete normally; a block has no implicit tail value.
+- **S39.** A `return` without an expression returns the unit
+  value, with `TYPE.0001` at the return when the enclosing
+  function's result type is non-unit (T24, S11, S33, Q3).
 - **S12.** At statement position `if` and `match` take the statement form; the
   expression form appears only where a value is required (F3); the statement
   forms are `if c { statements }` (S13) and `match k { pattern => { statements

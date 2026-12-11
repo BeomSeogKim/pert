@@ -41,6 +41,10 @@ layout.
   array literal `[a, b, c]` lists its elements in evaluation order; `[value;
   N]` evaluates `value` once and requires an implicitly copyable element, also
   when `N` is zero.
+- **T37.** The checker reports `TYPE.0001` at an array length
+  whose established type is not `usize` and omits evaluation
+  of that length as a required constant, with independent
+  errors retained under D6 (T9, T34, Q3).
 - **T10.** `Slice<T>` is a dynamically sized contiguous sequence; `Bytes` is
   the built-in name for `Slice<u8>`.
 - **T11.** A slice or `Text` is reached through a scoped borrow or a checked

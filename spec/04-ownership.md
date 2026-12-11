@@ -39,6 +39,10 @@ This chapter specifies how values are owned, moved, lent and cleaned up.
   matching a whole moved enum transfers its payload exactly once.
 - **O6.** A read requires initialization on every incoming path, loop
   back-edges included; assigning a new value to a moved `var` restores it.
+- **O41.** For O6 and T30, selecting a field or element for an
+  assignment reads its containing place for definite initialization,
+  including for a simple assignment that does not read the selected
+  value (O4, O35, I3, I4).
 - **O7.** At a control-flow join, a value with cleanup is initialized on every
   incoming edge that can reach the join or on none; a mixed join is an error
   whose diagnostic identifies both incoming states. (This keeps hidden runtime
@@ -110,6 +114,13 @@ split_write(write s, at) as left, right {
 - **O18.** A whole array is borrowed as a slice with the place form `a[..]`,
   and a `Buffer` exposes its storage as the place `b.bytes` of type `Bytes`;
   `write b.bytes` requires an exclusive, mutable `Buffer`.
+- **O40.** The explicit whole-array borrow `a[..]`, with
+  `a` an array place of element type `T`, supplies a
+  `View<Slice<T>>` with the origin of `a` when used to
+  supply a value, and the buffer projection `b.bytes`
+  supplies a `Bytes` place for borrowing or further
+  projection, with `TYPE.0001` at `b.bytes` when a value
+  is required (T10, T11, T12, O16, O17, Y23, Q3).
 - **O19.** A returned view, or a returned aggregate that contains views, names
   exactly one origin with `from`, a parameter or `static` (B1); every view in
   it on every returning path derives from that origin or, under a parameter

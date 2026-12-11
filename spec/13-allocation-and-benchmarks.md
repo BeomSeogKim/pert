@@ -35,6 +35,13 @@ build configurations and benchmarks.
   call to a function of another module uses only its declared contract, and a
   callee without `@noalloc` contributes `unknown`; an indirect call follows C4,
   a foreign call C8, and a built-in its specified summary (B8).
+- **C32.** For C4 and C6, a use of an immutable local binding
+  initialized by a free function name, ignoring grouping parentheses
+  around the initializer and the use, retains the allocation
+  evidence available under C7 for that declaration even if the
+  binding has an ordinary function type, and a call through that
+  binding contributes the summary for a direct call to the
+  declaration (C3, C27).
 - **C8.** `@noalloc` on an `@export` covers its ABI adapter through return or
   termination; an `extern` contributes unknown unless `@assume_noalloc` records
   its basis.

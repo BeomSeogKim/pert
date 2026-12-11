@@ -102,7 +102,7 @@ contracts of the other chapters.
 | ATTR.0003 | error | M | An attribute is attached to the wrong declaration or type form. | S31, C5, X26, Y7, K22 |
 | ATTR.0004 | error | M | An attribute's arity, argument kinds, keys, literal constraints or permitted values are invalid. | K22, K23, K24, A14 |
 | ATTR.0005 | error | M | A declaration carries `@test` and `@bench`, whose required signatures cannot both hold. | X1, C18 |
-| TYPE.0001 | error | M | A context requires one type and the supplied expression has another, including a mismatched initializer. | T1, T4, T27, T31, S7, S13, S26, E25, E26 |
+| TYPE.0001 | error | M | A context requires one type and the supplied expression has another, including a mismatched initializer. | T1, T4, T27, T31, S7, S13, S26, E25, E26, T37, S39, O40 |
 | TYPE.0002 | error | M | Context does not determine the type of an unsuffixed numeric literal or an inferred intrinsic type variable. | T2, K3 |
 | TYPE.0003 | error | M | A numeric literal is outside its contextual or suffixed type's range after the immediately preceding minus. | T2, Y5 |
 | TYPE.0004 | error | M | The operator is undefined on the supplied types, equality on views included. | T3, T4, T8, E16, E20, E21, E23, E25, E26, S30 |
@@ -141,8 +141,8 @@ contracts of the other chapters.
 | CONST.0003 | error | M | An operation actually evaluated in a required constant overflows or otherwise has invalid evaluation. | T29, I19, B10 |
 | CONST.0004 | error | N | The evaluator reaches its finite resource limit, independently of the validity of the expression. | I19 |
 | OWN.0001 | error | M | A named value of a moving type is passed or assigned by value without explicit move. | O1, O4, O10 |
-| OWN.0002 | error | M | A read reaches a moved place before whole reinitialization. | O4, O6, T30 |
-| OWN.0003 | error | M | A read lacks definite initialization on every reaching path. | T30, O6 |
+| OWN.0002 | error | M | A read reaches a moved place before whole reinitialization. | O4, O6, T30, O41, Q36 |
+| OWN.0003 | error | M | A read lacks definite initialization on every reaching path. | T30, O6, O41, Q36 |
 | OWN.0004 | error | M | A field or element is moved out of a still-owned aggregate. | O5 |
 | OWN.0005 | error | M | A control-flow join mixes initialized and uninitialized cleanup states. | O7, O34 |
 | OWN.0006 | error | M | Explicit copy would duplicate a nonduplicable component or a pending obligation. | O2, H14, K11 |
@@ -271,6 +271,11 @@ contracts of the other chapters.
 - **Q2.** For one failed premise emit the most specific matching row, using a
   generic grammar, name, type, schema or internal-tool code only if no more
   specific trigger covers that premise, and retain independent errors under D6.
+- **Q36.** When a read fails the initialization requirement of O4,
+  O6 or O41, the checker reports `OWN.0002` if the selected place
+  is moved on every reaching path with no whole reinitialization
+  after the move, and otherwise reports `OWN.0003` (T30, I2, G30,
+  D6, Q2).
 - **Q3.** Given a visible resolved value, a contextual type mismatch is
   TYPE.0001, a disallowed operator is TYPE.0004, an inadmissible explicit
   conversion is TYPE.0005 and a noncopying named argument needing transfer is
