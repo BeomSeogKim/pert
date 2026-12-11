@@ -9,14 +9,15 @@ Shows:
   parameter;
 - `Buffer`, uniquely owned bytes with a `.bytes` place, read and written by
   index and iterated with `for`;
-- implicit cleanup: a `Buffer` is released at the end of its scope on every
-  path, including an early `?` return and the replacement of a variable
-  that holds one, with no call to free it;
+- implicit cleanup at scope exit and when replacing a variable that owns
+  a `Buffer`;
 - `move(b)` to hand a buffer on, a `read Buffer` parameter to borrow one,
   and `drop(move(b))` to release one early.
 
 `pert query releases buffer::text::combined_checksum` lists the release
-sites the compiler derived for a function.
+sites the compiler derived, including the early `?` return after the
+second allocation fails. The runtime tests check buffer contents,
+checksums, replacement results and the length of an empty copy.
 
 Source: [`src/text.pert`](src/text.pert), six `@test` functions.
 

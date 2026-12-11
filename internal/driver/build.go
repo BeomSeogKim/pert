@@ -2,14 +2,12 @@ package driver
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 
 	"pert/internal/check"
 	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
-	"pert/internal/syntax"
 )
 
 // Build checks the package and builds its requested products (V4, G14).
@@ -30,27 +28,6 @@ func Build(dir string, args []string) *result.Result {
 		format: "unavailable", missingPins: make(map[string]bool),
 	}
 	outcome, findings := c.run()
-
-	// J6, S32, V4: an invalid entry takes precedence over check errors.
-	if c.program != nil {
-		for _, product := range c.plan.Products {
-			entry := moduleByPath(c.program, product.Entry)
-			switch {
-			case entry == nil:
-				outcome = "invalid_invocation"
-				findings = append(findings, inputError("PLAN.0014", "plan_error",
-					fmt.Sprintf("Product %q names absent entry module %q.", product.Name, product.Entry))...)
-			case product.Kind == "executable" && c.format != "unavailable" &&
-				!slices.ContainsFunc(entry.File.Decls, func(decl syntax.Decl) bool {
-					fn, ok := decl.(*syntax.FnDecl)
-					return ok && fn.Name.Name == "main"
-				}):
-				outcome = "invalid_invocation"
-				findings = append(findings, inputError("PLAN.0014", "plan_error",
-					fmt.Sprintf("Executable product %q has no main function in %q.", product.Name, product.Entry))...)
-			}
-		}
-	}
 	reason := "not_observable"
 	switch outcome {
 	case "invalid_invocation":

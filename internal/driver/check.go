@@ -243,6 +243,9 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	lock, outcome, ds := c.readLock(nil)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
+		if outcome == "missing_prerequisite" {
+			return c.sourcePlanOrMissing(ds)
+		}
 		return outcome, ds
 	}
 	// J17: verify pins before discovering modules. V6–V10 still identify
@@ -254,7 +257,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	c.inputHash, inputErrs = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	if len(verified) == 0 && len(pins) != 0 {
-		return "missing_prerequisite", pins // V13: no later target stage was reached.
+		return c.sourcePlanOrMissing(pins) // V13: no later target stage was reached.
 	}
 	if findings := c.validateFixtures(); len(findings) != 0 {
 		return "invalid_invocation", append(pins, findings...)
@@ -265,7 +268,10 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 			return "invalid_invocation", append(pins, mismatch...)
 		}
 	}
-	loaded, frontEnd := c.sourceStages(verified, policies)
+	loaded, frontEnd, invalidPlan := c.sourceStages(verified, policies)
+	if invalidPlan {
+		return "invalid_invocation", append(frontEnd, pins...)
+	}
 	verified = slices.DeleteFunc(verified, func(id string) bool { return c.missingPins[id] })
 	ds = append(append(frontEnd, pins...), scopeDiagnostics(policyErrors, verified)...)
 	fixturesComplete := len(c.fixtures) == 0
@@ -304,17 +310,23 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 // J22, G7, S19: both the owner and each isolated fixture use the same
 // source pipeline, with the targets whose owner pins have been verified.
 // It reports whether the package's modules were loaded.
-func (c *checkRun) sourceStages(verified []string, policies []*policy.File) (bool, []diag.Occurrence) {
+func (c *checkRun) sourceStages(verified []string, policies []*policy.File) (loaded bool, findings []diag.Occurrence, invalidPlan bool) {
 	if c.factSource != nil {
-		return true, c.checkFacts(verified, policies)
+		if ds := c.readSourcePlanDiagnostics(); len(ds) != 0 {
+			return false, ds, true
+		}
+		return true, c.checkFacts(verified, policies), false
 	}
-	prog, ds := c.checkSources(verified, policies)
+	prog, ds, invalidPlan := c.checkSources(verified, policies)
 	c.program = prog
-	return prog != nil, ds
+	return prog != nil, ds, invalidPlan
 }
 
-func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*check.Program, []diag.Occurrence) {
+func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*check.Program, []diag.Occurrence, bool) {
 	prog, frontEnd := c.parse()
+	if ds := c.sourcePlanDiagnostics(prog, frontEnd); len(ds) != 0 {
+		return nil, append(ds, frontEnd...), true
+	}
 	ds := frontEnd
 	c.failed = make(map[string]bool)
 	c.checked = make(map[string]bool)
@@ -338,7 +350,7 @@ func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*ch
 	if !hasError(frontEnd) {
 		c.checkFormat(prog.Packages[0].Modules)
 	}
-	return prog, ds
+	return prog, ds, false
 }
 
 func (c *checkRun) parse() (*check.Program, []diag.Occurrence) {

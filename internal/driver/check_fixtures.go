@@ -107,7 +107,7 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 	if len(targets) == 0 {
 		return nil, false
 	}
-	loaded, findings := child.sourceStages(targets, files)
+	loaded, findings, _ := child.sourceStages(targets, files)
 	// J39 applies to every entered target when source acquisition fails.
 	sourceUnavailable := child.missingSource && slices.ContainsFunc(findings, func(d diag.Occurrence) bool {
 		return d.Code == "PLAN.0022"

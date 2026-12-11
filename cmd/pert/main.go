@@ -4,6 +4,7 @@ package main
 import (
 	"io"
 	"os"
+	"slices"
 
 	"pert/internal/diag"
 	"pert/internal/driver"
@@ -21,11 +22,15 @@ func main() {
 
 func run(args []string, stdout io.Writer) int {
 	jsonOut := false
+	commandIndex := -1
 	var rest []string
-	for _, a := range args {
+	for i, a := range args {
 		if a == "--json" {
 			jsonOut = true
 			continue
+		}
+		if commandIndex == -1 {
+			commandIndex = i
 		}
 		rest = append(rest, a)
 	}
@@ -56,6 +61,11 @@ func run(args []string, stdout io.Writer) int {
 	var err error
 	switch {
 	case jsonOut:
+		// V1: keep the original arguments, including the output option.
+		r.Selectors = slices.Clone(args)
+		if _, unavailable := r.Command.(diag.Unavailable); !unavailable {
+			r.Selectors = slices.Delete(r.Selectors, commandIndex, commandIndex+1)
+		}
 		err = r.WriteJSON(stdout)
 	case r.Command == "fmt":
 		err = driver.WriteFmtText(stdout, r)

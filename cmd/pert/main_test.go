@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,23 @@ func TestNoCommand(t *testing.T) {
 		}
 		if !strings.HasPrefix(out.String(), tc.want) {
 			t.Errorf("pert %v printed %q, want a start of %q", tc.args, out.String(), tc.want)
+		}
+	}
+}
+
+// V1: the output flag is recorded in its original position.
+func TestJSONSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		args, want []string
+		exit       int
+	}{
+		{[]string{"--json", "explain", "--json", "TOOL.0001"}, []string{"--json", "--json", "TOOL.0001"}, 0},
+		{[]string{"--json", "unknown"}, []string{"--json", "unknown"}, 2},
+	} {
+		var got struct{ Selectors []string }
+		cliDecode(t, cliInvoke(t, tc.args, tc.exit), &got)
+		if !slices.Equal(got.Selectors, tc.want) {
+			t.Errorf("pert %v selectors = %v, want %v", tc.args, got.Selectors, tc.want)
 		}
 	}
 }

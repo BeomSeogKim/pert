@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 
@@ -106,15 +105,6 @@ func Test(dir string, args []string) *result.Result {
 	if c.program != nil && outcome != "invalid_invocation" {
 		var selection []diag.Occurrence
 		cases, selection = selectTests(c.plan, c.program, selectors)
-		for _, d := range selection {
-			// J11, V4: a bad deadline invalidates the plan before checking
-			// or running the selected items, if discovery was possible.
-			if d.Code == "PLAN.0016" && c.format != "unavailable" {
-				outcome = "invalid_invocation"
-				cases = nil
-				findings = append(findings, d)
-			}
-		}
 		if outcome == "satisfied" {
 			findings = append(findings, selection...)
 		}
@@ -278,13 +268,6 @@ func discoverTests(p *plan.Plan, prog *check.Program) []testCase {
 func selectTests(p *plan.Plan, prog *check.Program, selectors []string) ([]testCase, []diag.Occurrence) {
 	discovered := discoverTests(p, prog)
 	var ds []diag.Occurrence
-	// J11: deadline overrides also apply to tests that were not selected.
-	for _, id := range slices.Sorted(maps.Keys(p.Tests.Deadlines)) {
-		if !slices.ContainsFunc(discovered, func(tc testCase) bool { return tc.id == id }) {
-			ds = append(ds, inputError("PLAN.0016", "plan_error",
-				fmt.Sprintf("Deadline override %q names no test or compile fixture ID.", id))...)
-		}
-	}
 	if len(selectors) == 0 {
 		if len(discovered) == 0 {
 			return nil, append(ds, inputError("TEST.0003", "not_observable", "Test discovery found no test and no compile fixture.")...)

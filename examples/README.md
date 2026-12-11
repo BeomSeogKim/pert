@@ -43,8 +43,9 @@ pert check
 pert test
 ```
 
-`pert test` ends with `result 1.1 test passed` and one `item` record per
-test. `pert fmt --check` reports whether the sources are canonical.
+`pert test` starts with `result 1.1 test passed`, includes one `item`
+record per test and finishes with an `end` record. `pert fmt --check`
+reports whether the sources are canonical.
 
 ## Adding an example
 

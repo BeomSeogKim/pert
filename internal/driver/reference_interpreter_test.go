@@ -141,7 +141,7 @@ func referenceMilestone(t *testing.T) (*ir.Module, []referenceCase, string, stri
 
 	extra := checkRun{fs: os.DirFS(referenceDir), elapsed: make(map[string]float64),
 		plan: &plan.Plan{Package: "fixture", SourceRoot: "src"}}
-	program, findings := extra.checkSources([]string{target.ID}, nil)
+	program, findings, _ := extra.checkSources([]string{target.ID}, nil)
 	if hasError(findings) {
 		t.Fatalf("arithmetic fixture: %v", findings)
 	}

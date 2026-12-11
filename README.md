@@ -153,28 +153,29 @@ follows from the outcome.
 | `pert check [--config debug\|release]` | `satisfied` | 0 |
 | | `violated`: a syntax, type or rule error | 1 |
 | | `unsupported`: the source uses a construct that stage 0 does not support (`TOOL.0015`) | 2 |
-| | `invalid_invocation`: an unknown argument, or a plan and lock that disagree | 2 |
+| | `invalid_invocation`: an unknown argument, an invalid plan, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock, no toolchain, or a digest that differs from the lock | 2 |
 | | `internal_failure`: the package has dependencies | 3 |
 | `pert build [--config debug\|release]` | `built`: writes `build/<target>/<config>/lib<name>.a` | 0 |
 | | `violated`, `unsupported`, as for `check` | 1, 2 |
 | | `build_failed`: a product kind stage 0 cannot build, or emission or linking failed | 1 |
+| | `invalid_invocation`: as for `check`, including an absent entry module or an executable entry without `fn main` | 2 |
 | | `missing_prerequisite`, as for `check`, or no `xcrun`, `clang` or SDK | 2 |
 | `pert test [--config debug\|release] [ID...]` | `passed`: builds and runs the selected `@test` functions and compile fixtures natively | 0 |
 | | `failed`: a test failed or timed out, an ID matched nothing, or the package has no tests | 1 |
 | | `incomplete`: no failure, but a test was skipped or unavailable | 2 |
 | | `violated`, `unsupported`, `missing_prerequisite`, `build_failed`: the package did not check or build, as for `check` and `build` | 1, 2 |
-| | `invalid_invocation`: an unknown argument or a malformed ID | 2 |
+| | `invalid_invocation`: an unknown argument, a malformed ID, or an invalid plan such as an unknown deadline key | 2 |
 | `pert fmt [--check] [file...]` | `canonical`: every file is canonical, or was rewritten | 0 |
 | | `not_canonical` (with `--check`) or `syntax_error` | 1 |
 | | `invalid_invocation` | 2 |
 | `pert plan [--write-lock]` | `resolved`: prints the plan with its defaults and the digest of every input; with `--write-lock`, first writes `build.lock.json` | 0 |
-| | `invalid_invocation`: an unknown argument, or a plan and lock that disagree | 2 |
+| | `invalid_invocation`: an unknown argument, an invalid plan, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock (without `--write-lock`), a declared file that is absent, or (with `--write-lock`) no toolchain | 2 |
 | | `internal_failure`: the package has dependencies | 3 |
 | `pert query KIND SELECTOR` | `answered`: the rows of the answer | 0 |
 | | `absent`: nothing matches the selector | 1 |
-| | `unavailable`: stage 0 cannot answer this kind yet, or its evidence is missing | 2 |
+| | `unavailable`: the evidence for a singleton lookup is unavailable | 2 |
 | | `invalid_invocation`: an unknown kind, or a missing or malformed selector | 2 |
 | `pert explain CODE` or `OCCURRENCE` | `explained` | 0 |
 | | `absent`: the code or the occurrence is unknown | 1 |
@@ -186,10 +187,13 @@ reports and changes nothing. `plan` without `--write-lock` reads the lock
 but does not compare it with the installed toolchain; `check`, `build` and
 `test` do.
 
-`pert query` answers nine kinds: `symbol-at`, `definition`, `callers`,
-`callee-at`, `facts`, `noalloc-witness`, `parameter-authority`, `releases`
-and `trusted-sites`. The other kinds of
-[spec chapter 15](spec/15-diagnostics-and-queries.md) answer `unavailable`.
+`pert query` supports ten kinds: `symbol-at`, `definition`, `callers`,
+`callee-at`, `facts`, `noalloc-witness`, `parameter-authority`, `releases`,
+`trusted-sites`, and `test-ids`. Run `pert query test-ids` without a
+selector to list the plan's test and compile fixture IDs. `references`
+and `view-loans` have no row evidence in stage 0, so they return
+`answered` with `end.complete=false` when the subject is found.
+`type-at`, `std`, `ir` and `asm` return `unavailable`.
 A selector is a declaration or module ID such as `app::codec::hot::decode`,
 or `--path P --digest D --offset N` for a position in a source file.
 `trusted-sites` lists every trusted declaration, unchecked operation and
@@ -304,9 +308,7 @@ are the evidence for each item.
   toolchain are empty, and its Darwin catalog lists only `abort` and `write`
   ([`docs/target-files.md`](docs/target-files.md)).
 - **Commands.** `pert run`, `bench` and `guide` are not implemented.
-  `pert query` answers nine of the kinds of chapter 15 and returns
-  `unavailable` for the rest. `pert plan` does not show the tools a link
-  would use: `tools` in its plan view is unavailable.
+  The `tools` field in the `pert plan` view is unavailable.
 - **Dependencies.** A package with dependencies fails with
   `internal_failure` and the message "Package dependencies are not
   supported yet." (`TOOL.0011`).

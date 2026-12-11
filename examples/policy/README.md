@@ -7,8 +7,8 @@ calls it. [`rules/shop.rules`](rules/shop.rules) states two rules:
 
 - `layers`: no module under `shop::domain` imports anything under
   `shop::store`;
-- `pure`: every public function under `shop::domain` declares a verified
-  `@noalloc` contract.
+- `pure`: every public function under `shop::domain` has a declared
+  contract with status `verified` or `trust_dependent`.
 
 Shows:
 
@@ -42,5 +42,5 @@ pert test
 `pert check` lists one `rule` record per rule and one `item` record per
 fixture. To see a rule fail, add `import shop::store::orders;` to
 `src/domain/pricing.pert` in your copy and run `pert check` again: the
-outcome is `violated` with a `RULE.0001` diagnostic for `shop::layers`
-(and `NAME.0007`, because `store` imports `domain` in turn).
+outcome is `violated` with a `RULE.0001` diagnostic for `shop::layers`,
+`NAME.0007` for the import cycle and `NAME.0008` for the unused import.

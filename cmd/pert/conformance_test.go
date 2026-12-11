@@ -55,7 +55,17 @@ func TestCLIConformance(t *testing.T) {
 		t.Chdir(filepath.Join(data, "deps"))
 	}
 	const executable = `,"products":[{"kind":"executable","name":"sample","entry":"app::sample"}]`
+	const absentEntry = `,"products":[{"kind":"executable","name":"sample","entry":"app::missing"}]`
 	const library = `,"products":[{"kind":"static_library","name":"sample","entry":"app::sample"}]`
+	const unknownDeadline = `,"tests":{"deadlines":{"app::sample::missing":100}}`
+	invalidProduct := func(t *testing.T) {
+		simple(t)
+		cliPlan(t, cliMac, executable)
+	}
+	invalidDeadline := func(t *testing.T) {
+		simple(t)
+		cliPlan(t, cliMac, unknownDeadline)
+	}
 	native := func(t *testing.T) {
 		t.Helper()
 		if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
@@ -89,6 +99,8 @@ esac
 	}{
 		{"check/invalid", []string{"check", "--bad"}, "invalid_invocation", 2, nil},
 		{"check/missing", []string{"check"}, "missing_prerequisite", 2, locked},
+		{"check/missing_main", []string{"check"}, "invalid_invocation", 2, invalidProduct},
+		{"check/unknown_deadline_id", []string{"check"}, "invalid_invocation", 2, invalidDeadline},
 		{"check/unsupported", []string{"check"}, "unsupported", 2, unsupported},
 		{"check/violated", []string{"check"}, "violated", 1, violated},
 		{"check/satisfied_release", []string{"check", "--config", "release"}, "satisfied", 0, simple},
@@ -98,11 +110,27 @@ esac
 		}},
 		{"check/current_internal_failure", []string{"check", "--config", "release"}, "internal_failure", 3, dependencies},
 
-		{"build/missing_main", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
-			cliPackage(t, cliMac, cliSource, executable)
-		}},
+		{"build/missing_main", []string{"build"}, "invalid_invocation", 2, invalidProduct},
 		{"build/invalid_entry_before_source_error", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
-			cliPackage(t, cliMac, "fn a() -> u8 { return missing(); }\n", executable)
+			violated(t)
+			cliPlan(t, cliMac, executable)
+		}},
+		{"build/missing_main_before_missing_lock", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
+			locked(t)
+			cliPlan(t, cliMac, executable)
+		}},
+		{"build/absent_entry_before_missing_lock", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
+			locked(t)
+			cliPlan(t, cliMac, absentEntry)
+		}},
+		{"build/unknown_main_with_missing_lock", []string{"build"}, "missing_prerequisite", 2, func(t *testing.T) {
+			locked(t)
+			cliPlan(t, cliMac, executable)
+			cliWrite(t, "src/sample.pert", "fn bad( {\n")
+		}},
+		{"build/missing_main_with_unrelated_syntax_error", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
+			invalidProduct(t)
+			cliWrite(t, "src/other.pert", "fn bad( {\n")
 		}},
 		{"build/invalid", []string{"build", "--bad"}, "invalid_invocation", 2, nil},
 		{"build/missing_sdk", []string{"build"}, "missing_prerequisite", 2, func(t *testing.T) {
@@ -135,8 +163,20 @@ esac
 			rejectEmit(t)
 		}},
 		{"test/valid_fixture_id_with_space", []string{"test", "app/fixtures/with space"}, "failed", 1, simple},
-		{"test/unknown_deadline_id", []string{"test"}, "invalid_invocation", 2, func(t *testing.T) {
-			cliPackage(t, cliLinux, cliTest, `,"tests":{"deadlines":{"app::sample::missing":100}}`)
+		{"test/unknown_deadline_id", []string{"test"}, "invalid_invocation", 2, invalidDeadline},
+		{"test/rule_fixture_deadline", []string{"test", "shop::domain::pricing::missing"}, "failed", 1, func(t *testing.T) {
+			t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(data, "milestone", "toolchain"))
+			example := filepath.Join(data, "../../../examples/policy")
+			if err := os.CopyFS(".", os.DirFS(example)); err != nil {
+				t.Fatal(err)
+			}
+			p, err := os.ReadFile("build.plan.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cliWrite(t, "build.plan.json", strings.TrimSuffix(strings.TrimSpace(string(p)), "}")+
+				`,"tests":{"deadlines":{"shop/fixtures/layers/pass":100}}}`)
+			cliInvoke(t, []string{"plan", "--write-lock"}, 0)
 		}},
 		{"test/unmatched", []string{"test", "app::sample::missing"}, "failed", 1, simple},
 		{"test/empty_discovery", []string{"test"}, "failed", 1, simple},
@@ -195,23 +235,39 @@ esac
 			cliPackage(t, cliMac, "fn bad( {\n", "")
 		}},
 		{"query/absent", []string{"query", "definition", "app::sample::missing"}, "absent", 1, simple},
+		{"query/absent_references", []string{"query", "references", "app::sample::missing"}, "absent", 1, simple},
+		{"query/absent_view_loans", []string{"query", "view-loans", "app::sample::missing"}, "absent", 1, simple},
+		{"query/absent_member_references", []string{"query", "references", "app::sample::Pair.missing"}, "absent", 1, func(t *testing.T) {
+			cliPackage(t, cliMac, "struct Pair { first: u8 }\n", "")
+		}},
+		{"query/unknown_deadline_id", []string{"query", "test-ids"}, "invalid_invocation", 2, invalidDeadline},
 		{"query/answered", []string{"query", "definition", "app::sample::sample"}, "answered", 0, simple},
 		{"query/empty_collection", []string{"query", "callers", "app::sample::sample"}, "answered", 0, simple},
 		{"query/test_ids", []string{"query", "test-ids"}, "answered", 0, func(t *testing.T) {
 			cliWrite(t, "fixtures/negative/build.plan.json",
 				`{"schema":"1.0","package":"app","toolchain":"test","targets":[{"id":"`+cliLinux+`"}]}`)
 			cliWrite(t, "fixtures/negative/src/sample.pert", "fn a() -> u8 { return missing(); }\n")
-			cliPackage(t, cliLinux, cliTest, `,"compile_fixtures":[{"path":"fixtures/negative"}]`)
+			cliPackage(t, cliLinux, cliTest, `,"compile_fixtures":[{"path":"fixtures/negative"}],`+
+				`"tests":{"deadlines":{"app/fixtures/negative":100,"app::sample::sample":100}}`)
 		}},
 		{"query/incomplete_test_ids", []string{"query", "test-ids"}, "answered", 0, func(t *testing.T) {
 			cliPackage(t, cliMac, "fn bad( {\n", "")
 		}},
 		{"query/incomplete_references", []string{"query", "references", "app::sample::sample"}, "answered", 0, simple},
+		{"query/incomplete_member_references", []string{"query", "references", "app::sample::Pair.first"}, "answered", 0, func(t *testing.T) {
+			cliPackage(t, cliMac, "struct Pair { first: u8 }\n", "")
+		}},
 		{"query/empty_test_ids", []string{"query", "test-ids"}, "answered", 0, simple},
 		{"query/current_internal_failure", []string{"query", "definition", "app::sample::sample"}, "internal_failure", 3, dependencies},
 
 		{"plan/invalid", []string{"plan", "--bad"}, "invalid_invocation", 2, nil},
 		{"plan/missing", []string{"plan"}, "missing_prerequisite", 2, locked},
+		{"plan/missing_main", []string{"plan"}, "invalid_invocation", 2, invalidProduct},
+		{"plan/unknown_deadline_id", []string{"plan"}, "invalid_invocation", 2, invalidDeadline},
+		{"plan/write_lock_missing_main", []string{"plan", "--write-lock"}, "invalid_invocation", 2, func(t *testing.T) {
+			locked(t)
+			cliPlan(t, cliMac, executable)
+		}},
 		{"plan/internal_failure", []string{"plan", "--write-lock"}, "internal_failure", 3, func(t *testing.T) {
 			locked(t)
 			if err := os.Mkdir("build.lock.json", 0o755); err != nil {
@@ -232,6 +288,11 @@ esac
 				out := cliProcess(t, bin, append(slices.Clone(args), "--json"), tc.exit)
 				envelope = cliJSON(t, out, args, tc.outcome)
 				cliEvidence(t, tc.name, envelope)
+				if tc.name == "plan/write_lock_missing_main" {
+					if _, err := os.Stat("build.lock.json"); !os.IsNotExist(err) {
+						t.Fatalf("invalid plan published a lock: %v", err)
+					}
+				}
 			})
 			t.Run("text", func(t *testing.T) {
 				t.Chdir(t.TempDir())
@@ -239,7 +300,7 @@ esac
 					tc.setup(t)
 				}
 				out := cliProcess(t, bin, args, tc.exit)
-				cliText(t, out, args[0], tc.outcome, envelope)
+				cliText(t, out, args, tc.outcome, envelope)
 			})
 		})
 	}
@@ -276,9 +337,14 @@ func cliWrite(t *testing.T, path, content string) {
 
 func cliPackage(t *testing.T, target, source, extra string) {
 	t.Helper()
-	cliWrite(t, "build.plan.json", `{"schema":"1.0","package":"app","toolchain":"test","targets":[{"id":"`+target+`"}]`+extra+"}")
+	cliPlan(t, target, extra)
 	cliWrite(t, "src/sample.pert", source)
 	cliInvoke(t, []string{"plan", "--write-lock"}, 0)
+}
+
+func cliPlan(t *testing.T, target, extra string) {
+	t.Helper()
+	cliWrite(t, "build.plan.json", `{"schema":"1.0","package":"app","toolchain":"test","targets":[{"id":"`+target+`"}]`+extra+"}")
 }
 
 func cliInvoke(t *testing.T, args []string, exit int) []byte {
@@ -322,7 +388,7 @@ func cliJSON(t *testing.T, out []byte, args []string, outcome string) map[string
 	cliEqual(t, "schema", envelope["schema"], "1.1")
 	cliEqual(t, "command", envelope["command"], args[0])
 	cliEqual(t, "outcome", envelope["outcome"], outcome)
-	cliEqual(t, "selectors", envelope["selectors"], args[1:])
+	cliEqual(t, "selectors", envelope["selectors"], append(slices.Clone(args[1:]), "--json"))
 	for _, key := range strings.Fields("plan_id input_hash toolchain rule_set configuration") {
 		raw := envelope[key]
 		if raw[0] == '{' {
@@ -428,7 +494,9 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 		} else if !item.Entered || item.Outcome != map[string]string{"test/native_pass": "pass", "test/assertion_failed": "fail"}[name] {
 			t.Errorf("X5, X10 execution evidence: %+v", item)
 		}
-	case "query/test_ids", "query/empty_test_ids", "query/incomplete_test_ids", "query/incomplete_references", "query/empty_collection":
+	case "query/test_ids", "query/empty_test_ids", "query/incomplete_test_ids", "query/incomplete_references",
+		"query/incomplete_member_references", "query/empty_collection", "query/absent_references", "query/absent_view_loans",
+		"query/absent_member_references":
 		var rows []struct{ ID string }
 		cliDecode(t, evidence["rows"], &rows)
 		if name == "query/test_ids" {
@@ -438,7 +506,8 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 		} else if len(rows) != 0 {
 			t.Fatalf("D21 requires an empty collection: %s", evidence["rows"])
 		}
-		cliEqual(t, "end.complete", end["complete"], !strings.HasPrefix(name, "query/incomplete_"))
+		cliEqual(t, "end.complete", end["complete"], !strings.HasPrefix(name, "query/incomplete_") &&
+			!strings.HasPrefix(name, "query/absent_"))
 	case "fmt/not_canonical", "fmt/syntax_error":
 		var diagnostics []struct{ Code string }
 		cliDecode(t, envelope["diagnostics"], &diagnostics)
@@ -453,8 +522,9 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 	}
 }
 
-func cliText(t *testing.T, out []byte, command, outcome string, envelope map[string]json.RawMessage) {
+func cliText(t *testing.T, out []byte, args []string, outcome string, envelope map[string]json.RawMessage) {
 	t.Helper()
+	command := args[0]
 	if !utf8.Valid(out) || !bytes.HasSuffix(out, []byte{'\n'}) {
 		t.Fatalf("V25 requires LF-terminated UTF-8 records: %q", out)
 	}
@@ -510,7 +580,12 @@ func cliText(t *testing.T, out []byte, command, outcome string, envelope map[str
 		return // The JSON case already reported the invocation or schema failure.
 	}
 	plan := records["plan"][0]
-	for _, pair := range strings.Fields("id:plan_id inputs:input_hash config:configuration toolchain:toolchain rules:rule_set format:format selectors:selectors") {
+	selectors, err := json.Marshal(args[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliSameValue(t, "selectors", plan["selectors"], selectors)
+	for _, pair := range strings.Fields("id:plan_id inputs:input_hash config:configuration toolchain:toolchain rules:rule_set format:format") {
 		textKey, jsonKey, _ := strings.Cut(pair, ":")
 		cliSameValue(t, textKey, plan[textKey], envelope[jsonKey])
 	}

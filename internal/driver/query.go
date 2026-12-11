@@ -221,6 +221,10 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	switch q.kind {
 	case "symbol-at", "definition", "callers", "callee-at", "facts",
 		"noalloc-witness", "parameter-authority", "trusted-sites", "releases":
+	case "references", "view-loans":
+		if q.sel.position {
+			return q.unavailable("not_observable", findings)
+		}
 	default:
 		// D21: these kinds need evidence the toolchain does not produce yet.
 		return q.unavailable("not_observable", findings)
@@ -254,6 +258,10 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	}
 	mod, decl := q.lookup(id)
 	if mod == nil && decl == nil {
+		if (q.kind == "references" || q.kind == "view-loans") && q.hasMember(id) {
+			return q.unavailable("not_observable", findings)
+		}
+		// D18, D21: resolve the exact subject before collecting its rows.
 		return "absent", []queryRow{}, true, findings
 	}
 	switch q.kind {
@@ -401,6 +409,31 @@ func (q *queryRun) lookup(id string) (*facts.Module, *facts.Decl) {
 		}
 	}
 	return nil, nil
+}
+
+// D23, F5: fields and variants have selector IDs but no declaration rows.
+func (q *queryRun) hasMember(id string) bool {
+	owner, member, ok := strings.Cut(id, ".")
+	if !ok {
+		return false
+	}
+	for _, obj := range q.c.program.Info.Defs {
+		typ, ok := obj.(*check.TypeObj)
+		if !ok || typ.Named.Obj.ID() != owner {
+			continue
+		}
+		switch decl := typ.Named.Obj.Decl.(type) {
+		case *syntax.StructDecl:
+			if slices.ContainsFunc(decl.Fields, func(field *syntax.Field) bool { return field.Name.Name == member }) {
+				return true
+			}
+		case *syntax.EnumDecl:
+			if slices.ContainsFunc(decl.Variants, func(variant *syntax.Variant) bool { return variant.Name.Name == member }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // incomplete lists the P24 edge sets of an owner that are incomplete.

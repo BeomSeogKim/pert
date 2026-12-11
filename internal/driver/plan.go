@@ -2,13 +2,19 @@ package driver
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 
+	"pert/internal/check"
 	"pert/internal/diag"
 	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/result"
+	"pert/internal/syntax"
 	"pert/internal/toolchain"
 )
 
@@ -91,13 +97,20 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		var ds []diag.Occurrence
 		candidate, ds = c.prepareLock()
 		if len(ds) != 0 {
-			return "missing_prerequisite", nil, nil, ds
+			outcome, findings := c.sourcePlanOrMissing(ds)
+			return outcome, nil, nil, findings
 		}
 	}
 	lock, outcome, ds := c.readLock(candidate)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
+		if outcome == "missing_prerequisite" {
+			outcome, ds = c.sourcePlanOrMissing(ds)
+		}
 		return outcome, nil, nil, ds
+	}
+	if findings := c.readSourcePlanDiagnostics(); len(findings) != 0 {
+		return "invalid_invocation", nil, nil, findings
 	}
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
 	files, inputErrs := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
@@ -130,6 +143,72 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 	c.complete = true
 	view := newPlanView(c.plan, files)
 	return "resolved", &view, nil, nil
+}
+
+// V4, J17: after the prerequisite check, a source-backed plan error that
+// can be established independently takes precedence over a missing pin.
+func (c *checkRun) sourcePlanOrMissing(findings []diag.Occurrence) (string, []diag.Occurrence) {
+	if invalid := c.readSourcePlanDiagnostics(); len(invalid) != 0 {
+		return "invalid_invocation", append(findings, invalid...)
+	}
+	return "missing_prerequisite", findings
+}
+
+func (c *checkRun) readSourcePlanDiagnostics() []diag.Occurrence {
+	if len(c.plan.Products) == 0 && len(c.plan.Tests.Deadlines) == 0 {
+		return nil
+	}
+	prog, findings := c.parse()
+	return c.sourcePlanDiagnostics(prog, findings)
+}
+
+// J6, S32, J11, X9, J21: validate the plan against the root modules and
+// declared fixtures without doing semantic checking or running a test.
+func (c *checkRun) sourcePlanDiagnostics(prog *check.Program, sourceFindings []diag.Occurrence) []diag.Occurrence {
+	var findings []diag.Occurrence
+	if prog != nil {
+		for _, product := range c.plan.Products {
+			entry := moduleByPath(prog, product.Entry)
+			switch {
+			case entry == nil:
+				findings = append(findings, inputError("PLAN.0014", "plan_error",
+					fmt.Sprintf("Product %q names absent entry module %q.", product.Name, product.Entry))...)
+			case product.Kind == "executable" && !slices.ContainsFunc(sourceFindings, func(d diag.Occurrence) bool {
+				span, ok := d.Span.(diag.Span)
+				return d.Sev == diag.Error && (!ok || span.Path == entry.Src.Path)
+			}) && !slices.ContainsFunc(entry.File.Decls, func(decl syntax.Decl) bool {
+				fn, ok := decl.(*syntax.FnDecl)
+				return ok && fn.Name.Name == "main"
+			}):
+				findings = append(findings, inputError("PLAN.0014", "plan_error",
+					fmt.Sprintf("Executable product %q has no main function in %q.", product.Name, product.Entry))...)
+			}
+		}
+	}
+	if len(c.plan.Tests.Deadlines) == 0 {
+		return findings
+	}
+	known := make(map[string]bool)
+	for _, fixture := range c.plan.Fixtures {
+		known[c.plan.Package+"/"+fixture.Pass] = true
+		known[c.plan.Package+"/"+fixture.Fail] = true
+	}
+	for _, fixture := range c.plan.CompileFixtures {
+		known[c.plan.Package+"/"+fixture.Path] = true
+	}
+	complete := prog != nil && !hasError(sourceFindings)
+	if complete {
+		for _, tc := range discoverTests(c.plan, prog) {
+			known[tc.id] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.plan.Tests.Deadlines)) {
+		if !known[id] && (complete || strings.Contains(id, "/")) {
+			findings = append(findings, inputError("PLAN.0016", "plan_error",
+				fmt.Sprintf("Deadline override %q names no test or fixture ID.", id))...)
+		}
+	}
+	return findings
 }
 
 // J36–J38: compute all pins from the plan and the installed toolchain.
