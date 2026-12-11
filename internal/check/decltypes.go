@@ -255,6 +255,10 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 		return 0, false
 	}
 	value, fail := c.declConst(t.Len, types.Typ[types.Usize])
+	if fail != nil && fail.premise {
+		c.reportArity(fail.expr) // S26, B4, D6 (T157)
+		return 0, false
+	}
 	c.reportConstForms(t.Len, "array length uses a form outside constant expressions")
 	if fail == nil && value.typ != types.Typ[types.Usize] {
 		fail = &lengthFailure{code: "CONST.0002", expr: t.Len}
@@ -481,6 +485,10 @@ func (c *typeChecker) discriminant(variant *syntax.Variant, backing string, seen
 		}
 	} else {
 		v, fail := c.declConst(variant.Discr, types.ByName[backing])
+		if fail != nil && fail.premise {
+			c.reportArity(fail.expr) // S26, B4, D6 (T157)
+			return
+		}
 		c.reportConstForms(variant.Discr, "discriminant uses a form outside constant expressions")
 		if fail == nil && !types.Identical(v.typ, types.ByName[backing]) {
 			// T36: a well-typed discriminant of another type.
@@ -530,4 +538,22 @@ func syntaxTypeSpan(t syntax.Type) source.Span {
 		return t.Sp
 	}
 	return source.Span{}
+}
+
+// reportArity reports the argument count of an intrinsic call that a
+// declaration's constant evaluates, which no later typing pass checks:
+// TYPE.0006 for its type arguments, else TYPE.0007 (S26, B4; T157).
+func (c *typeChecker) reportArity(e syntax.Expr) {
+	switch e := e.(type) {
+	case *syntax.TypedCallExpr:
+		typeArgs, count, _ := intrinsicArity(e.Head.Name)
+		if len(e.TArgs) != typeArgs {
+			c.report("TYPE.0006", e.Sp, fmt.Sprintf("%s takes %d type arguments, found %d", e.Head.Name, typeArgs, len(e.TArgs)))
+			return
+		}
+		c.report("TYPE.0007", e.Sp, fmt.Sprintf("expected %d arguments, found %d", count, len(e.Args)))
+	case *syntax.CallExpr:
+		_, count, _ := intrinsicArity(lengthCallee(e).Name)
+		c.report("TYPE.0007", e.Sp, fmt.Sprintf("expected %d arguments, found %d", count, len(e.Args)))
+	}
 }

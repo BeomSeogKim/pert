@@ -60,7 +60,14 @@ type lengthFailure struct {
 	// gap marks a form that T29 permits, or whose status is open, and
 	// that the stage-0 evaluator lacks (V4: unsupported, UnsupportedCode).
 	gap bool
+	// premise marks an operation that typing already rejected, such as an
+	// intrinsic with the wrong number of arguments: D6, reported there.
+	premise bool
 }
+
+// elsewhere reports a failure that another diagnostic already covers: a
+// form outside constant expressions (T34) or a failed typing premise (D6).
+func (f *lengthFailure) elsewhere() bool { return f.outside || f.premise }
 
 // gapMessage is the TOOL.0015 text at a form that stage 0 cannot evaluate.
 const gapMessage = "constant evaluation of this form not supported in stage 0"
@@ -128,7 +135,7 @@ func (c *bodyChecker) constValue(k *Const) {
 		case fail.gap && within(fail.expr, e):
 			// V4: a permitted form the stage-0 evaluator lacks.
 			message = gapMessage
-		case fail.code == "CONST.0002" && !fail.outside && aggregateType(k.Type) && within(fail.expr, e) &&
+		case fail.code == "CONST.0002" && !fail.elsewhere() && aggregateType(k.Type) && within(fail.expr, e) &&
 			!c.targetDependent(e, make(map[*Const]bool)):
 			// A target-dependent aggregate is evaluated per target in
 			// lowering (TargetConstValue); any other one lowering cannot keep.
@@ -393,6 +400,13 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			return c.lengthRange(e, n, bodySize, false)
 		}
 	case *syntax.TypedCallExpr:
+		if _, ok := c.info.Uses[e.Head].(*Builtin); ok {
+			if typeArgs, count, known := intrinsicArity(e.Head.Name); known && (count != len(e.Args) || typeArgs != len(e.TArgs)) {
+				// S26, B4, D6 (T157): TYPE.0006 or TYPE.0007 is reported
+				// by typing.
+				return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, premise: true}
+			}
+		}
 		if b, ok := c.info.Uses[e.Head].(*Builtin); ok && b.Name() == "convert" && len(e.TArgs) == 1 && len(e.Args) == 1 {
 			target := c.lengthHint(e)
 			operand, fail := c.evalLength(e.Args[0].X, c.lengthHint(e.Args[0].X), active)
@@ -428,6 +442,13 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			return lengthValue{}, evaluatorGap(e)
 		}
 	case *syntax.CallExpr:
+		if o, ok := c.info.Uses[lengthCallee(e)].(*Builtin); ok {
+			if _, count, known := intrinsicArity(o.Ident); known && count != len(e.Args) {
+				// S26, D6 (T157): the wrong argument count is the error
+				// (TYPE.0007), reported by typing; nothing is evaluated.
+				return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, premise: true}
+			}
+		}
 		if c.outsideForm(e) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 		}
@@ -715,7 +736,7 @@ func within(x, e syntax.Expr) bool {
 // invalid evaluation by ownConstFailure's rule.
 func reportedHere(fail *lengthFailure, e syntax.Expr) bool {
 	switch {
-	case fail.outside:
+	case fail.elsewhere():
 		return false
 	case fail.code == "CONST.0003":
 		return ownConstFailure(fail, e)

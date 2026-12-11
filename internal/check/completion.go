@@ -269,7 +269,7 @@ func (prog *Program) targetConstFindings(target string) []diag.Occurrence {
 				case fail == nil && types.Identical(v.typ, k.Type) && !isFloat(v.typ) && c.toConstValue(v, k.Type) != nil:
 				case fail != nil && fail.code == "CONST.0003" && within(fail.expr, cd.Value):
 					report("CONST.0003", bodySpan(fail.expr), "evaluation of constant "+k.Name()+" is invalid on this target")
-				case fail != nil && (fail.outside || fail.code == "CONST.0001" || !within(fail.expr, cd.Value)):
+				case fail != nil && (fail.elsewhere() || fail.code == "CONST.0001" || !within(fail.expr, cd.Value)):
 					// Reported target-neutrally, or by the constant it names.
 				default:
 					report(UnsupportedCode, bodySpan(cd.Value), "constant "+k.Name()+" of this form for a target not supported in stage 0")
