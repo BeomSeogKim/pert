@@ -91,7 +91,8 @@ queries.
 - **D18.** `query` takes a resolved plan, target and configuration and either
   an exact declaration ID or a logical path with source digest and UTF-8 byte
   offset; selectors are specific to the query kind (`test-ids` enumerates a
-  plan, `std` takes a qualified name without a position); a stale or ambiguous
+  plan, `std` takes a qualified name without a position, and the
+  `trusted-sites` ID form is specified by D24); a stale or ambiguous
   selector is rejected.
 - **D23.** A module ID is its S19 module path, a module-level declaration ID is
   that path followed by `::` and the declared name as in X2, the ID of a field
@@ -102,6 +103,13 @@ queries.
   `callers`, `type-at`, `callee-at`, `view-loans`, `releases`, `trusted-sites`,
   `test-ids`, `facts`, `noalloc-witness`, `parameter-authority`, `std`, `ir`
   and `asm`.
+- **D24.** A bare ID selector for `trusted-sites` denotes either the
+  declaration with exactly that D23 ID or the subtree of modules whose D23
+  IDs equal it or start with it followed by `::`, and the query rejects the
+  selector with `TOOL.0003` if it matches more than one declaration or
+  matches both a declaration and a nonempty module subtree, while a
+  source-position selector that resolves to one declaration selects that
+  declaration directly (D18, V4).
 - **F5.** The query kind `references` returns every reference to a declaration
   — function, type, variant, field or constant — and each row carries its role:
   call, construction, pattern, comparison, type use, `read`, `write` or

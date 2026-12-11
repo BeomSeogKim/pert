@@ -189,8 +189,9 @@ chapter, and assumed vocabulary.
   exactly one of the unqualified built-in names whose signature takes an
   explicit type argument. (B4, Y18, K3)
 - **Place** — A place has the form of a path or parenthesized place with
-  optional field or indexing selections and must identify storage when used for
-  an assignment or a loan. (Y13, Y23, O10, O18)
+  optional field or indexing selections and must identify storage when used
+  for an assignment, a loan or an explicit move, with O38 specifying the
+  additional move-operand requirements. (Y13, Y23, O10, O18, O38)
 - **Place projection** — A place projection selects storage through a place, as
   in a stored field, an indexed element, the whole-array form `a[..]` or a
   buffer's byte-storage form `b.bytes`. (Y23, O14, O18)

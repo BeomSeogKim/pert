@@ -23,6 +23,11 @@ This chapter specifies how values are owned, moved, lent and cleaned up.
 - **O4.** Passing or assigning a named non-copy value by value is written
   `move(place)`; a fresh temporary transfers directly; reading a moved place is
   an error until it is wholly reinitialized.
+- **O38.** A resolved `move` operand must designate a stored value rooted
+  in a local or parameter binding, with a whole-array borrow of the form
+  `a[..]` (O18) an inadmissible operand, with `SYN.0009` for a violation
+  of this requirement in checking, and with O5 governing moves out of
+  fields and indexed elements (O4, K11).
 - **O36.** After stripping grouping parentheses and classifying each
   value-producing arm of `if` or `match` by the same rule, a reference to a
   named value or a projection of storage retains its place or borrowing

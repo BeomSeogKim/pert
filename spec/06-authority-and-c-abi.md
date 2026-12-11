@@ -114,9 +114,21 @@ operations and the boundary with C.
   resolved plan in the query configuration (D18, G9, G10, P11), counting
   each J33 site span once within that owner and kind and ordering by
   increasing start offset and then decreasing end offset (D3).
-- **A33.** The trusted-sites query reports the site ID as unavailable and
-  marks its collection incomplete when the checking evidence cannot
-  establish the identity of a reported site (D20, D21, P24, V24).
+- **A33.** For each reported trusted site the trusted-sites query gives
+  its ID when the checking evidence establishes its unique owning
+  declaration and kind and fixes any required index under A32 over
+  the declared targets, otherwise gives an unavailable ID and marks
+  the collection incomplete, and applies the collection completeness
+  requirements of P24 and V24 independently of the availability of an
+  individual ID (D20, D21, D23).
+- **A34.** For a reported trusted declaration the trusted-sites query gives
+  the decoded `@trusted` obligation and any decoded `@unsafe_call`
+  precondition as separate obligations attributed to their respective
+  attributes, including the precondition on a foreign caller of an
+  `@export` entry under A12, and for a reported primitive unchecked
+  operation the query names the primitive and gives its applicable
+  preconditions and conditional access obligations with their governing
+  provisions (A11, A12, A28–A30, B9, K13–K15, K25).
 
 ## C ABI and products
 
@@ -140,6 +152,12 @@ operations and the boundary with C.
 - **A23.** A callback is an explicit C function-pointer signature plus a
   context pointer with documented lifetime, threading and authority; no
   exception and no non-local jump crosses a language frame.
+- **A35.** Foreign code may obtain a pointer to a linked A18 export
+  using a C function-pointer type that matches its ABI signature and
+  supply that pointer through an A19 boundary subject to A10, A12
+  and A23, and naming the export as a value in Pert yields the T25
+  function value, whose use as a Y11 callback pointer is an
+  `ABI.0002` error (I17).
 - **A24.** A trap inside an export terminates the host process under the target
   convention of [chapter 05](05-errors-and-arithmetic.md).
 - **A25.** An object or static library records its target ABI, external
