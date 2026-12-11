@@ -93,3 +93,40 @@ func TestMissingPlatformSignaturesIsTargetScoped(t *testing.T) {
 		}
 	}
 }
+
+// G13, J17: an invalid section of a package catalog makes only its own
+// target's signature evidence unavailable; a target whose section is valid
+// is still checked.
+func TestInvalidCatalogSectionIsTargetScoped(t *testing.T) {
+	tc := fixtureToolchain(t)
+	const linux = "x86_64-unknown-linux-gnu"
+	const linuxEntry = `{"symbol":"fixture_size","calling_convention":"sysv-x86_64","params":["u64"],"result":"u64"}`
+	catalog := `{"schema":"1.0","targets":{"aarch64-apple-darwin":[
+  {"symbol":"fixture_size","calling_convention":"darwin-arm64","params":["u64"],"result":"u64"}
+],"` + linux + `":[` + linuxEntry + `,` + linuxEntry + `]}}`
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "fixture.bindings.json"), catalog)
+	writeFile(t, filepath.Join(dir, "build.plan.json"),
+		`{"schema":"1.0","package":"app","targets":[{"id":"aarch64-apple-darwin"},{"id":"`+linux+`"}],"toolchain":"test","bindings":["fixture.bindings.json"]}`)
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "src", "api.pert"), `@unsafe_call("the caller supplies a valid size")
+@authority(none)
+extern(C, "fixture_size") fn get_size(n: usize) -> u64;
+`)
+	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
+	r := Check(dir)
+	if r.Outcome != "missing_prerequisite" || len(r.Diagnostics) != 1 ||
+		r.Diagnostics[0].Code != "TARGET.0003" || r.Diagnostics[0].Target != linux {
+		t.Fatalf("outcome %s, diagnostics %+v", r.Outcome, r.Diagnostics)
+	}
+	for _, item := range r.Targets {
+		target := item.(result.Target)
+		stage := target.Stages.Check
+		if target.Target == linux && stage.Reason != "missing_prerequisite" ||
+			target.Target != linux && stage.Outcome != "ok" {
+			t.Errorf("%s: %+v", target.Target, stage)
+		}
+	}
+}

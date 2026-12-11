@@ -125,7 +125,13 @@ func (c *checkRun) runFixture(f ruleFixture, items []result.CheckFixture, verifi
 		diagnostics := slices.DeleteFunc(slices.Clone(actual), func(d diag.Occurrence) bool { return d.Target != item.Target })
 		errors := slices.DeleteFunc(slices.Clone(diagnostics), func(d diag.Occurrence) bool { return d.Sev != diag.Error })
 		switch {
-		case child.missingSource || child.missingPins[item.Target]:
+		case child.missingPins[item.Target]:
+			// V4, G13: the fixture needs a pinned input or signature set that
+			// the owner's pins do not supply, so this target's check stage
+			// lacks a prerequisite; the fixture contract was not decided.
+			item.Outcome, item.Reason = "unavailable", "missing_prerequisite"
+			c.missingPins[item.Target] = true
+		case child.missingSource:
 			item.Outcome = "fail"
 		case f.witness == "" && (len(errors) != 0 || !certainRule(child.policy, item.Target)):
 			item.Outcome = "fail"

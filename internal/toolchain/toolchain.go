@@ -235,17 +235,46 @@ func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 	return plan.FileDigest(data), nil
 }
 
+// ErrBindingPath marks a binding path that leaves the package directory or
+// names something other than a regular file (J3, G25: PLAN.0008).
+var ErrBindingPath = errors.New("breaks the constraints on a path")
+
+// readBinding reads a binding file. J3, G25: each component is looked up
+// among its directory's entries with exactly the plan's spelling, so a
+// case-folding file system cannot match another name (absent: fs.ErrNotExist),
+// and no component may be a symbolic link, so the path cannot leave pkgDir.
 func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
 	file, err := bindingFile(p, pkgDir, logical)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := os.Lstat(file)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", file)
+	rel, _ := filepath.Rel(pkgDir, file)
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	dir := pkgDir
+	for i, part := range parts {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		var entry fs.DirEntry
+		for _, e := range entries {
+			if e.Name() == part {
+				entry = e
+				break
+			}
+		}
+		next := filepath.Join(dir, part)
+		switch {
+		case entry == nil:
+			return nil, &fs.PathError{Op: "open", Path: next, Err: fs.ErrNotExist}
+		case entry.Type()&fs.ModeSymlink != 0:
+			return nil, fmt.Errorf("%s is a symbolic link: %w", next, ErrBindingPath)
+		case i == len(parts)-1 && !entry.Type().IsRegular():
+			return nil, fmt.Errorf("%s is not a regular file: %w", next, ErrBindingPath)
+		case i < len(parts)-1 && !entry.IsDir():
+			return nil, fmt.Errorf("%s is not a directory: %w", next, ErrBindingPath)
+		}
+		dir = next
 	}
 	return os.ReadFile(file)
 }
@@ -254,7 +283,8 @@ func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
 // package directory pkgDir (J17): the component names must equal the
 // lock's (J18, J37: PLAN.0019), each component and descriptor digest must
 // match (PLAN.0021) and exist (PLAN.0020), and each binding file's
-// FileDigest must match its lock entry (PLAN.0021, absent PLAN.0020).
+// FileDigest must match its lock entry (PLAN.0021, absent PLAN.0020, a
+// path that leaves the package or names no regular file PLAN.0008).
 // Dependencies are not supported yet: a lock with dependencies is
 // PLAN.0019 with a message saying so.
 func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.Occurrence {
@@ -321,8 +351,12 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetF
 			add("PLAN.0018", "the lock has no binding entry "+quote(path)+" (J16)")
 			continue
 		}
+		data, err := readBinding(p, pkgDir, path)
+		if errors.Is(err, ErrBindingPath) {
+			add("PLAN.0008", "the binding file "+quote(path)+" "+err.Error()+" (J3, G25)")
+			continue
+		}
 		compare("the binding file "+quote(path), lb, func() (string, error) {
-			data, err := readBinding(p, pkgDir, path)
 			if err != nil {
 				return "", err
 			}

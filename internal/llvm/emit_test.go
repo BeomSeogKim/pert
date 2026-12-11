@@ -231,3 +231,38 @@ int main(void) { return pert_call(1, -42) != -42 || pert_call(0, -42) != 17; }
 		t.Fatal(err)
 	}
 }
+
+// A13, A18, G11: two compatible declarations of one C symbol share one
+// LLVM declaration; incompatible ones are an error, not invalid IR.
+func TestExternAliasesShareDeclaration(t *testing.T) {
+	i8 := types.Typ[types.I8]
+	ext := func(name string, result types.Type) *ir.Func {
+		return &ir.Func{Name: name, Extern: true, ExternSymbol: "c_id", CABI: true, Result: result,
+			Params: []*ir.Value{{ID: 1, Type: i8}}}
+	}
+	first, alias := ext("app::c::c_id", i8), ext("app::c::c_id_alias", i8)
+	b := &fb{f: &ir.Func{Name: "app::t::call", Exported: "pert_call", CABI: true, Result: i8}}
+	entry := b.block(i8)
+	b.f.Params = entry.Params
+	x := b.op(entry, &ir.Op{Kind: ir.Call, Callee: first.Name, Args: entry.Params}, i8)
+	y := b.op(entry, &ir.Op{Kind: ir.Call, Callee: alias.Name, Args: []*ir.Value{x}}, i8)
+	entry.Term = &ir.Return{Value: y}
+
+	text := emitForTest(t, &ir.Module{Funcs: []*ir.Func{b.f, first, alias}})
+	if n := strings.Count(text, "declare signext i8 @c_id("); n != 1 {
+		t.Errorf("%d declarations of c_id in:\n%s", n, text)
+	}
+	exe := compileHarness(t, text, `#include <stdint.h>
+extern int8_t pert_call(int8_t);
+int8_t c_id(int8_t value) { return value + 1; }
+int main(void) { return pert_call(40) != 42; }
+`)
+	if err := exec.Command(exe).Run(); err != nil {
+		t.Fatal(err)
+	}
+
+	conflict := ext("app::c::c_id_wide", types.Typ[types.I64])
+	if _, err := Emit(&ir.Module{Funcs: []*ir.Func{first, conflict}}, "aarch64-apple-darwin", "13.0"); err == nil {
+		t.Error("conflicting declarations of one C symbol are emitted")
+	}
+}

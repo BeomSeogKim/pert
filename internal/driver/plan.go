@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,9 +127,14 @@ func (c *checkRun) writeLock() (string, []diag.Occurrence) {
 	p.Bindings = logicalBindings(c.plan)
 	b, err := toolchain.WriteLock(&p, tc, c.dir)
 	if err != nil {
-		// J17, PLAN.0020: an input the lock pins is absent or unreadable.
+		// J17, PLAN.0020: an input the lock pins is absent or unreadable;
+		// J3, PLAN.0008: a binding path leaves the package directory.
+		code := "PLAN.0020"
+		if errors.Is(err, toolchain.ErrBindingPath) {
+			code = "PLAN.0008"
+		}
 		return "missing_prerequisite", localPinDiagnostics([]diag.Occurrence{{
-			Code: "PLAN.0020", Sev: diag.Error, Span: unavailable("missing_prerequisite"),
+			Code: code, Sev: diag.Error, Span: unavailable("missing_prerequisite"),
 			Msg: "cannot write the lock: " + err.Error() + " (J36)",
 		}}, c.dir, root, "")
 	}

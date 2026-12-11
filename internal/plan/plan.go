@@ -5,8 +5,12 @@ package plan
 
 import (
 	"bytes"
+	"errors"
+	"math"
+	"math/big"
 	"sort"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"pert/internal/diag"
@@ -590,7 +594,7 @@ func (c *checker) benchmarks(n *node) []Benchmark {
 		if v := m["margin"]; v != nil {
 			if v.kind != kNum {
 				c.mismatch(v, "expected a number, found "+v.kind.String())
-			} else if x, err := strconv.ParseFloat(v.s, 64); err != nil || x <= 0 {
+			} else if x, ok := binary64(v.s); !ok || x <= 0 {
 				c.at("PLAN.0005", v, v.s+" is not a number greater than zero (J14)")
 			} else {
 				b.Margin = &x
@@ -599,4 +603,44 @@ func (c *checker) benchmarks(n *node) []Benchmark {
 		out = append(out, b)
 	}
 	return out
+}
+
+// binary64 rounds the decimal value of the JSON number s to binary64, to
+// nearest with ties to even (J14, T3), and reports whether the result is
+// finite. strconv.ParseFloat alone saturates a long exponent before it adds
+// the position of the first significant digit, so the scale is computed
+// exactly here and only a number of bounded scale reaches ParseFloat.
+func binary64(s string) (float64, bool) {
+	mantissa, exp, _ := strings.Cut(strings.ToLower(s), "e")
+	neg := strings.HasPrefix(mantissa, "-")
+	mantissa = strings.TrimPrefix(mantissa, "-")
+	whole, frac, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return 0, true
+	}
+	// The value is 0.<digits> * 10^scale.
+	scale, ok := new(big.Int).SetString(strings.TrimPrefix(exp, "+"), 10)
+	if exp == "" {
+		scale, ok = new(big.Int), true
+	}
+	if !ok {
+		return 0, false
+	}
+	leadingZeros := len(whole+frac) - len(digits)
+	scale.Add(scale, big.NewInt(int64(len(whole)-leadingZeros)))
+	switch {
+	case scale.Cmp(big.NewInt(400)) > 0:
+		return 0, false // at least 10^399: beyond the largest finite binary64
+	case scale.Cmp(big.NewInt(-400)) < 0:
+		return 0, true // below 10^-400: rounds to zero
+	}
+	x, err := strconv.ParseFloat("0."+digits+"e"+scale.String(), 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) || math.IsInf(x, 0) {
+		return 0, false
+	}
+	if neg {
+		x = -x
+	}
+	return x, true
 }

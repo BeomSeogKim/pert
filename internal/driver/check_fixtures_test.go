@@ -215,3 +215,45 @@ func TestFixtureMarkerLocators(t *testing.T) {
 		t.Fatalf("markers %+v, errors %v", markers, errors)
 	}
 }
+
+// V4, G13, J22: a rule fixture that needs a signature set its inherited
+// pins cannot supply is a missing prerequisite of its target, not a failed
+// fixture contract (RULE.0006).
+func TestRuleFixtureMissingSignatures(t *testing.T) {
+	tc := fixtureToolchain(t)
+	dir := copyPolicyPackage(t)
+	writeFile(t, filepath.Join(dir, "src", "a.pert"), "@noalloc\nfn a() {}\n")
+	plan, err := os.ReadFile(filepath.Join(dir, "build.plan.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "build.plan.json"),
+		strings.Replace(string(plan), `"policy":`, `"bindings": ["catalog.json"], "policy":`, 1))
+	writeFile(t, filepath.Join(dir, "catalog.json"), `{"schema":"1.0","targets":null}`)
+	passSrc := filepath.Join(dir, "fixtures", "hot-pass", "src", "a.pert")
+	src, err := os.ReadFile(passSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, passSrc, string(src)+`@assume_abi("Project signature.")
+@unsafe_call("Fixture obligation.")
+@authority(none)
+extern(C, "fixture_size") fn fixture_size();
+`)
+	writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
+	r := Check(dir)
+	if r.Outcome != "missing_prerequisite" || result.ExitStatus(r.Outcome) != 2 || r.End.Complete {
+		t.Fatalf("outcome %s, end %+v, diagnostics %+v", r.Outcome, r.End, r.Diagnostics)
+	}
+	if slices.ContainsFunc(r.Diagnostics, func(d diag.Occurrence) bool { return d.Code == "RULE.0006" }) {
+		t.Errorf("a missing prerequisite is reported as a failed fixture: %+v", r.Diagnostics)
+	}
+	items := r.Evidence.(result.CheckEvidence).Items.([]result.CheckFixture)
+	for _, item := range items {
+		if item.ID == "app/fixtures/hot-pass" &&
+			(item.Outcome != "unavailable" || item.Reason != "missing_prerequisite" ||
+				!slices.ContainsFunc(item.Diagnostics, func(d diag.Occurrence) bool { return d.Code == "TARGET.0003" })) {
+			t.Errorf("item %+v", item)
+		}
+	}
+}

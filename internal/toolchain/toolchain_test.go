@@ -146,3 +146,36 @@ func TestOccurrenceSpan(t *testing.T) {
 		t.Fatalf("%v", ds)
 	}
 }
+
+// J3, G25: a binding path stays inside the package directory and names its
+// file with exactly the plan's spelling, whatever the file system folds.
+func TestBindingPathConfined(t *testing.T) {
+	tc, pkgDir, p, b := lockOf(t)
+	outside := filepath.Join(filepath.Dir(pkgDir), "outside")
+	write(t, filepath.Join(outside, "sys.bindings"), "binding")
+	os.RemoveAll(filepath.Join(pkgDir, "os"))
+	if err := os.Symlink(outside, filepath.Join(pkgDir, "os")); err != nil {
+		t.Skip(err)
+	}
+	if c := codes(t, p, b, tc, pkgDir); c != "PLAN.0008" {
+		t.Errorf("symlinked directory: %q", c)
+	}
+	if _, err := WriteLock(p, tc, pkgDir); err == nil {
+		t.Error("WriteLock follows a symlinked directory")
+	}
+
+	os.Remove(filepath.Join(pkgDir, "os"))
+	write(t, filepath.Join(pkgDir, "os", "Sys.bindings"), "binding")
+	if c := codes(t, p, b, tc, pkgDir); c != "PLAN.0020" {
+		t.Errorf("other spelling: %q", c)
+	}
+	if _, err := WriteLock(p, tc, pkgDir); err == nil {
+		t.Error("WriteLock accepts another spelling")
+	}
+
+	os.RemoveAll(filepath.Join(pkgDir, "os"))
+	write(t, filepath.Join(pkgDir, "OS", "sys.bindings"), "binding")
+	if c := codes(t, p, b, tc, pkgDir); c != "PLAN.0020" {
+		t.Errorf("other directory spelling: %q", c)
+	}
+}

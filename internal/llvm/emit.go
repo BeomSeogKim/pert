@@ -35,14 +35,19 @@ func Emit(m *ir.Module, target, minOS string) (string, error) {
 	intrinsics := map[string]string{}
 	traps := map[string]string{}
 	texts := map[string]string{}
+	declared := map[string]string{}
 	// G23: visit the source order and order synthesized declarations by name.
 	for _, fn := range m.Funcs {
 		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps, texts: texts,
-			incoming: map[*ir.Block][]edge{}}
-		out.WriteByte('\n')
-		e.function(&out)
+			declared: declared, incoming: map[*ir.Block][]edge{}}
+		var text strings.Builder
+		e.function(&text)
 		if e.err != nil {
 			return "", fmt.Errorf("%s: %w", fn.Name, e.err)
+		}
+		if text.Len() > 0 {
+			out.WriteByte('\n')
+			out.WriteString(text.String())
 		}
 	}
 	if len(intrinsics) > 0 {
@@ -72,6 +77,7 @@ type emitter struct {
 	intrinsics map[string]string
 	traps      map[string]string // trap record text -> global name
 	texts      map[string]string // text literal bytes -> global name
+	declared   map[string]string // extern symbol -> its LLVM signature
 	incoming   map[*ir.Block][]edge
 	code       *strings.Builder
 	label      string
@@ -363,6 +369,16 @@ func (e *emitter) function(out *strings.Builder) {
 	}
 	signature := fmt.Sprintf("%s %s(%s)", e.resultType(fn), symbol(fn), strings.Join(params, ", "))
 	if fn.Extern {
+		// A13, A18, G11: compatible declarations of one C symbol share one
+		// LLVM declaration; the checker rejects incompatible ones.
+		sym := symbol(fn)
+		if prev, ok := e.declared[sym]; ok {
+			if prev != signature {
+				e.fail("conflicting declarations of the C symbol %s", sym)
+			}
+			return
+		}
+		e.declared[sym] = signature
 		fmt.Fprintf(out, "declare %s\n", signature)
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -117,8 +118,11 @@ func uniqueKeys(dec *json.Decoder, open json.Delim, depth int) error {
 			if err != nil {
 				return err
 			}
+			// Every key the format names is lowercase ASCII. encoding/json
+			// matches field names under Unicode case folding, so any other
+			// key could stand for a known one (U+017F for "s").
 			key := k.(string)
-			if key != strings.ToLower(key) {
+			if strings.ContainsFunc(key, func(r rune) bool { return r > unicode.MaxASCII || 'A' <= r && r <= 'Z' }) {
 				return fmt.Errorf("unexpected JSON key %q", key)
 			}
 			if keys[key] {
@@ -129,6 +133,11 @@ func uniqueKeys(dec *json.Decoder, open json.Delim, depth int) error {
 		t, err := dec.Token()
 		if err != nil {
 			return err
+		}
+		// No value of the format is null; decoding would take it for an
+		// omitted field.
+		if t == nil {
+			return fmt.Errorf("unexpected JSON null")
 		}
 		if d, ok := t.(json.Delim); ok {
 			if err := uniqueKeys(dec, d, depth+1); err != nil {

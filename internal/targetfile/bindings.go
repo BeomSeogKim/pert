@@ -1,6 +1,8 @@
 package targetfile
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -17,12 +19,42 @@ type Signature struct {
 	Result            string   `json:"result"`
 	MinOS             string   `json:"min_os,omitempty"`
 	MinLibc           string   `json:"min_libc,omitempty"`
+
+	// hasMinOS and hasMinLibc record a present key: when present the value
+	// is a dotted version, so "" does not stand for the omitted field.
+	hasMinOS, hasMinLibc bool
+}
+
+// UnmarshalJSON decodes a signature and records which optional keys are
+// present.
+func (s *Signature) UnmarshalJSON(data []byte) error {
+	type plain Signature
+	var raw struct {
+		plain
+		MinOS   *string `json:"min_os"`
+		MinLibc *string `json:"min_libc"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	*s = Signature(raw.plain)
+	if raw.MinOS != nil {
+		s.MinOS, s.hasMinOS = *raw.MinOS, true
+	}
+	if raw.MinLibc != nil {
+		s.MinLibc, s.hasMinLibc = *raw.MinLibc, true
+	}
+	return nil
 }
 
 type Bindings map[string][]Signature
 
-// DecodeBindings reads a package or platform binding. A present target key
-// with [] records a catalog that supplies no symbols for that target.
+// DecodeBindings reads a package or platform binding: the file's syntax,
+// schema and target keys. A present target key with [] records a catalog
+// that supplies no symbols for that target. The signatures of one target are
+// validated by For, so an invalid section affects only its target (G13).
 func DecodeBindings(data []byte) (Bindings, error) {
 	var f struct {
 		Schema  string   `json:"schema"`
@@ -35,23 +67,35 @@ func DecodeBindings(data []byte) (Bindings, error) {
 		return nil, fmt.Errorf("expected schema 1.0 and a targets object")
 	}
 	for _, id := range slices.Sorted(maps.Keys(f.Targets)) {
-		entries := f.Targets[id]
-		d := Default(id)
-		if d.ID == "" || entries == nil {
-			return nil, fmt.Errorf("expected an array of signatures for a supported target, got %q", id)
-		}
-		symbols := make(map[string]bool)
-		for _, s := range entries {
-			if err := s.validate(d); err != nil {
-				return nil, fmt.Errorf("%s: %w", id, err)
-			}
-			if symbols[s.Symbol] {
-				return nil, fmt.Errorf("%s: duplicate signature for %q", id, s.Symbol)
-			}
-			symbols[s.Symbol] = true
+		if Default(id).ID == "" {
+			return nil, fmt.Errorf("expected a supported target, got %q", id)
 		}
 	}
 	return f.Targets, nil
+}
+
+// For returns the validated signatures of target id; an absent key supplies
+// none.
+func (b Bindings) For(id string) ([]Signature, error) {
+	entries, ok := b[id]
+	if !ok {
+		return nil, nil
+	}
+	if entries == nil {
+		return nil, fmt.Errorf("%s: expected an array of signatures", id)
+	}
+	d := Default(id)
+	symbols := make(map[string]bool)
+	for _, s := range entries {
+		if err := s.validate(d); err != nil {
+			return nil, fmt.Errorf("%s: %w", id, err)
+		}
+		if symbols[s.Symbol] {
+			return nil, fmt.Errorf("%s: duplicate signature for %q", id, s.Symbol)
+		}
+		symbols[s.Symbol] = true
+	}
+	return entries, nil
 }
 
 func (s Signature) validate(d Descriptor) error {
@@ -63,7 +107,7 @@ func (s Signature) validate(d Descriptor) error {
 	default:
 		return fmt.Errorf("invalid calling convention for %q", s.Symbol)
 	}
-	if s.MinOS != "" && !Version(s.MinOS) || s.MinLibc != "" && (d.MinLibc == "" || !Version(s.MinLibc)) {
+	if s.hasMinOS && !Version(s.MinOS) || s.hasMinLibc && (d.MinLibc == "" || !Version(s.MinLibc)) {
 		return fmt.Errorf("invalid availability for %q", s.Symbol)
 	}
 	if s.Params == nil || !validType(s.Result, true) {

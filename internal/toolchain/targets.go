@@ -33,16 +33,25 @@ func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (Tar
 	if err == nil && (len(platform) != 1 || platform[id] == nil) {
 		err = fmt.Errorf("expected a catalog for %s", id)
 	}
+	var own []targetfile.Signature
+	if err == nil {
+		own, err = platform.For(id)
+	}
 	if err != nil {
 		return TargetInputs{}, []diag.Occurrence{occ("TARGET.0003", "Cannot read platform bindings.json for "+id+": "+err.Error())}
 	}
 
 	in := TargetInputs{Descriptor: d, Signatures: make(map[string]targetfile.Signature)}
-	in.add(platform[id])
+	in.add(own)
 	for _, path := range sortedKeys(packageFiles) {
+		// G13: only this target's section is evidence for this target.
 		b, err := targetfile.DecodeBindings(packageFiles[path])
+		var entries []targetfile.Signature
 		if err == nil {
-			err = in.add(b[id])
+			entries, err = b.For(id)
+		}
+		if err == nil {
+			err = in.add(entries)
 		}
 		if err != nil {
 			in.BindingError = fmt.Errorf("%s: %w", path, err)

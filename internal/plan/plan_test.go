@@ -281,3 +281,37 @@ func TestNumberTokens(t *testing.T) {
 		}
 	}
 }
+
+// J14, T3: a margin is the binary64 rounding of the exact decimal value of
+// its JSON number, also when the exponent offsets a long run of digits.
+func TestMarginExactScale(t *testing.T) {
+	d := "sha256:" + strings.Repeat("a", 64)
+	bench := func(margin string) string {
+		return `{` + base + `,` + tgt + `,"benchmarks":[{"id":"b","function":"app::f","fixture":"x","fixture_digest":"` + d +
+			`","checksum":"0","unit":"u","units":1,"margin":` + margin + `}]}`
+	}
+	for _, c := range []struct {
+		name, margin string
+		want         float64 // 0: rejected
+	}{
+		{"infinite", "0." + strings.Repeat("0", 9999) + "1e100001", 0},
+		{"zero", "1" + strings.Repeat("0", 10000) + "e-100001", 0},
+		{"one", "0." + strings.Repeat("0", 99999) + "1e100000", 1},
+		{"long one", "1." + strings.Repeat("0", 20000), 1},
+		{"tie to even", "1.00000000000000011102230246251565404236316680908203125", 1},
+		{"above tie", "1.00000000000000011102230246251565404236316680908203125" + strings.Repeat("0", 900) + "1", 1.0000000000000002},
+		{"smallest", "5e-324", 5e-324},
+		{"below smallest half", "2.4e-324", 0},
+		{"largest", "1.7976931348623157e308", 1.7976931348623157e308},
+		{"overflow", "1.8e308", 0},
+		{"exponent sign", "25E-2", 0.25},
+	} {
+		p, ds := parse(bench(c.margin))
+		switch {
+		case c.want == 0 && (len(ds) != 1 || ds[0].Code != "PLAN.0005"):
+			t.Errorf("%s: want PLAN.0005, got %v", c.name, ds)
+		case c.want != 0 && (len(ds) != 0 || p.Benchmarks[0].Margin == nil || *p.Benchmarks[0].Margin != c.want):
+			t.Errorf("%s: want %v, got %v", c.name, c.want, ds)
+		}
+	}
+}
