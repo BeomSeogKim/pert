@@ -164,6 +164,10 @@ names, modules, operators and the attributes of a declaration.
 - **S28.** An expression statement whose value is neither unit nor `never` is
   an error unless written `_ = expr;`; a `Result` cannot be discarded this way
   ([chapter 05](05-errors-and-arithmetic.md)).
+- **S40.** For O40, `_ = expr;` requires `expr` to supply a
+  value, and a `match` whose subject denotes a named place
+  inspects the place under F1 without requiring it to supply
+  a value (S12, S16, S28, O36, Y23).
 
 ## Operators
 

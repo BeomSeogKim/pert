@@ -102,10 +102,10 @@ contracts of the other chapters.
 | ATTR.0003 | error | M | An attribute is attached to the wrong declaration or type form. | S31, C5, X26, Y7, K22 |
 | ATTR.0004 | error | M | An attribute's arity, argument kinds, keys, literal constraints or permitted values are invalid. | K22, K23, K24, A14 |
 | ATTR.0005 | error | M | A declaration carries `@test` and `@bench`, whose required signatures cannot both hold. | X1, C18 |
-| TYPE.0001 | error | M | A context requires one type and the supplied expression has another, including a mismatched initializer. | T1, T4, T27, T31, S7, S13, S26, E25, E26, T37, S39, O40 |
+| TYPE.0001 | error | M | A context requires one type and the supplied expression has another, including a mismatched initializer. | T1, T4, T27, T31, S7, S13, S26, E25, E26, T37, S39, O40, Q37, S40 |
 | TYPE.0002 | error | M | Context does not determine the type of an unsuffixed numeric literal or an inferred intrinsic type variable. | T2, K3 |
 | TYPE.0003 | error | M | A numeric literal is outside its contextual or suffixed type's range after the immediately preceding minus. | T2, Y5 |
-| TYPE.0004 | error | M | The operator is undefined on the supplied types, equality on views included. | T3, T4, T8, E16, E20, E21, E23, E25, E26, S30 |
+| TYPE.0004 | error | M | The operator is undefined on the supplied types, equality on views included. | T3, T4, T8, E16, E20, E21, E23, E25, E26, S30, Q37 |
 | TYPE.0005 | error | M | An explicit conversion is outside the source/destination domains or width relationship on this target. | T5, T6, T7, T21, E15, K3, K5 |
 | TYPE.0006 | error | M | A type constructor or intrinsic has the wrong type-argument arity or inadmissible type arguments. | T28, B4, K3, Y8, Y18 |
 | TYPE.0007 | error | M | A call has the wrong number of value arguments. | S26, K3, Y21 |
@@ -280,6 +280,11 @@ contracts of the other chapters.
   TYPE.0001, a disallowed operator is TYPE.0004, an inadmissible explicit
   conversion is TYPE.0005 and a noncopying named argument needing transfer is
   OWN.0001.
+- **Q37.** For a binary operator whose operands must have identical
+  types under T4 or T31, if the operator admits two operands of the
+  left operand's established type and the right operand's established
+  type differs, the checker reports `TYPE.0001` at the right
+  operand (T2, E20, E25, E26, Q2, Q3, Q6).
 - **Q35.** In an ordinary value expression the checker reports
   `NAME.0001` at a path that names only a type, a module or a
   built-in operation without a value form, or whose member is
