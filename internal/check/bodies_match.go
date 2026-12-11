@@ -29,7 +29,7 @@ func (c *bodyChecker) matchStmt(e *syntax.MatchStmt) bool {
 	return subject == bodyNever || allEnd
 }
 
-func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type) types.Type {
+func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type, valueRequired bool) types.Type {
 	subject := c.expr(e.Subject, nil)
 	c.noteConstantBool(e.Subject)
 	c.noteConstantKey(e.Subject)
@@ -40,7 +40,7 @@ func (c *bodyChecker) matchExpr(e *syntax.MatchExpr, want types.Type) types.Type
 		arms = append(arms, arm.Value)
 	}
 	c.coverage(p, e.Sp)
-	got := c.common(arms, want)
+	got := c.common(arms, want, valueRequired)
 	if subject == bodyNever {
 		return bodyNever
 	}

@@ -12,22 +12,28 @@ import (
 )
 
 func (c *bodyChecker) expr(e syntax.Expr, want types.Type) types.Type {
+	return c.exprInContext(e, want, false)
+}
+
+// O36, O40: a value requirement follows parentheses and each result arm.
+// Projection bases and borrowed operands can still designate a place.
+func (c *bodyChecker) exprInContext(e syntax.Expr, want types.Type, valueRequired bool) types.Type {
 	if e == nil {
 		return invalid
 	}
-	t := c.exprType(e, want)
+	t := c.exprType(e, want, valueRequired)
 	c.info.Types[e] = t
 	return t
 }
 
-func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
+func (c *bodyChecker) exprType(e syntax.Expr, want types.Type, valueRequired bool) types.Type {
 	switch e := e.(type) {
 	case *syntax.Lit:
 		return c.literal(e, want, false, e.Sp)
 	case *syntax.UnitExpr:
 		return bodyUnit
 	case *syntax.ParenExpr:
-		return c.expr(e.X, want)
+		return c.exprInContext(e.X, want, valueRequired)
 	case *syntax.PathExpr:
 		return c.pathExpr(e, want)
 	case *syntax.UnaryExpr:
@@ -46,19 +52,19 @@ func (c *bodyChecker) exprType(e syntax.Expr, want types.Type) types.Type {
 	case *syntax.IndexExpr:
 		return c.index(e)
 	case *syntax.SelectExpr:
-		return c.selectExpr(e)
+		return c.selectExpr(e, valueRequired)
 	case *syntax.ArrayExpr:
 		return c.arrayExpr(e, want)
 	case *syntax.IfExpr:
 		cond := c.expect(e.Cond, bodyBool, "TYPE.0001")
 		c.noteConstantBool(e.Cond)
-		result := c.common([]syntax.Expr{e.Then, e.Else}, want)
+		result := c.common([]syntax.Expr{e.Then, e.Else}, want, valueRequired)
 		if cond == bodyNever {
 			return bodyNever
 		}
 		return result
 	case *syntax.MatchExpr:
-		return c.matchExpr(e, want)
+		return c.matchExpr(e, want, valueRequired)
 	case *syntax.TryExpr:
 		return c.tryExpr(e, want)
 	case *syntax.MoveExpr:
@@ -93,7 +99,7 @@ func (c *bodyChecker) tryExpr(e *syntax.TryExpr, want types.Type) types.Type {
 		}
 		operandContext = c.tryOperandContext(e.X, want, result.Err)
 	}
-	operand := c.expr(e.X, operandContext)
+	operand := c.exprInContext(e.X, operandContext, true)
 	if operand == invalid || c.result == invalid {
 		return invalid
 	}
@@ -259,7 +265,7 @@ func (c *bodyChecker) moveExpr(e *syntax.MoveExpr, want types.Type) types.Type {
 		c.report("SYN.0009", bodySpan(e.Place), "move operand is not a value stored in a local or parameter")
 		return invalid
 	}
-	return c.expr(e.Place, want)
+	return c.exprInContext(e.Place, want, true)
 }
 
 // movePlace reports whether e designates storage rooted in a local or
@@ -305,7 +311,7 @@ func (c *bodyChecker) unary(e *syntax.UnaryExpr, want types.Type) types.Type {
 	if !types.IsInteger(want) && !(e.Op == "-" && isFloat(want)) {
 		want = nil
 	}
-	x := c.expr(e.X, want)
+	x := c.exprInContext(e.X, want, true)
 	if x == invalid || x == bodyNever {
 		return x
 	}
@@ -351,7 +357,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	default:
 		return c.unsupported(e.Sp, "binary "+e.Op)
 	}
-	x, y := c.operands(e.X, e.Y, want)
+	x, y := c.operands(e.X, e.Y, want, e.Op != "==" && e.Op != "!=") // E27
 	if x == invalid || y == invalid {
 		return invalid
 	}
@@ -390,7 +396,7 @@ func (c *bodyChecker) binary(e *syntax.BinaryExpr, want types.Type) types.Type {
 	return invalid
 }
 
-func (c *bodyChecker) operands(x, y syntax.Expr, want types.Type) (types.Type, types.Type) {
+func (c *bodyChecker) operands(x, y syntax.Expr, want types.Type, valueRequired bool) (types.Type, types.Type) {
 	if want == nil {
 		want = c.hint(x)
 		if want == nil {
@@ -398,17 +404,17 @@ func (c *bodyChecker) operands(x, y syntax.Expr, want types.Type) (types.Type, t
 		}
 	}
 	if want == nil && c.needsLiteralContext(x) && !c.needsLiteralContext(y) {
-		b := c.expr(y, nil)
+		b := c.exprInContext(y, nil, valueRequired)
 		if b != bodyNever {
 			want = b
 		}
-		return c.expr(x, want), b
+		return c.exprInContext(x, want, valueRequired), b
 	}
-	a := c.expr(x, want)
+	a := c.exprInContext(x, want, valueRequired)
 	if want == nil && a != bodyNever {
 		want = a
 	}
-	return a, c.expr(y, want)
+	return a, c.exprInContext(y, want, valueRequired)
 }
 
 // T2: defer an untyped literal (or integer operation on such literals)
@@ -568,7 +574,7 @@ func (c *bodyChecker) firstHint(es []syntax.Expr) types.Type {
 
 // S12, S33: the first non-never result fixes the common type. Context is
 // enough to type an unsuffixed arm, but never turns a typed arm into another type.
-func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
+func (c *bodyChecker) common(es []syntax.Expr, want types.Type, valueRequired bool) types.Type {
 	var common types.Type = bodyNever
 	context := want
 	if context == nil {
@@ -578,7 +584,7 @@ func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
 		for _, e := range es[1:] {
 			switch e.(type) {
 			case *syntax.MatchExpr, *syntax.IfExpr, *syntax.IndexExpr, *syntax.TryExpr:
-				if t := c.expr(e, nil); t != invalid && t != bodyNever {
+				if t := c.exprInContext(e, nil, valueRequired); t != invalid && t != bodyNever {
 					context = t
 				}
 			}
@@ -590,7 +596,7 @@ func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
 	for _, e := range es {
 		t := c.info.Types[e]
 		if t == nil {
-			t = c.expect(e, context, "TYPE.0001")
+			t = c.expectInContext(e, context, "TYPE.0001", valueRequired)
 		}
 		if _, fn := t.(*types.Func); fn {
 			t = bodyBindingType(t, want) // C6: an explicit result type can forget the guarantee.
@@ -833,7 +839,7 @@ func (c *bodyChecker) arrayExpr(e *syntax.ArrayExpr, want types.Type) types.Type
 		}
 		return &types.Array{Elem: elem, Len: 0}
 	}
-	elem = c.common(e.Elems, elem)
+	elem = c.common(e.Elems, elem, true)
 	if elem == invalid {
 		return invalid
 	}

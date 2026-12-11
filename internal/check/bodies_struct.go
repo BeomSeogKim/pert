@@ -89,13 +89,18 @@ func (c *bodyChecker) fieldAccessible(owner *Module, field *types.Field) bool {
 
 // T27, S22: a field of a struct value, reached through a binding, a
 // projection or a temporary.
-func (c *bodyChecker) selectExpr(e *syntax.SelectExpr) types.Type {
+func (c *bodyChecker) selectExpr(e *syntax.SelectExpr, valueRequired bool) types.Type {
 	x := c.expr(e.X, nil)
 	if x == invalid || x == bodyNever {
 		return x
 	}
-	// O18: Buffer exposes its bytes as a place, without transferring ownership.
+	// O18, O40, D6: Buffer exposes a place only. An invalid projection
+	// supplies neither a type nor a transfer for the later checks.
 	if IsBuffer(x) && e.Name.Name == "bytes" {
+		if valueRequired {
+			c.report("TYPE.0001", e.Sp, "a Buffer's bytes are a place, not a value; borrow them or form a view")
+			return invalid
+		}
 		return &types.Slice{Elem: types.Typ[types.U8]}
 	}
 	field := structField(x, e.Name.Name)

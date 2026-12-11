@@ -52,7 +52,7 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		t = fn.Type
 		c.calleeType(e.Fun, t)
 	} else {
-		t = c.expr(e.Fun, nil)
+		t = c.exprInContext(e.Fun, nil, true)
 	}
 	f, ok := t.(*types.Func)
 	if !ok {
@@ -137,7 +137,7 @@ func (c *bodyChecker) calleeType(e syntax.Expr, t types.Type) {
 // not become a slice implicitly.
 func (c *bodyChecker) readArg(a *syntax.Arg, want types.Type) types.Type {
 	got := c.expr(a.X, want)
-	if got == invalid || got == bodyNever || want == invalid || bodyCompatible(want, got) {
+	if got == invalid || got == bodyNever || want == nil || want == invalid || bodyCompatible(want, got) {
 		return got
 	}
 	if v, ok := got.(*types.View); ok && bodyCompatible(want, v.Seq) {
@@ -323,7 +323,7 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 	get := func(i int, t types.Type, mode syntax.Mode) types.Type {
 		a := args[i]
 		var got types.Type
-		if mode == syntax.Read && t != nil {
+		if mode == syntax.Read {
 			got = c.readArg(a, t)
 		} else {
 			got = c.expect(a.X, t, "TYPE.0001")
@@ -339,7 +339,7 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 	// infer takes an operand's type from the operand itself, with an
 	// integer context only fixing the type of literals (T2).
 	infer := func(i int, hint types.Type, mode syntax.Mode) types.Type {
-		got := c.expr(args[i].X, hint)
+		got := c.exprInContext(args[i].X, hint, mode == syntax.NoMode)
 		params[i] = types.Param{Type: got, Mode: mode}
 		bad = bad || got == invalid
 		diverges = diverges || got == bodyNever
@@ -464,7 +464,7 @@ func (c *bodyChecker) intrinsic(name string, ts []syntax.Type, args []*syntax.Ar
 		} else {
 			operand = integerContext(name, want)
 		}
-		x, y := c.operands(args[0].X, args[1].X, operand)
+		x, y := c.operands(args[0].X, args[1].X, operand, mode == syntax.NoMode)
 		if x == invalid || y == invalid {
 			return invalid, invalid
 		}
