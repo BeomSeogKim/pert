@@ -1,0 +1,66 @@
+// O13, O21, O36, O37 (T154; R14 1): on the owned path of a mixed match
+// subject or iteration source a view is used within its arm or loop
+// body; on the place path it is kept past the arm or loop. Each value is
+// read after a call that reuses the stack.
+fn make(a: read Allocator, byte: u8) -> Buffer {
+	return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+struct S2 { b: Buffer, arr: [u8; 2] }
+fn mk2(a: read Allocator, x: u8) -> S2 { return S2(b: make(a, 1u8), arr: [x, x + 1u8]); }
+fn mko2(a: read Allocator, x: u8) -> Option<S2> { return Some(mk2(a, x)); }
+fn noise(n: u64) -> u64 { let z = [n, n + 1u64, n + 2u64, n + 3u64, n + 4u64, n + 5u64, n + 6u64, n + 7u64]; var t = 0u64; for e in z { t += e; } return t; }
+
+// The owned path: a view used in its arm, each iteration.
+fn subject_in_arm(a: read Allocator, k: bool) -> u32 {
+	let o = mko2(a, 10u8);
+	var total = 0u32;
+	for i in 0u8..3u8 {
+		match (if k { o } else { mko2(a, 20u8 + i) }) {
+			Some(s) => { let v = s.arr[..]; _ = noise(3u64); total = total * 100u32 + convert<u32>(v[1usize]); },
+			None => {},
+		}
+	}
+	return total;
+}
+
+// The place path: a view kept past the arm reads the place.
+fn subject_place(a: read Allocator, k: bool) -> u8 {
+	let o = mko2(a, 30u8);
+	let p = mko2(a, 40u8);
+	let base = [0u8];
+	var v = base[..];
+	match (if k { o } else { p }) { Some(s) => { v = s.arr[..]; }, None => {} }
+	_ = noise(5u64);
+	return v[1usize];
+}
+
+// An iteration source: on the owned path a view in the body; on the place
+// path a view kept past the loop.
+fn source_in_body(a: read Allocator, k: bool) -> u32 {
+	let arr = [mk2(a, 50u8), mk2(a, 60u8)];
+	var total = 0u32;
+	for s in (if k { arr } else { [mk2(a, 70u8), mk2(a, 80u8)] }) {
+		let v = s.arr[..];
+		_ = noise(7u64);
+		total = total * 100u32 + convert<u32>(v[0usize]);
+	}
+	return total;
+}
+fn source_place(a: read Allocator, k: bool) -> u8 {
+	let x = [mk2(a, 1u8), mk2(a, 2u8)];
+	let y = [mk2(a, 3u8), mk2(a, 4u8)];
+	let base = [0u8];
+	var v = base[..];
+	for s in (if k { x } else { y }) { v = s.arr[..]; }
+	_ = noise(9u64);
+	return v[0usize];
+}
+
+fn views(a: read Allocator) -> u64 {
+	var r = 0u64;
+	if subject_in_arm(a, true) == 111111u32 && subject_in_arm(a, false) == 212223u32 { r += 1u64; }
+	if subject_place(a, true) == 31u8 && subject_place(a, false) == 41u8 { r += 10u64; }
+	if source_in_body(a, true) == 5060u32 && source_in_body(a, false) == 7080u32 { r += 100u64; }
+	if source_place(a, true) == 2u8 && source_place(a, false) == 4u8 { r += 1000u64; }
+	return r;
+}

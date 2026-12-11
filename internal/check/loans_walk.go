@@ -469,6 +469,7 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 					ref.kind, ref.inlinePayload = loanBinder, obj
 					refs[ref] = struct{}{}
 				}
+				ownedPath(refs, in[subject], obj)
 			}
 			return refs
 		})
@@ -480,6 +481,8 @@ func (c *loanWalk) armBindings(pat *syntax.VariantPat, subject loanSlot) {
 // the same head. A range evaluates its integer bounds once, left to
 // right, and lends nothing.
 func (c *loanWalk) forStmt(s *syntax.ForStmt) {
+	owner := ownershipChecker{info: c.info, excluded: c.excluded}
+	mixed := s.End == nil && owner.mixedOwned(ungroupOwnership(s.Iter)) != nil
 	ranged := s.End != nil && c.typed(s.Iter) && c.typed(s.End)
 	if s.End == nil && !iterable(c.info.Types[s.Iter]) || s.End != nil && !ranged {
 		return
@@ -520,6 +523,11 @@ func (c *loanWalk) forStmt(s *syntax.ForStmt) {
 			refs := loanViewElement(in[iter], "*", obj.Type)
 			if !bodyCopies(obj.Type) {
 				maps.Copy(refs, loanRetag(loanBacking(in[iter]), loanBinder))
+				if mixed {
+					// T154: an element of the owned path's array ends with
+					// the loop variable, never with the place of another path.
+					refs[loanRef{root: obj, kind: loanStorage}] = struct{}{}
+				}
 			}
 			return refs
 		})
@@ -634,4 +642,15 @@ func loanRetag(refs loanRefs, kind loanKind) loanRefs {
 		out[loanRef{root: ref.root, kind: kind, field: ref.field, inlinePayload: ref.inlinePayload}] = struct{}{}
 	}
 	return out
+}
+
+// ownedPath gives a binding of a payload or element its own storage as a
+// root when the value it is part of may be a temporary on some path, as
+// for a mixed conditional's owned arm. A view of it then ends with the
+// binding, as for a fresh subject or source, never with a place it may
+// stand for on another path (O13, O21, O36, O37; T154, R14 1).
+func ownedPath(refs, value loanRefs, binding *Local) {
+	if _, temporary := value[loanRef{kind: loanTemporary}]; temporary && len(loanPlace(value)) != 0 {
+		refs[loanRef{root: binding, kind: loanStorage}] = struct{}{}
+	}
 }

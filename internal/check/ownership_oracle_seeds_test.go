@@ -822,5 +822,27 @@ func oracleSeeds() []oracleRow {
 	} {
 		add("T152-payload-place-"+tc.name, "payload", "match", next, view, ordinary, "F1,O19,O20,K13", pe+tc.src, tc.codes...)
 	}
+	// T154 (R14 1), O13, O21, O36, O37: a view from the owned path of a
+	// mixed subject or source ends with that path's binding, as for a fresh
+	// subject; the place path keeps its place's loan.
+	const mv = "fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; } struct S2 { b: Buffer, arr: [u8; 2] } fn mk2(a: read Allocator) -> S2 { return S2(b: make(a, 1u8), arr: [1u8, 2u8]); } fn mko2(a: read Allocator) -> Option<S2> { return Some(mk2(a)); } "
+	for _, tc := range []struct {
+		name, operand, src string
+		codes              []string
+	}{
+		{"subject-outer", "match", "fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let base = [0u8]; var v = base[..]; match (if k { o } else { mko2(a) }) { Some(s) => { v = s.arr[..]; }, None => {} } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"subject-loop", "match", "fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let base = [0u8]; var v = base[..]; for i in 0u8..2u8 { match (if k { o } else { mko2(a) }) { Some(s) => { if i == 0u8 { v = s.arr[..]; } }, None => {} } } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"subject-returned", "match", "fn f(a: read Allocator, k: bool, o: read Option<S2>) -> View<Bytes> from o { match (if k { o } else { mko2(a) }) { Some(s) => { return s.arr[..]; }, None => {} } return match o { Some(s) => s.arr[..], None => unreachable() }; }", []string{"LOAN.0006"}},
+		{"subject-expression", "match", "fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let base = [0u8]; let v = match (if k { o } else { mko2(a) }) { Some(s) => s.arr[..], None => base[..] }; return v[0usize]; }", []string{"LOAN.0007"}},
+		{"subject-in-arm", "match", "fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); var n = 0u8; match (if k { o } else { mko2(a) }) { Some(s) => { let v = s.arr[..]; n = v[1usize]; }, None => {} } return n; }", nil},
+		{"subject-place-only", "match", "fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let p = mko2(a); let base = [0u8]; var v = base[..]; match (if k { o } else { p }) { Some(s) => { v = s.arr[..]; }, None => {} } return v[0usize]; }", nil},
+		{"source-outer", "iteration", "fn f(a: read Allocator, k: bool) -> u8 { let arr = [mk2(a), mk2(a)]; let base = [0u8]; var v = base[..]; for s in (if k { arr } else { [mk2(a), mk2(a)] }) { v = s.arr[..]; } return v[0usize]; }", []string{"LOAN.0007"}},
+		{"source-returned", "iteration", "fn f(a: read Allocator, k: bool, arr: read [S2; 2]) -> View<Bytes> from arr { for s in (if k { arr } else { [mk2(a), mk2(a)] }) { return s.arr[..]; } return arr[0usize].arr[..]; }", []string{"LOAN.0006"}},
+		{"source-in-body", "iteration", "fn f(a: read Allocator, k: bool) -> u8 { let arr = [mk2(a), mk2(a)]; var n = 0u8; for s in (if k { arr } else { [mk2(a), mk2(a)] }) { let v = s.arr[..]; n += v[0usize]; } return n; }", nil},
+		{"source-place-only", "iteration", "fn f(a: read Allocator, k: bool) -> u8 { let x = [mk2(a), mk2(a)]; let y = [mk2(a), mk2(a)]; let base = [0u8]; var v = base[..]; for s in (if k { x } else { y }) { v = s.arr[..]; } return v[0usize]; }", nil},
+		{"projection-kept", "projection", "fn f(a: read Allocator, k: bool) -> u8 { let s = mk2(a); let o = checked_slice((if k { s } else { mk2(a) }).arr, 0usize, 1usize); return match o { Some(v) => v[0usize], None => 0u8 }; }", []string{"LOAN.0007"}},
+	} {
+		add("T154-mixed-view-"+tc.name, "arm place/owned", tc.operand, next, view, ordinary, "O13,O21,O36,O37", mv+tc.src, tc.codes...)
+	}
 	return rows
 }
