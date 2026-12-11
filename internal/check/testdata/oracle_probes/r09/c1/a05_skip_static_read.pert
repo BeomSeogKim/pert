@@ -1,0 +1,4 @@
+// want: CONST.0002
+static S: u8 = 3u8;
+const N: u8 = if true { 1u8 } else { S };
+fn f() -> u8 { return N; }

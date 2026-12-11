@@ -1,0 +1,4 @@
+// want: TOOL.0015
+struct BB { b: Buffer }
+fn mk(b: Buffer, c: Buffer) -> [BB; 2] { return [BB(b: move(b)), BB(b: move(c))]; }
+fn f(b: Buffer, c: Buffer) -> usize { var n = 0usize; for x in mk(move(b), move(c)) { n += len(x.b.bytes); } return n; }

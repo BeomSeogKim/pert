@@ -1,0 +1,4 @@
+// want: TYPE.0004
+enum E { A, B }
+const OK: usize = if E::A < E::B { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

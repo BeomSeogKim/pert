@@ -1,0 +1,2 @@
+// want: accept
+fn h() -> u8 { match 'a' { '\u{61}' => { return 1u8; }, _ => {} } return 2u8; }

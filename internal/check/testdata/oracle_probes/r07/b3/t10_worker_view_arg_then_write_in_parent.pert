@@ -1,0 +1,3 @@
+// want: LOAN.0001
+fn ws(v: read Bytes) { _ = len(v); }
+fn f(t: Threads) { var a = [1u8, 2u8]; thread::spawn(t, ws(a[..])) as _ { a[0usize] = 3u8; } else (_) {} }

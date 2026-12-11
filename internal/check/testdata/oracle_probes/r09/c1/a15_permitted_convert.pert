@@ -1,0 +1,3 @@
+// want: accept
+const N: u16 = convert<u16>(200u8);
+fn f() -> u16 { return N; }

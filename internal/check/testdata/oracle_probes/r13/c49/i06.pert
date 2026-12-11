@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> Result<u8, u8> { return Ok(checked_add(1u8)?); }

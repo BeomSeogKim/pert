@@ -1,0 +1,2 @@
+// want: accept
+fn f(flag: bool) -> u8 { while true { while flag { break; } } }

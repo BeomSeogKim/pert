@@ -1,0 +1,4 @@
+// want: LOAN.0007
+struct Cell { a: [u8; 2] }
+fn mk() -> [Cell; 2] { return [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8])]; }
+fn f() -> u8 { var v = [0u8, 0u8][..]; for item in mk() { v = item.a[..]; } return v[0usize]; }

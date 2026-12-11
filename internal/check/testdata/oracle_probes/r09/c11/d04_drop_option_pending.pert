@@ -1,0 +1,2 @@
+// want: RESULT.0001
+fn f() { let o: Option<Result<u8, u8>> = Some(Ok(1u8)); drop(move(o)); }

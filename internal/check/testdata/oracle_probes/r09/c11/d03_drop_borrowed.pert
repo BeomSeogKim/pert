@@ -1,0 +1,3 @@
+// want: OWN.0008
+struct P { x: u8 }
+fn f(p: read P) { drop(move(p)); }

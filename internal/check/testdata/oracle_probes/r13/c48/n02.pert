@@ -1,0 +1,6 @@
+// want: LOAN.0006
+struct Q { arr: [u8; 2], n: u8 }
+fn mkq() -> Q { return Q(arr: [5u8, 6u8], n: 1u8); }
+fn mkoq() -> Option<Q> { return Some(mkq()); }
+fn id(v: View<Bytes>) -> View<Bytes> from v { return v; }
+fn f(k: bool, qs: read [Q; 2]) -> View<Bytes> from qs { for q in (if k { qs } else { [mkq(), mkq()] }) { return id(q.arr[..]); } return qs[0usize].arr[..]; }

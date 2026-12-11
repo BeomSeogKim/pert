@@ -1,0 +1,6 @@
+// want: TOOL.0015
+fn total(b: read [u8; 10000]) -> u64 { var s = 0u64; for x in b { s += convert<u64>(x); } return s; }
+fn firstv(a: read [u8; 10000]) -> View<Bytes> from a { return a[..]; }
+fn byval(b: [u8; 10000]) -> u8 { return b[0usize]; }
+fn use(v: View<Bytes>) -> usize { return len(v); }
+fn f() -> u8 { let g = [1u8; 10000]; let h = g; return h[0usize]; }

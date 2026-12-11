@@ -1,0 +1,3 @@
+// want: accept
+const N: usize = if false { 1usize } else { sizeof(u64) };
+fn f() -> usize { return N; }

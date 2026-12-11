@@ -1,0 +1,3 @@
+// want: LOAN.0007
+fn mko() -> Option<[u8; 2]> { return Some([5u8, 6u8]); }
+fn f(k: bool) -> u8 { let o = Some([1u8, 2u8]); let base = [0u8]; var v = base[..]; match (if k { o } else { mko() }) { Some(x) => { v = x[..]; }, None => {} } return v[0usize]; }

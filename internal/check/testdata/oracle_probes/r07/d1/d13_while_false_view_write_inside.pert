@@ -1,0 +1,2 @@
+// want: LOAN.0001
+fn f() -> u8 { var t = 0u8; while false { var a = [1u8, 2u8]; let v = a[..]; a[0usize] = 2u8; t = v[0usize]; } return t; }

@@ -1,0 +1,2 @@
+// want: accept
+fn g(s: read Slice<u8>) -> usize { let m = s[..]; return len(m); }

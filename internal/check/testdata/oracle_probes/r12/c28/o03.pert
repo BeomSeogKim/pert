@@ -1,0 +1,2 @@
+// want: TYPE.0029
+struct S { v: View<Bytes> } fn f(out: write [S; 1]) { _ = len(out); }

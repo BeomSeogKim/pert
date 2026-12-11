@@ -1,0 +1,3 @@
+// want: TYPE.0007
+fn work(n: u8) { _ = n; }
+fn f(t: read Threads) { thread::spawn(t, work(wrapping_add(1u8))) as h { thread::join(move(h)); } else (_) {} }

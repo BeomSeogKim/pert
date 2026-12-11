@@ -1,0 +1,2 @@
+// want: RESULT.0001
+enum M { Has(Result<u8, u8>), Not } fn mm() -> M { return M::Not; } fn f() { _ = mm(); }

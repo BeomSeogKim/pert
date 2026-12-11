@@ -1,0 +1,6 @@
+// want: accept
+enum K { A, B }
+struct P { x: u8, y: u8 }
+const Q: P = P(x: 1u8, y: 2u8);
+const N: u8 = if K::A == K::B { 1u8 } else { 2u8 };
+fn f() -> u8 { return N + Q.x; }

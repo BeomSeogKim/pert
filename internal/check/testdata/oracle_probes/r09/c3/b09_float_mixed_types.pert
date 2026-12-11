@@ -1,0 +1,2 @@
+// want: TYPE.0001
+fn f(x: read [u8; if 1.0f32 < 2.0f64 { 1 } else { 2 }]) -> u8 { return x[0usize]; }

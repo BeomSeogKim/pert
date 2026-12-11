@@ -1,0 +1,3 @@
+// want: TOOL.0015
+fn mk() -> [Option<Result<u8, u8>>; 2] { return [None, None]; }
+fn f() { for x in mk() { _ = x; } }

@@ -1,0 +1,2 @@
+// want: accept
+fn f(out: write [u8; 2], v: View<Bytes>) { out[0usize] = v[0usize]; }

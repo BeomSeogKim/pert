@@ -1,0 +1,7 @@
+// want: RESULT.0001
+struct Pair { a: Option<Result<u8, u8>>, b: Option<Result<u8, u8>> }
+struct Outer { h: Pair, n: u8 }
+struct Arr { v: [Option<Result<u8, u8>>; 2] }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn mkp() -> Pair { return Pair(a: None, b: None); }
+fn f(i: usize) -> [Option<Result<u8, u8>>; 2] { var a: [Option<Result<u8, u8>>; 2] = [Some(Ok(1u8)), None]; a[i] = None; return move(a); }

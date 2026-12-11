@@ -1,0 +1,2 @@
+// want: accept
+fn f(b: Buffer) { drop(move(b)); }

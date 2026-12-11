@@ -1,0 +1,2 @@
+// want: TYPE.0028
+fn f() { var a = [1u8, 2u8]; split_write(write a[..], 1usize) as l, r { l = r; } else {} }

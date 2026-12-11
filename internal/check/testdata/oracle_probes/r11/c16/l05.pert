@@ -1,0 +1,5 @@
+// want: accept
+struct BA { b: Buffer, a: [u8; 2] }
+fn g(b: Buffer, c: Buffer) -> [BA; 2] { return [BA(b: move(b), a: [1u8, 2u8]), BA(b: move(c), a: [3u8, 4u8])]; }
+fn use(v: View<Bytes>) { _ = len(v); }
+fn f(b: Buffer, c: Buffer, d: read [u8; 2]) { for x in g(move(b), move(c)) { let v = x.a[..]; use(v); } _ = len(d); }

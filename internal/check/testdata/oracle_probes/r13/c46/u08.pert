@@ -1,0 +1,5 @@
+// want: LOAN.0006
+struct P { arr: [u8; 2], n: u8 }
+fn idarr(x: read [u8; 2]) -> View<Bytes> from x { return x[..]; }
+fn mkp() -> P { return P(arr: [5u8, 6u8], n: 1u8); }
+fn f(k: bool, p: read P) -> View<Bytes> from p { return idarr((if k { p } else { mkp() }).arr); }

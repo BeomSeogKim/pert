@@ -1,0 +1,2 @@
+// want: TYPE.0029
+fn f(out: write Slice<View<Bytes>>) { _ = len(out); }

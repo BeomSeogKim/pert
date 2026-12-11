@@ -1,0 +1,2 @@
+// want: LOAN.0009
+fn f(flag: bool) { var a = [1u8, 2u8]; a[0usize] += if flag { a = [3u8, 4u8]; 1u8 } else { 2u8 }; }

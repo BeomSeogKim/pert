@@ -1,0 +1,2 @@
+// want: LOAN.0007
+fn f(k: bool) -> u8 { let arr = [[1u8, 2u8], [3u8, 4u8]]; let base = [0u8]; var v = base[..]; for x in (if k { arr } else { [[5u8, 6u8], [7u8, 8u8]] }) { v = x[..]; } return v[0usize]; }

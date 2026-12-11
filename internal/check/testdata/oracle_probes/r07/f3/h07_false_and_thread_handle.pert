@@ -1,0 +1,4 @@
+// want: OWN.0002
+struct P { x: u8 }
+fn tk(p: P) -> bool { _ = p.x; return true; }
+fn f(flag: bool) -> bool { let p = P(x: 1u8); if flag { return tk(move(p)); } return false && tk(move(p)) && tk(move(p)); }

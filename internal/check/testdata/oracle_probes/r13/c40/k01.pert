@@ -1,0 +1,4 @@
+// want: RESULT.0001
+const A: Result<u8, u8> = Ok(1u8);
+const OK: usize = if Ok(1u8) == A { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

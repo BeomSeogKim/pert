@@ -1,0 +1,9 @@
+// want: OWN.0002
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn tk(p: P) -> bool { _ = p.x; return true; }
+fn tr(p: read P) -> bool { _ = p.x; return true; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn f() -> bool { let p = P(x: 1u8); return false && tk(move(p)) && tk(move(p)); }

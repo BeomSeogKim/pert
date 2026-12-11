@@ -1,0 +1,3 @@
+// want: NAME.0001
+@test fn t1() {}
+fn f() { (t1)(); }

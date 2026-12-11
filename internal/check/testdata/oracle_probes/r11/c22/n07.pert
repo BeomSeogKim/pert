@@ -1,0 +1,3 @@
+// want: accept
+struct Holder { v: View<Bytes> } struct HA { v: [View<Bytes>; 2] }
+fn f(flag: bool, i: usize, j: usize) -> u8 { let keep = [1u8]; var tmp = [2u8]; _ = flag; _ = i; _ = j; var vs = [keep[..], keep[..]]; fill(write vs[..], tmp[..]); let x = vs[0usize][0usize]; tmp[0usize] = 9u8; return x; }

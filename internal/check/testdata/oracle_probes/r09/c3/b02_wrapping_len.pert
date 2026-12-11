@@ -1,0 +1,2 @@
+// want: TOOL.0015
+fn f(x: read [u8; wrapping_add(1usize, 1usize)]) -> usize { return len(x); }

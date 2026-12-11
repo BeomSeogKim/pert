@@ -1,0 +1,4 @@
+// want: LOAN.0007
+fn first(s: read Slice<View<Bytes>>) -> View<Bytes> from s { return s[0usize]; }
+fn first2(s: read Slice<View<Bytes>>) -> View<Bytes> from s { return first(s); }
+fn f(k: bool) -> u8 { let keep = [1u8]; var out = keep[..]; if k { let short = [3u8]; let vs = [short[..]]; out = first2(vs[..]); } return out[0usize]; }

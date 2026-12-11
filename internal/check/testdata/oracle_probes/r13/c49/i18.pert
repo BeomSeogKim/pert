@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> f32 { return to_float<f32>(); }

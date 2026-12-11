@@ -1,0 +1,2 @@
+// want: TYPE.0028
+fn f(x: read [u8; 2]) { let v = x[..]; v[..] = x[..]; }

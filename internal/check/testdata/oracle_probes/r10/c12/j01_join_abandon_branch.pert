@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn w() -> Result<u8, u8> { return Ok(1u8); }
+fn f(t: Threads, flag: bool) -> u8 { var n = 0u8; thread::spawn(t, w()) as task { let r = thread::join(move(task)); if flag { return 1u8; } match move(r) { Ok(v) => { n = v; }, Err(_) => {} } } else (_) {} return n; }

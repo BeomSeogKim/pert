@@ -1,0 +1,3 @@
+// want: LOAN.0002
+const A: [u8; 2] = [1u8, 2u8];
+fn f() { A[0usize] = 9u8; }

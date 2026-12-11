@@ -1,0 +1,2 @@
+// want: SYN.0005
+fn f(s: View<Bytes>) -> u8 { return match 1.0f64 { 1.0f64 => 1u8, _ => 0u8 }; }

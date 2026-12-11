@@ -1,0 +1,3 @@
+// want: LOAN.0010
+fn pr(a: read u8, b: write u8) { _ = a; b = 1u8; }
+fn f() { var u = 0u8; while false { pr(u, write u); } }

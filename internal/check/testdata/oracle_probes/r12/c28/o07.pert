@@ -1,0 +1,2 @@
+// want: accept
+fn f(a: read [View<Bytes>; 2]) -> usize { return len(a); }

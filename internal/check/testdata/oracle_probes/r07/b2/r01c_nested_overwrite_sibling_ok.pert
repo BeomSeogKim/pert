@@ -1,0 +1,4 @@
+// want: accept
+struct H2 { a: Option<Result<u8, u8>>, b: Option<Result<u8, u8>> }
+struct N2 { h: H2 }
+fn f() -> N2 { var n = N2(h: H2(a: None, b: Some(Ok(1u8)))); n.h.a = None; return move(n); }

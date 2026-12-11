@@ -1,0 +1,3 @@
+// want: accept
+const OS: [AtomicOrdering; 2] = [AtomicOrdering::Relaxed, AtomicOrdering::Acquire];
+fn f() -> u32 { let c = atomic_u32(0u32); return atomic_load(c, OS[1usize]); }

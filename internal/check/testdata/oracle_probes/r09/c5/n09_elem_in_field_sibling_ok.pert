@@ -1,0 +1,7 @@
+// want: accept
+struct Pair { a: Option<Result<u8, u8>>, b: Option<Result<u8, u8>> }
+struct Outer { h: Pair, n: u8 }
+struct Arr { v: [Option<Result<u8, u8>>; 2] }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn mkp() -> Pair { return Pair(a: None, b: None); }
+fn f() -> Arr { var x = Arr(v: [None, Some(Ok(1u8))]); x.v[0usize] = Some(Ok(2u8)); return move(x); }

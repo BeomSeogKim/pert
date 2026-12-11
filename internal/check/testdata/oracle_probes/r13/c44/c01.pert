@@ -1,0 +1,8 @@
+// want: TYPE.0011
+@repr(C) struct P { b: bool, n: u32 }
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "takep") fn takep(p: P) -> u32;
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "retp") fn retp() -> P;

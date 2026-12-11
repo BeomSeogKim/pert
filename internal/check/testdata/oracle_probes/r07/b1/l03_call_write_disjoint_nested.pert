@@ -1,0 +1,13 @@
+// want: accept
+struct Two { a: P, b: P }
+struct P { x: u8 }
+struct Q { p: P }
+struct R { q: Q }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn set(p: write P) { p.x = 1u8; }
+fn setb(x: write u8) { x = 1u8; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn both(a: read P, b: write P) { _ = a.x; b.x = 1u8; }
+fn f() { var t = Two(a: P(x: 1u8), b: P(x: 2u8)); both(t.a, write t.b); }

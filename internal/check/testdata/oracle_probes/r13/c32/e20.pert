@@ -1,0 +1,4 @@
+// want: accept
+
+const OK: usize = if checked_div(-7i8, 2i8) == Some(-3i8) && checked_rem(-7i8, 2i8) == Some(-1i8) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

@@ -1,0 +1,2 @@
+// want: THREAD.0008
+fn f() -> u32 { var a = atomic_u32(0u32); let old = replace(write a, atomic_u32(1u32)); return atomic_load(old, AtomicOrdering::Relaxed); }

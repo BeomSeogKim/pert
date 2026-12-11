@@ -1,0 +1,3 @@
+// want: CONST.0002
+const O: Option<u8> = Some(1u8);
+fn g() -> [u8; match O { Some(_) => 1usize, None => 2usize }] { return [0u8; 1]; }

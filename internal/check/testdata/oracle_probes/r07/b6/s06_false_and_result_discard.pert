@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn mkb() -> bool { let r: Result<u8, u8> = Ok(1u8); return true; }
+fn f() -> bool { return false && mkb(); }

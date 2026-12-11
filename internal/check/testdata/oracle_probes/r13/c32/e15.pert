@@ -1,0 +1,4 @@
+// want: accept
+@repr(u16) enum E { A = 1, B = 2 }
+const OK: usize = if checked_enum<E>(2u16) == Some(E::B) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

@@ -1,0 +1,4 @@
+// want: accept
+struct In { v: Option<f64> } struct Out { i: In, k: [In; 1] }
+const OK: usize = if Out(i: In(v: Some(-0.0f64)), k: [In(v: None)]) == Out(i: In(v: Some(0.0f64)), k: [In(v: None)]) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

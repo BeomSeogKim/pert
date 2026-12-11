@@ -1,0 +1,3 @@
+// want: accept
+enum E { A = 1, B = 3 }
+fn f() -> E { return E::A; }

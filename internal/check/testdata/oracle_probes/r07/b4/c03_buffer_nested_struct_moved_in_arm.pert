@@ -1,0 +1,5 @@
+// want: OWN.0005
+struct BB { b: Buffer }
+struct CC { bb: BB }
+fn eat(b: CC) { _ = len(b.bb.b.bytes); }
+fn f(c: CC, n: u8) { match n { 0 => { eat(move(c)); }, _ => {} } }

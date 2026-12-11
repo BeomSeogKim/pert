@@ -1,0 +1,3 @@
+// want: THREAD.0002
+fn work(x: u8) -> u8 { return x; }
+fn f(t: Threads) { thread::spawn(t, work(1u8)) as task { drop(move(task)); } else (_) {} }

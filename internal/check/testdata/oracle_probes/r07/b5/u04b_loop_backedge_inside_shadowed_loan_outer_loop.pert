@@ -1,0 +1,2 @@
+// want: LOAN.0001
+fn f(flag: bool) -> u8 { var t = 0u8; while flag { match 'x' { 'x' => { break; }, _ => { var a = [1u8, 2u8]; let v = a[..]; while flag { t += v[0usize]; a[1usize] = 3u8; } } } } return t; }

@@ -1,0 +1,2 @@
+// want: accept
+fn f(x: read [u8; if 1e-46f32 == 0.0f32 { 1 } else { 2 }]) -> u8 { return x[0usize]; }

@@ -1,0 +1,5 @@
+// want: LOAN.0007
+struct H { a: [u8; 2] }
+fn first(a: read [u8; 2]) -> View<Bytes> from a { return a[..]; }
+fn sink(h: H) { _ = h.a[0usize]; }
+fn f() -> u8 { let h = H(a: [1u8, 2u8]); let v = first(h.a); sink(move(h)); return v[0usize]; }

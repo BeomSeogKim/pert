@@ -1,0 +1,2 @@
+// want: accept
+fn f(i: usize) -> u8 { var rs: [Option<u8>; 3] = [None, None, None]; rs[i] = Some(1u8); var b = [0u16; 100000]; b[i] = 3u16; b[7usize] = b[i]; return match rs[0usize] { Some(_) => 1u8, None => 0u8 }; }

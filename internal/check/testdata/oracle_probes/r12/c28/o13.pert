@@ -1,0 +1,2 @@
+// want: accept
+struct S { v: View<Bytes> } fn f(s: S) -> usize { return len(s.v); }

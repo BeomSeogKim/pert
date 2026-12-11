@@ -1,0 +1,4 @@
+// want: TYPE.0004
+
+const OK: usize = if false < true { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

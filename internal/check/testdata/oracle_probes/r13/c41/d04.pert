@@ -1,0 +1,3 @@
+// want: TOOL.0015
+enum E { A([u8; 4]), B }
+fn f(e: read E) -> View<Bytes> from e { return match e { E::A(x) => x[..], E::B => unreachable() }; }

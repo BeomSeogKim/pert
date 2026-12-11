@@ -1,0 +1,4 @@
+// want: accept
+const N: f64 = 0.0f64 / 0.0f64; enum Sh { C(f64), Em }
+const OK: usize = if Sh::C(N) != Sh::C(N) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

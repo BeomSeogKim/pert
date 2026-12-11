@@ -1,0 +1,4 @@
+// want: ABI.0001
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "tb") fn tb(b: bool) -> u32;

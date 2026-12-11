@@ -1,0 +1,4 @@
+// want: accept
+const C: f32 = to_float<f32>(3u8) * 0.5f32;
+const D: usize = if C == 1.5f32 { 2usize } else { 1usize / 0usize };
+fn f() -> usize { return D; }

@@ -1,0 +1,3 @@
+// want: accept
+@export("first_c")
+fn first_c(a: read [u8; 2]) -> u8 { return a[0usize]; }

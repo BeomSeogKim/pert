@@ -1,0 +1,4 @@
+// want: LOAN.0007
+struct Pair { v: View<Bytes>, n: u8 }
+fn get(p: read Pair) -> View<Bytes> from p { return p.v; }
+fn f(k: bool) -> u8 { let keep = [1u8]; var out = keep[..]; if k { let short = [3u8]; let pr = Pair(v: short[..], n: 1u8); out = get(pr); } return out[0usize]; }

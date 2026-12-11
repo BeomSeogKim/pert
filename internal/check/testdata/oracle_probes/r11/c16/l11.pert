@@ -1,0 +1,7 @@
+// want: OWN.0008
+struct BB { b: Buffer }
+fn g(b: Buffer, c: Buffer) -> [Buffer; 2] { return [move(b), move(c)]; }
+fn arr() -> [Result<u8, u8>; 2] { return [Ok(1u8), Ok(2u8)]; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(b: Buffer) { drop(move(b)); }
+fn f(b: Buffer, c: Buffer) { for x in g(move(b), move(c)) { take(x); } }

@@ -1,0 +1,2 @@
+// want: SYN.0005
+fn f(c: char) -> u8 { match c { "a" => {}, _ => {} } return 0u8; }

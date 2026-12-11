@@ -1,0 +1,9 @@
+// want: LOAN.0010
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn rw(a: read P, b: write P) { _ = a.x; b.x = 1u8; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn chg(p: write P) -> u8 { p.x = 2u8; return 1u8; }
+fn f(cb: fn(read P, u8), flag: bool) -> u8 { var p = P(x: 1u8); cb(p, if flag { return chg(write p) } else { 1u8 }); return 0u8; }

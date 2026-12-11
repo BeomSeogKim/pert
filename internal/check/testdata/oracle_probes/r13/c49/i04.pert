@@ -1,0 +1,2 @@
+// want: TYPE.0006
+fn f() -> u16 { return convert<u16, u8>(1u8); }

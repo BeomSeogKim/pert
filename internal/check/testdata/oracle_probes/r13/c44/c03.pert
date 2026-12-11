@@ -1,0 +1,6 @@
+// want: TYPE.0011
+@repr(C) struct In { b: char }
+@repr(C) struct P { i: In, n: u32 }
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "takep") fn takep(p: RawPtr<P>) -> u32;

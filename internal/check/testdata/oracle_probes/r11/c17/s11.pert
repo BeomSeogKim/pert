@@ -1,0 +1,2 @@
+// want: TOOL.0015
+fn f(flag: bool) -> u8 { let keep = [1u8]; var tmp = [2u8]; var vs = [keep[..], keep[..]]; _ = flag; split_write(write vs[..], 1usize) as l, r { for v in l { _ = len(v); } _ = len(r); } else {} return 0u8; }

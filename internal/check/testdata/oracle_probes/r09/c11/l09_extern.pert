@@ -1,0 +1,4 @@
+// want: CONST.0002
+const O: Option<u8> = Some(1u8);
+struct S { a: [u8; match O { Some(_) => 1usize, None => 2usize }] }
+fn f(x: read Option<S>) { _ = x; }

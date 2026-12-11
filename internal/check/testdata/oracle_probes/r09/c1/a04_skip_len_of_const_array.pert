@@ -1,0 +1,4 @@
+// want: CONST.0002
+const A: [u8; 2] = [1u8, 2u8];
+const N: usize = if true { 2usize } else { len(A) };
+fn f() -> usize { return N; }

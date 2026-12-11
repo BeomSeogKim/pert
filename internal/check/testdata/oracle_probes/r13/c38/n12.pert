@@ -1,0 +1,5 @@
+// want: COST.0003
+fn grab(a: read Allocator) -> u8 { match alloc_bytes(a, 10usize, 0u8) { Ok(b) => { _ = b; }, Err(_) => {} } return 1u8; }
+fn ok(a: read Allocator) -> u8 { _ = a; return 2u8; }
+@noalloc fn run(cb: @noalloc fn(read Allocator) -> u8, a: read Allocator) -> u8 { return cb(a); }
+fn f(a: read Allocator) -> u8 { let gs = [grab, ok]; var t = 0u8; for g in gs { t += run(g, a); } return t; }

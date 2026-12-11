@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn mk(n: u8) -> Result<u8, u8> { if n == 0u8 { return Err(n); } return Ok(n); }
+fn f() { let rs = [mk(1u8), mk(2u8)]; match move(rs)[0usize] { Ok(_) => {}, Err(_) => {} } }

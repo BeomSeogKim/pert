@@ -1,0 +1,6 @@
+// want: NAME.0001
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "ext_add") fn ext(x: u32) -> u32;
+fn plain(x: u32) -> u32 { return x; }
+@trusted("fixture") fn f() -> u32 { let gs = [ext]; return gs[0usize](1u32); }

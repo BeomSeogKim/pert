@@ -1,0 +1,3 @@
+// want: RESULT.0001
+struct Arr { v: [Option<Result<u8, u8>>; 2] }
+fn f() -> [Option<Result<u8, u8>>; 2] { var a: [Option<Result<u8, u8>>; 2] = [None, None]; a[0b1usize] = Some(Ok(1u8)); a[1usize] = None; return move(a); }

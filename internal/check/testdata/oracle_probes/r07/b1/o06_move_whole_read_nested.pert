@@ -1,0 +1,12 @@
+// want: OWN.0002
+struct P { x: u8 }
+struct Q { p: P }
+struct R { q: Q }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn set(p: write P) { p.x = 1u8; }
+fn setb(x: write u8) { x = 1u8; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn g(r: R) { _ = r.q.p.x; }
+fn f(r: R) -> u8 { g(move(r)); return r.q.p.x; }

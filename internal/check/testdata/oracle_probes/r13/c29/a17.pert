@@ -1,0 +1,3 @@
+// want: THREAD.0007
+const K: bool = false;
+fn f() -> u32 { let c = atomic_u32(0u32); return atomic_load(c, if K { AtomicOrdering::Relaxed } else { AtomicOrdering::Release }); }

@@ -1,0 +1,2 @@
+// want: TYPE.0028
+fn f() { var a = [1u8, 2u8]; let b = [3u8, 4u8]; (a[..]) = b[..]; _ = a[0usize]; }

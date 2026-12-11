@@ -1,0 +1,4 @@
+// want: accept
+
+const OK: usize = if trunc_int<u8>(-0.9f64) == Some(0u8) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

@@ -1,0 +1,10 @@
+// want: OWN.0005
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+struct S2 { b: Buffer, arr: [u8; 2] }
+fn mk2(a: read Allocator) -> S2 { return S2(b: make(a, 1u8), arr: [1u8, 2u8]); }
+fn mko2(a: read Allocator) -> Option<S2> { return Some(mk2(a)); }
+fn workr(b: read Buffer) { _ = first(b); }
+fn workv(v: View<Bytes>) { _ = len(v); }
+fn work(n: u8) { _ = n; }
+fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let r = match (if k { o } else { mko2(a) }) { Some(s) => s.arr[0usize], None => 0u8 }; return r + match o { Some(s) => s.arr[1usize], None => 0u8 }; }

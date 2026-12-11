@@ -1,0 +1,4 @@
+// want: accept
+const A: [u8; 0] = [];
+const OK: usize = if A == A { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

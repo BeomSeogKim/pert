@@ -1,0 +1,2 @@
+// want: TOOL.0015
+fn f() -> u32 { let os = [Some(atomic_u32(1u32)), None]; var t = 0u32; for o in os { match o { Some(c) => { t += atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }, None => {} } } return t; }

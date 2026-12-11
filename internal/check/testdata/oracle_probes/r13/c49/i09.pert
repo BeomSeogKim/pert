@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> u8 { var t = 0u8; for x in [checked_neg(), 1i8] { _ = x; t += 1u8; } return t; }

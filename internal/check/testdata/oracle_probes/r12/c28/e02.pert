@@ -1,0 +1,2 @@
+// want: accept
+fn maybe(k: bool) -> Option<Result<u8, u8>> { if k { return Some(Ok(1u8)); } return None; } fn f(x: bool) { match maybe(x) { Some(r) => { match r { Ok(_) => {}, Err(_) => {} } }, None => {} } }

@@ -1,0 +1,9 @@
+// want: accept
+struct Cell { a: [u8; 2] }
+struct S { cells: [Cell; 2], n: u8 }
+struct G { s: S }
+fn sink(c: Cell) { _ = c.a[0usize]; }
+fn wcell(c: write Cell) { c.a[0usize] = 1u8; }
+fn ws(s: write S) { s.n = 1u8; }
+const K: [Cell; 2] = [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8])];
+fn f() -> View<Bytes> from static { for item in K { return item.a[..]; } return K[0usize].a[..]; }

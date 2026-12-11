@@ -1,0 +1,4 @@
+// want: RESULT.0001
+
+const OK: usize = if Some(Ok(1u8)) != Option<Result<u8, u8>>::None { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

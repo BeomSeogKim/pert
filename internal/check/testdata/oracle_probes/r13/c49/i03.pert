@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> u32 { return match atomic_u32() { _ => 0u32 }; }

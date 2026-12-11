@@ -1,0 +1,2 @@
+// want: TYPE.0006
+fn f() -> Option<u8> { return trunc_int(1.5f64); }

@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> u8 { return 1u8; }
+const N: fn() -> u8 = g;
+fn f() -> u8 { return N(); }

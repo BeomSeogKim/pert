@@ -1,0 +1,2 @@
+// want: TYPE.0028
+fn f(s: write Bytes, t: read Bytes) { s -= t; }

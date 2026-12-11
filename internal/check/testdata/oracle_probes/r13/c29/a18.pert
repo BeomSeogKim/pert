@@ -1,0 +1,2 @@
+// want: TYPE.0008
+fn f() -> u32 { let cs = [atomic_u32(0u32); 4]; return atomic_load(cs[0usize], AtomicOrdering::SeqCst); }

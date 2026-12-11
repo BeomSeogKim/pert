@@ -1,0 +1,2 @@
+// want: accept
+fn f(x: read [u8; 1], y: read [u8; 1]) -> View<Bytes> from x, y { var vs = [x[..], x[..]]; split_write(write vs[..], 1usize) as l, r { r[0usize] = y[..]; _ = len(l); } else {} return vs[1usize]; }

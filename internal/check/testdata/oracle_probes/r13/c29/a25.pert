@@ -1,0 +1,3 @@
+// want: THREAD.0008
+fn put(s: write Slice<AtomicU32>) { _ = len(s); }
+fn f() { var cs = [atomic_u32(0u32), atomic_u32(1u32)]; put(write cs[..]); }

@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> usize { return 2usize; }
+struct S { a: [u8; g()] }
+fn f(s: read S) -> u8 { return s.a[0usize]; }

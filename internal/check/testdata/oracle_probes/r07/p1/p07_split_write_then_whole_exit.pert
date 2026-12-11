@@ -1,0 +1,4 @@
+// want: LOAN.0008
+fn fill1(x: write Bytes) -> u8 { fill(write x, 1u8); return 1u8; }
+fn two(x: write Bytes, n: u8) { fill(write x, n); }
+fn f(xs: write Bytes, flag: bool) -> u8 { split_write(write xs, 1usize) as left, _ { two(write left, if flag { return fill1(write xs) } else { 1u8 }); } else {} return 0u8; }

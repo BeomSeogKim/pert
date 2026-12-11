@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> u8 { var g = [1u8, 2u8]; split_write(write g[..]) as l, r { _ = len(l); _ = len(r); } else {} return 0u8; }

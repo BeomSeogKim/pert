@@ -1,0 +1,5 @@
+// want: OWN.0002
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn f() { let p = P(x: 1u8); match '\u{10FFFF}' { '\u{10ffff}' => { sink(move(p)); }, _ => {} } see(p); }

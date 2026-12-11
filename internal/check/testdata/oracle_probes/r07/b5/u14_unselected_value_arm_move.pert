@@ -1,0 +1,8 @@
+// want: accept
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn id(p: P) -> P { return move(p); }
+fn f() -> u8 { let p = P(x: 1u8); let q = if true { P(x: 2u8) } else { id(move(p)) }; see(p); return q.x; }

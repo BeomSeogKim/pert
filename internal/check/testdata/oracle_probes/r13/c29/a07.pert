@@ -1,0 +1,2 @@
+// want: THREAD.0007
+fn f() { let c = atomic_u32(0u32); atomic_store(c, 1u32, AtomicOrdering::Acquire); }

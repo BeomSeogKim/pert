@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn chk(r: read Result<u8, u8>) -> bool { _ = r; return true; }
+fn f() -> bool { return false && chk(Ok(1u8)); }

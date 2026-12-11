@@ -1,0 +1,7 @@
+// want: RESULT.0001
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+struct R { b: Buffer, n: usize, r: Result<u8, u8>, nums: [u8; 2] }
+fn mr(a: read Allocator) -> R { return R(b: make(a, 1u8), n: 1usize, r: Ok(1u8), nums: [1u8, 2u8]); }
+struct C { b: Buffer, n: usize, nums: [u8; 2] }
+fn mc(a: read Allocator) -> C { return C(b: make(a, 1u8), n: 1usize, nums: [1u8, 2u8]); }
+fn f(a: read Allocator) { for _ in 0usize..mr(a).n {} }

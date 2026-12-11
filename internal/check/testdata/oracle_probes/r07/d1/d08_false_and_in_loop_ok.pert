@@ -1,0 +1,10 @@
+// want: accept
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn tk(p: P) -> bool { _ = p.x; return true; }
+fn tr(p: read P) -> bool { _ = p.x; return true; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn rb(r: Result<u8, u8>) -> bool { take(move(r)); return true; }
+fn f(flag: bool) -> u8 { var p = P(x: 1u8); while flag { if false && tk(move(p)) { p = P(x: 2u8); } } return p.x; }

@@ -1,0 +1,4 @@
+// want: accept
+struct S { x: f32 }
+const OK: usize = if (S(x: 0.1f32 + 0.2f32) == S(x: 0.3f32)) == false { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

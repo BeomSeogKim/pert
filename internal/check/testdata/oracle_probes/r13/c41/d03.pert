@@ -1,0 +1,4 @@
+// want: TOOL.0015
+enum E { A(u8), B }
+fn work(e: E) -> u8 { return match e { E::A(x) => x, E::B => 0u8 }; }
+fn f(t: read Threads) -> u8 { thread::spawn(t, work(E::A(1u8))) as h { return thread::join(move(h)); } else (_) { return 0u8; } }

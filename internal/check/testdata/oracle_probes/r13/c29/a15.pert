@@ -1,0 +1,2 @@
+// want: THREAD.0007
+fn f(k: bool) -> u32 { let c = atomic_u32(0u32); return atomic_load(c, if k { AtomicOrdering::Relaxed } else { AtomicOrdering::Acquire }); }

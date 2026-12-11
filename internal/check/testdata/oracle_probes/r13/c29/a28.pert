@@ -1,0 +1,2 @@
+// want: accept
+fn f(k: u8) -> u32 { let a = atomic_u32(0u32); let b = atomic_u32(0u32); _ = atomic_fetch_add(match k { 0u8 => a, _ => b }, 1u32, AtomicOrdering::Relaxed); return atomic_load(a, AtomicOrdering::Relaxed); }

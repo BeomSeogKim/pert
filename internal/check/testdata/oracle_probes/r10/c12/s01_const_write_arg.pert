@@ -1,0 +1,4 @@
+// want: LOAN.0002
+const A: [u8; 2] = [1u8, 2u8];
+fn set(x: write [u8; 2]) { x[0usize] = 9u8; }
+fn f() { set(write A); }

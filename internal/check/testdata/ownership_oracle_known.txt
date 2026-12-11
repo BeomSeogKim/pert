@@ -1,3 +1,69 @@
 # The known-mismatch list may only shrink. Remove an entry when the cell
 # agrees with the spec. Never add an entry to make a regression pass.
 # Cell ID followed by mismatch kind.
+
+# T158 (TestOwnershipOracleTwo): new dimensions, listed when the
+# oracle was extended; from here on the list may only shrink.
+# cleanup/owner
+TestOwnershipOracleTwo/cleanup/owner/moved-result-buffer-rest/bound-payload rejects-valid
+TestOwnershipOracleTwo/cleanup/owner/moved-result-buffer-rest/local rejects-valid
+TestOwnershipOracleTwo/cleanup/owner/moved-result-buffer-rest/parameter rejects-valid
+TestOwnershipOracleTwo/cleanup/owner/moved-result-buffer-rest/worker rejects-valid
+# cleanup/temporary
+TestOwnershipOracleTwo/cleanup/temporary/element/if-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/element/match-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/element/short-circuit rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/field/if-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/field/match-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/field/short-circuit rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/nested-field/if-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/nested-field/match-arm rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/nested-field/short-circuit rejects-valid
+TestOwnershipOracleTwo/cleanup/temporary/pending-sibling/if-arm wrong-diagnostic
+TestOwnershipOracleTwo/cleanup/temporary/pending-sibling/match-arm wrong-diagnostic
+TestOwnershipOracleTwo/cleanup/temporary/pending-sibling/short-circuit wrong-diagnostic
+# cleanup/temporary-view
+TestOwnershipOracleTwo/cleanup/temporary-view/element/arm-kept wrong-diagnostic
+TestOwnershipOracleTwo/cleanup/temporary-view/field/arm-kept wrong-diagnostic
+TestOwnershipOracleTwo/cleanup/temporary-view/nested-field/arm-kept wrong-diagnostic
+# probes, constants
+TestOwnershipOracleTwo/probe/r07/k1/k01_sizeof_len rejects-valid
+TestOwnershipOracleTwo/probe/r07/k1/k06_len_alignof_offsetof rejects-valid
+TestOwnershipOracleTwo/probe/r07/k1/k08_const_checked wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c1/a07_skip_try wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c11/d02_drop_handle_nonunit wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c2/a17_skip_call_in_discriminant wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c2/a21_discr_unreachable wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c4/q05_same_op_two_targets_dependent_discr wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c4/q11_plain_enum wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c4/q12_const_discr wrong-diagnostic
+# probes, loans
+TestOwnershipOracleTwo/probe/r09/c8/i06_replace_root_inside_loop wrong-diagnostic
+TestOwnershipOracleTwo/probe/r09/c8/i10_item_view_after_root_moved wrong-diagnostic
+TestOwnershipOracleTwo/probe/r10/c12/t04_temp_iter_result_fenced wrong-diagnostic
+# probes, mixed-arms
+TestOwnershipOracleTwo/probe/r13/c31/m14 rejects-valid
+# probes, other
+TestOwnershipOracleTwo/probe/r13/c44/c03 wrong-diagnostic
+# probes, results
+TestOwnershipOracleTwo/probe/r07/b2/r14_copy_pending wrong-diagnostic
+TestOwnershipOracleTwo/probe/r13/c36/r02 rejects-valid
+TestOwnershipOracleTwo/probe/r13/c36/r12 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r13/one3d/r02 wrong-diagnostic
+# probes, split
+TestOwnershipOracleTwo/probe/r13/c42/o05 rejects-valid
+# probes, threads
+TestOwnershipOracleTwo/probe/r07/b3/t01_parent_writes_while_worker_reads wrong-diagnostic
+TestOwnershipOracleTwo/probe/r07/b3/t04_spawn_arg_try_abandon_result wrong-diagnostic
+TestOwnershipOracleTwo/probe/r07/b3/t10_worker_view_arg_then_write_in_parent wrong-diagnostic
+TestOwnershipOracleTwo/probe/r07/t2/a2_spawn_result_arg_valid rejects-valid
+TestOwnershipOracleTwo/probe/r07/t2/a4_spawn_result_then_try_valid_order wrong-diagnostic
+# probes, views
+TestOwnershipOracleTwo/probe/r12/c23/g06 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r12/c23/g07 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r12/c23/g08 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r12/c23/g09 rejects-valid
+TestOwnershipOracleTwo/probe/r12/c23/g18 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r12/c23/g20 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r12/c23/g21 wrong-diagnostic
+TestOwnershipOracleTwo/probe/r13/c46/u09 wrong-diagnostic

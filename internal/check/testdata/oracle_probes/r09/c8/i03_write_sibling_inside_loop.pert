@@ -1,0 +1,8 @@
+// want: accept
+struct Cell { a: [u8; 2] }
+struct S { cells: [Cell; 2], n: u8 }
+struct G { s: S }
+fn sink(c: Cell) { _ = c.a[0usize]; }
+fn wcell(c: write Cell) { c.a[0usize] = 1u8; }
+fn ws(s: write S) { s.n = 1u8; }
+fn f(s: write S) { for item in s.cells { s.n = item.a[0usize]; } }

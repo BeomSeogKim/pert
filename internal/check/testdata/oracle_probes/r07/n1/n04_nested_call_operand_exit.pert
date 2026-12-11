@@ -1,0 +1,5 @@
+// want: RESULT.0001
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn consume(r: Result<u8, u8>, n: u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = n; }
+fn pick(n: u8) -> u8 { return n; }
+fn f(flag: bool) -> u8 { consume(mk(), pick(if flag { return 0u8 } else { 1u8 })); return 1u8; }

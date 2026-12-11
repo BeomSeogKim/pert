@@ -1,0 +1,3 @@
+// want: accept
+struct S { a: [u8; wrapping_add(1usize, 1usize)] }
+fn f(s: read S) -> u8 { return s.a[0usize]; }

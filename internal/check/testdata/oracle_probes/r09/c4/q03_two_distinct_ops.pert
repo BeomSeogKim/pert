@@ -1,0 +1,5 @@
+// want: CONST.0003+CONST.0003
+const Z: usize = 1usize / 0usize;
+fn f(x: read [u8; 255u8 + 1u8 == 0u8]) -> usize { return len(x); }
+const W: u8 = 255u8 + 1u8;
+fn g() -> usize { return Z; }

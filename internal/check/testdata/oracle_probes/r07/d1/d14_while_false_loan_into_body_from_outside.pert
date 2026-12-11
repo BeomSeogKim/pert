@@ -1,0 +1,2 @@
+// want: accept
+fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; while false { a[0usize] = 9u8; } return v[0usize]; }

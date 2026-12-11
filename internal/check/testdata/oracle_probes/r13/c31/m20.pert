@@ -1,0 +1,11 @@
+// want: accept
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+struct S2 { b: Buffer, arr: [u8; 2] }
+fn mk2(a: read Allocator, x: u8) -> S2 { return S2(b: make(a, x), arr: [x, x]); }
+fn idb(s: read S2) -> View<Bytes> from s { return s.arr[..]; }
+fn mkr(a: read Allocator, byte: u8) -> Result<Buffer, u8> { return match alloc_bytes(a, 1usize, byte) { Ok(b) => Ok(move(b)), Err(_) => Err(0u8) }; }
+struct S { b: Buffer, n: u8 }
+fn mks(a: read Allocator) -> S { return S(b: make(a, 1u8), n: 2u8); }
+fn two(x: read Buffer, y: read Buffer) -> u8 { return x.bytes[0usize] + y.bytes[0usize]; }
+fn f(a: read Allocator, k: u8) -> u8 { let p = make(a, 1u8); return first(match k { 0u8 => p, 1u8 => make(a, 2u8), _ => return 9u8 }); }

@@ -1,0 +1,2 @@
+// want: TYPE.0028
+fn f(a: write [u8; 2]) { a[..] = [1u8, 2u8]; }

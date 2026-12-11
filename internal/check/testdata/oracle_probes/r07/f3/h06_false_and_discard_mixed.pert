@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn see(x: read Option<Result<u8, u8>>) -> bool { _ = x; return true; }
+fn f(flag: bool, x: read Option<Result<u8, u8>>) -> bool { return false && see(if flag { x } else { Some(Ok(1u8)) }); }

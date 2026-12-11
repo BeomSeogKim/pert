@@ -1,0 +1,2 @@
+// want: accept
+fn f(x: read [u8; 2], y: read [u8; 2]) -> u8 { var v = x[..]; v = y[..]; return v[0usize]; }

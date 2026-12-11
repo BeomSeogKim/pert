@@ -1,0 +1,2 @@
+// want: TYPE.0029
+fn f(out: write Option<View<Bytes>>) { _ = out; }

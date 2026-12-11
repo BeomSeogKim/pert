@@ -1,0 +1,12 @@
+// want: accept
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn set(p: write P) { p.x = 1u8; }
+fn wset(x: write u8) { x = 9u8; }
+fn wsee(x: read u8) { _ = x; }
+fn wtake(p: P) { _ = p.x; }
+fn wtwo(x: read u8, n: u8) { _ = x; _ = n; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn wres(r: Result<u8, u8>, n: u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = n; }
+fn f(t: Threads) { let p = P(x: 1u8); thread::spawn(t, wtake(move(p))) as _ {} else (_) { sink(move(p)); } }

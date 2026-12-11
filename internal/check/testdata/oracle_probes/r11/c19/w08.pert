@@ -1,0 +1,2 @@
+// want: FLOW.0001
+fn f(c: bool) -> u8 { var vs = [1u8, 2u8]; while true { split_write(write vs[..], 9usize) as l, r { _ = len(l); _ = len(r); } else { break; } } }

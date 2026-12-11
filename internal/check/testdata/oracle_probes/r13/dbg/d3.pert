@@ -1,0 +1,3 @@
+// want: accept
+fn idb(b: read Buffer) -> View<Bytes> from b { return b.bytes; }
+fn two(x: read Buffer, y: read Buffer) -> u8 { return x.bytes[0usize] + y.bytes[0usize]; }

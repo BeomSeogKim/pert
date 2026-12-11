@@ -1,0 +1,2 @@
+// want: accept
+struct S { a: [u8; 2] } fn f(s: write S) { s.a = [0u8, 0u8]; }

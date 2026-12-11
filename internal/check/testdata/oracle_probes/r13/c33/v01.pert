@@ -1,0 +1,2 @@
+// want: accept
+fn f(k: bool) -> usize { let a = [1u8, 2u8]; let b = [3u8, 4u8]; let v = (if k { a } else { b })[..]; return len(v); }

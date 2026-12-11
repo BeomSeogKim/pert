@@ -1,0 +1,4 @@
+// want: RESULT.0001
+fn mk(n: u8) -> Result<u8, u8> { if n == 0u8 { return Err(n); } return Ok(n); }
+struct S { rs: [Option<Result<u8, u8>>; 3], n: u8 }
+fn f(i: usize) { var s = S(rs: [None, None, None], n: 0u8); s.rs[i] = Some(mk(1u8)); }

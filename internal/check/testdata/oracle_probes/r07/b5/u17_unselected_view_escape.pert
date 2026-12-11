@@ -1,0 +1,2 @@
+// want: LOAN.0006
+fn f(a: read Bytes) -> View<Bytes> from a { let loc = [1u8]; if false { return loc[..]; } return a[..]; }

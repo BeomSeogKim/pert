@@ -1,0 +1,3 @@
+// want: TOOL.0015
+struct S { c: AtomicU32, n: u8 }
+fn f(o: read Option<S>) -> u32 { match o { Some(s) => { return atomic_fetch_add(s.c, 1u32, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }

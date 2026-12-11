@@ -1,0 +1,2 @@
+// want: accept
+fn f() -> u8 { let keep = [1u8]; let k2 = [2u8]; var vs = [keep[..], keep[..]]; split_write(write vs[..], 1usize) as l, r { fill(write r, k2[..]); _ = len(l); } else {} return vs[1usize][0usize]; }

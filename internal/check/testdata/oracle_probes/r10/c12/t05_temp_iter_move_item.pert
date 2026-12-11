@@ -1,0 +1,5 @@
+// want: OWN.0008
+struct Cell { a: [u8; 2] }
+fn sink(c: Cell) { _ = c.a[0usize]; }
+fn mk() -> [Cell; 2] { return [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8])]; }
+fn f() { for item in mk() { sink(move(item)); } }

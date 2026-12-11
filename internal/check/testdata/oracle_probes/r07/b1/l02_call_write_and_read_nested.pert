@@ -1,0 +1,12 @@
+// want: LOAN.0010
+struct P { x: u8 }
+struct Q { p: P }
+struct R { q: Q }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn set(p: write P) { p.x = 1u8; }
+fn setb(x: write u8) { x = 1u8; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn both(a: read Q, b: write P) { _ = a.p.x; b.x = 1u8; }
+fn f() { var r = R(q: Q(p: P(x: 1u8))); both(r.q, write r.q.p); }

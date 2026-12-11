@@ -1,0 +1,4 @@
+// want: accept
+enum Sh { C(f64), R(u16, f32), Em }
+const OK: usize = if Sh::R(1u16, -0.0f32) == Sh::R(1u16, 0.0f32) && Sh::C(1.0f64) != Sh::Em { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

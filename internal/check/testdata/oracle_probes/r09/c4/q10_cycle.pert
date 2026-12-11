@@ -1,0 +1,4 @@
+// want: CONST.0001+CONST.0001
+const A: usize = B;
+const B: usize = A;
+fn f(x: read [u8; A]) -> usize { return len(x); }

@@ -1,0 +1,3 @@
+// want: OWN.0005
+fn eat(b: Buffer) { _ = len(b.bytes); }
+fn f(b: Buffer, flag: bool) { while flag { if flag { eat(move(b)); break; } break; } }

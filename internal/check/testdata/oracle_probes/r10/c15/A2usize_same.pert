@@ -1,0 +1,8 @@
+// want: OWN.0002
+struct P { x: u8 }
+struct S { n: u16 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+const Q: S = S(n: 300u16);
+const A: [u8; 3] = [1u8, 2u8, 3u8];
+fn f() { let p = P(x: 1u8); match A[2usize] { 3 => { sink(move(p)); }, _ => {} } see(p); }

@@ -1,0 +1,9 @@
+// want: FLOW.0001
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn tk(p: P) -> bool { _ = p.x; return true; }
+fn stop() -> never { unreachable(); }
+const D: bool = false;
+const T: bool = true;
+fn f() -> u8 { match 'y' { 'x' => { return 1u8; }, _ => {} } }

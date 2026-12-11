@@ -1,0 +1,4 @@
+// want: CONST.0002
+const R: Result<u8, u8> = Ok(1u8);
+const N: u8 = if true { 1u8 } else { R? };
+fn f() -> u8 { return N; }

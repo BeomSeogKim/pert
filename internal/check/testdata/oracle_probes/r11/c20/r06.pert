@@ -1,0 +1,2 @@
+// want: CONST.0004
+const A: [u8; 1048576] = [3u8; 1048576]; const Z: [[u8; 1048576]; 2] = [A, A]; fn f(i: usize) -> u8 { return Z[i][0usize]; }

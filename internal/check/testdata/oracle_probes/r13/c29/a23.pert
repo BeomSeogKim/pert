@@ -1,0 +1,3 @@
+// want: TOOL.0015
+enum E { A(AtomicU32), B(u8) }
+fn f(e: read E) -> u32 { match e { E::A(c) => { return atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }, E::B(_) => { return 0u32; } } }

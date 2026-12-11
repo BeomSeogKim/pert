@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn mk(n: u8) -> Result<u8, u8> { if n == 0u8 { return Err(n); } return Ok(n); }
+fn f(i: usize) { var rs: [Option<Result<u8, u8>>; 3] = [None, None, None]; rs[i] = Some(mk(1u8)); let t = move(rs); _ = len(t[..]); }

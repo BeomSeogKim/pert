@@ -1,0 +1,2 @@
+// want: THREAD.0008
+fn f() -> u32 { var o = Some(atomic_u32(0u32)); o = None; return 0u32; }

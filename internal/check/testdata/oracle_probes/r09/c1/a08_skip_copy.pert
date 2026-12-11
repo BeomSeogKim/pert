@@ -1,0 +1,4 @@
+// want: CONST.0002
+const M: u8 = 2u8;
+const N: u8 = if true { 1u8 } else { copy(M) };
+fn f() -> u8 { return N; }

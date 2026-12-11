@@ -1,0 +1,3 @@
+// want: CONST.0002
+const N: u8 = if true { 1u8 } else { unreachable() };
+fn f() -> u8 { return N; }

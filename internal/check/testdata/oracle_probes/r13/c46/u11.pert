@@ -1,0 +1,3 @@
+// want: LOAN.0006
+fn mka() -> [[u8; 2]; 2] { return [[5u8, 6u8], [7u8, 8u8]]; }
+fn f(arr: read [[u8; 2]; 2]) -> View<Bytes> from arr { for x in mka() { return x[..]; } return arr[0usize][..]; }

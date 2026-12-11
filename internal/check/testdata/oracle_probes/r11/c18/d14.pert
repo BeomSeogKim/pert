@@ -1,0 +1,2 @@
+// want: LOAN.0007
+fn f() -> u8 { let keep = [1u8]; var vv = [[keep[..], keep[..]], [keep[..], keep[..]]]; if true { let short = [3u8]; vv[0usize][1usize] = short[..]; } return vv[0usize][1usize][0usize]; }

@@ -1,0 +1,12 @@
+// want: accept
+struct H { a: Option<Result<u8, u8>>, b: u8 }
+struct W { h: H }
+struct Q { n: u8 }
+enum V { Holds(Option<Result<u8, u8>>) }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn mk8() -> u8 { return 1u8; }
+fn mkq() -> Q { return Q(n: 1u8); }
+fn mkh() -> H { return H(a: None, b: 1u8); }
+fn observe(x: read Option<Result<u8, u8>>) { _ = x; }
+fn obs8(x: read u8) { _ = x; }
+fn f(flag: bool, x: read Option<Result<u8, u8>>) { _ = [None, mko()][0usize] ; }

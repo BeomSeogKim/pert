@@ -1,0 +1,4 @@
+// want: THREAD.0008
+struct S { c: AtomicU32, n: u8 }
+fn g(s: write S) { s.n = 2u8; }
+fn f() { var s = S(c: atomic_u32(0u32), n: 1u8); g(write s); }

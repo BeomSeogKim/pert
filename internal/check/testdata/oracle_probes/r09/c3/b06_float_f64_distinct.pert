@@ -1,0 +1,2 @@
+// want: CONST.0003
+fn f(x: read [u8; if 16777217.0f64 == 16777216.0f64 { 1 } else { 1usize / 0usize }]) -> u8 { return x[0usize]; }

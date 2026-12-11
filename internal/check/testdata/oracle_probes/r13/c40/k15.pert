@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> u8 { return 1u8; }
+const O: Option<u8> = Some(g());
+fn f() -> u8 { return 0u8; }

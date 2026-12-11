@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> usize { return 2usize; }
+const N: usize = if false { 2usize } else { g() };
+fn f() -> usize { return N; }

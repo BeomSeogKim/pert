@@ -1,0 +1,2 @@
+// want: LOAN.0004
+fn g(s: write Slice<u8>) -> usize { let m = s; return len(m); }

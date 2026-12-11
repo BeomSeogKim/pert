@@ -1,0 +1,2 @@
+// want: accept
+fn f(c: bool) -> u8 { while c || true {} }

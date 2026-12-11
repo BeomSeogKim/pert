@@ -1,0 +1,3 @@
+// want: LOAN.0007
+struct Holder { v: View<Bytes> } struct HA { v: [View<Bytes>; 2] }
+fn f(flag: bool, i: usize, j: usize) -> u8 { let keep = [1u8]; var tmp = [2u8]; _ = flag; _ = i; _ = j; var hs = [Holder(v: keep[..]), Holder(v: keep[..])]; if flag { let short = [3u8]; fill(write hs[..], Holder(v: short[..])); } return hs[0usize].v[0usize]; }

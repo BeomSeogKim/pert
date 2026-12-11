@@ -1,0 +1,3 @@
+// want: LOAN.0007
+fn first(a: read [u8; 2]) -> View<Bytes> from a { return a[..]; }
+fn f() -> u8 { let v = first([1u8, 2u8]); return v[0usize]; }

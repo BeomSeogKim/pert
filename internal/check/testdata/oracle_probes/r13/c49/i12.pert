@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f(k: bool) -> bool { return k && checked_mul(1u8, 2u8, 3u8) == None; }

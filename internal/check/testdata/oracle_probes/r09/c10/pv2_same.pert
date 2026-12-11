@@ -1,0 +1,5 @@
+// want: OWN.0002
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn f() { let p = P(x: 1u8); match 18446744073709551615u64 { 0xffff_ffff_ffff_ffff => { sink(move(p)); }, _ => {} } see(p); }

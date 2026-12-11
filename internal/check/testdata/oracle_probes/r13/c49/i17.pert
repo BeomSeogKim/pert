@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> u8 { let s = [1u8]; return match checked_slice(s[..]) { Some(_) => 1u8, None => 0u8 }; }

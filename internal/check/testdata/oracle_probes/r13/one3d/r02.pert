@@ -1,0 +1,4 @@
+// want: accept
+fn mk(n: u8) -> Result<u8, u8> { if n == 0u8 { return Err(n); } return Ok(n); }
+fn drain(rs: [Option<Result<u8, u8>>; 3]) { for o in move(rs) { match o { Some(r) => { match r { Ok(_) => {}, Err(_) => {} } }, None => {} } } }
+fn f(i: usize) { var rs: [Option<Result<u8, u8>>; 3] = [None, None, None]; rs[i] = None; }

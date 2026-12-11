@@ -1,0 +1,2 @@
+// want: accept
+fn g() -> u8 { return 1u8; } fn f() -> u8 { let h = g; return h(); }

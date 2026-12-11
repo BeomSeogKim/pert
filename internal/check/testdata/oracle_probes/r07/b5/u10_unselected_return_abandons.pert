@@ -1,0 +1,7 @@
+// want: RESULT.0001
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn f() -> u8 { let r = mk(); if false { return 1u8; } take(move(r)); return 0u8; }

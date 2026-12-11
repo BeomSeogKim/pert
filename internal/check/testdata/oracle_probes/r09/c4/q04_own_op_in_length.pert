@@ -1,0 +1,2 @@
+// want: CONST.0003
+fn f(x: read [u8; 1usize / 0usize]) -> usize { return len(x); }

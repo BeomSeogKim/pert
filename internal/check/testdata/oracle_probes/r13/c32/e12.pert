@@ -1,0 +1,4 @@
+// want: accept
+struct S { a: [Option<u8>; 2], b: Option<f32> }
+const OK: usize = if S(a: [Some(1u8), None], b: Some(2.0f32)) == S(a: [Some(1u8), None], b: Some(2.0f32)) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

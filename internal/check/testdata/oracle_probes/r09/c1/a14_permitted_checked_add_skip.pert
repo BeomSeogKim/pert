@@ -1,0 +1,3 @@
+// want: accept
+const N: Option<u8> = if true { None } else { checked_add(1u8, 2u8) };
+fn f() -> bool { return N == None; }

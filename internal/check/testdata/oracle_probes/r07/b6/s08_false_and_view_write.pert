@@ -1,0 +1,3 @@
+// want: LOAN.0001
+fn wr(a: write [u8; 2]) -> bool { a[0usize] = 1u8; return true; }
+fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; _ = false && wr(write a); return v[0usize]; }

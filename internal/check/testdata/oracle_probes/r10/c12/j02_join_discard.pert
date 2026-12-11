@@ -1,0 +1,3 @@
+// want: RESULT.0001
+fn w() -> Result<u8, u8> { return Ok(1u8); }
+fn f(t: Threads) { thread::spawn(t, w()) as task { _ = thread::join(move(task)); } else (_) {} }

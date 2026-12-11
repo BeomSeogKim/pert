@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() -> u8 { return count_ones(1u8, 2u8); }

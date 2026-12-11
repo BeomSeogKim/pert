@@ -1,0 +1,4 @@
+// want: LOAN.0010
+fn wtwo(x: read u8, n: u8) { _ = x; _ = n; }
+fn chg(x: write u8) -> u8 { x = 1u8; return 2u8; }
+fn f(t: Threads, flag: bool) -> u8 { var x = 0u8; thread::spawn(t, wtwo(x, if flag { return chg(write x) } else { 1u8 })) as _ {} else (_) {} return 0u8; }

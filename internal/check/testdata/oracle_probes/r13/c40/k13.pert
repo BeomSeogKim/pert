@@ -1,0 +1,4 @@
+// want: accept
+@repr(u8) enum E { A = 1, B = 2 }
+const OK: usize = if E::B != E::A { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

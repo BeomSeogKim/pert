@@ -1,0 +1,2 @@
+// want: TYPE.0029
+fn f(g: fn(x: write View<Bytes>)) { _ = g; }

@@ -1,0 +1,11 @@
+// want: OWN.0004
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+fn view_of(x: read [u8; 2]) -> View<Bytes> from x { return x[..]; }
+enum E { A(Buffer), B(Buffer) }
+struct T { b: Buffer, o: Option<Buffer>, e: E, n: Option<u8>, arr: [u8; 2] }
+struct U { t: T }
+fn mt(a: read Allocator) -> T { return T(b: make(a, 1u8), o: Some(make(a, 2u8)), e: E::A(make(a, 3u8)), n: Some(4u8), arr: [5u8, 6u8]); }
+fn mu(a: read Allocator) -> U { return U(t: mt(a)); }
+fn tryt(a: read Allocator) -> Result<T, u8> { return Ok(mt(a)); }
+fn f(a: read Allocator) -> u8 { match mt(a).b { x => { return first(x); } } }

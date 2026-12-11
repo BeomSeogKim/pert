@@ -1,0 +1,5 @@
+// want: TOOL.0015
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+struct S { b: Buffer, n: u8 }
+fn make_s(a: read Allocator) -> S { return S(b: make(a, 1u8), n: 1u8); }
+fn f(a: read Allocator, k: bool) -> bool { let s = make_s(a); return k || (if k { s } else { make_s(a) }).n > 5u8; }

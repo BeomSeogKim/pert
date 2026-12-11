@@ -1,0 +1,5 @@
+// want: COST.0003
+fn grab(a: read Allocator) -> u8 { match alloc_bytes(a, 10usize, 0u8) { Ok(b) => { _ = b; }, Err(_) => {} } return 1u8; }
+fn ok(a: read Allocator) -> u8 { _ = a; return 2u8; }
+@noalloc fn run(cb: @noalloc fn(read Allocator) -> u8, a: read Allocator) -> u8 { return cb(a); }
+fn f(t: read Threads, a: read Allocator) -> u8 { thread::spawn(t, run(grab, a)) as h { return thread::join(move(h)); } else (_) { return 0u8; } }

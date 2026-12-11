@@ -1,0 +1,4 @@
+// want: OWN.0008
+struct BB { bs: [Buffer; 2] }
+fn eat(b: Buffer) { _ = len(b.bytes); }
+fn f(x: BB) { for b in x.bs { eat(move(b)); } }

@@ -1,0 +1,4 @@
+// want: accept
+const C: u8 = 3u8; enum E { V(u8), W }
+const OK: usize = if E::V(C) == E::V(3u8) && E::V(C) != E::W { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

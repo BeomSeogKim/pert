@@ -1,0 +1,4 @@
+// want: CONST.0002
+extern(C) fn c_one() -> u8 from "c_one";
+const N: u8 = if true { 1u8 } else { c_one() };
+fn f() -> u8 { return N; }

@@ -61,7 +61,7 @@ func NewOwnershipOracleRatchet(t *testing.T) *ownershipOracleRatchet {
 		}
 		suite, cell, _ := strings.Cut(id, "/")
 		switch suite {
-		case "TestOwnershipOracle", "TestOwnershipOracleDriverSeeds", "TestOwnershipOracleQuerySeeds":
+		case "TestOwnershipOracle", "TestOwnershipOracleDriverSeeds", "TestOwnershipOracleQuerySeeds", "TestOwnershipOracleTwo":
 			if cell == "" {
 				t.Fatalf("known-mismatch entry has no cell: %s; %s", id, oracleShrinkOnly)
 			}

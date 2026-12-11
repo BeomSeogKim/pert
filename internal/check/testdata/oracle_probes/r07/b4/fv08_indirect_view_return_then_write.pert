@@ -1,0 +1,2 @@
+// want: LOAN.0001
+fn f(cb: fn(read Bytes) -> View<Bytes> from 0) -> u8 { var a = [1u8, 2u8]; let v = cb(a[..]); a[0usize] = 9u8; return v[0usize]; }

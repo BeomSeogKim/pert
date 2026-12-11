@@ -1,0 +1,2 @@
+// want: LOAN.0006
+fn f(x: read [u8; 1]) -> View<Bytes> from x { let loc = [4u8]; var vs = [x[..], x[..]]; split_write(write vs[..], 1usize) as l, r { r[0usize] = loc[..]; _ = len(l); } else {} return vs[1usize]; }

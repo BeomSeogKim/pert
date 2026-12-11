@@ -1,0 +1,2 @@
+// want: accept
+fn f(r: Result<u8,u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } let p = 1u8; drop(move(p)); }

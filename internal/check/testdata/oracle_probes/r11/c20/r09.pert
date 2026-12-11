@@ -1,0 +1,2 @@
+// want: CONST.0004
+struct P { a: u8, b: u8 } const Z: [P; 600000] = [P(a: 1u8, b: 0u8); 600000]; fn f(i: usize) -> u8 { return Z[i].a; }

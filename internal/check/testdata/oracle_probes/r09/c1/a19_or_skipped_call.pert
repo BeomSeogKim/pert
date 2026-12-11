@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> bool { return true; }
+const N: bool = true || g();
+fn f() -> bool { return N; }

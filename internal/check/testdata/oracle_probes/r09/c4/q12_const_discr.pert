@@ -1,0 +1,4 @@
+// want: accept
+const Z: u8 = 1;
+enum E { A = Z, B = 3 }
+fn f() -> E { return E::A; }

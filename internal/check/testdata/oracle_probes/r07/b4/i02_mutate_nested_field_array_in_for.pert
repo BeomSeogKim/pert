@@ -1,0 +1,4 @@
+// want: LOAN.0001
+struct B { a: [u8; 2] }
+struct C { b: B }
+fn f() { var c = C(b: B(a: [1u8, 2u8])); for x in c.b.a { c.b.a[1usize] = x; } }

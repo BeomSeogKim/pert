@@ -1,0 +1,5 @@
+// want: LOAN.0001
+struct B { a: [[u8; 2]; 2] }
+fn rd(v: read Bytes, n: u8) { _ = len(v); _ = n; }
+fn wr(b: write B) -> u8 { b.a[1usize][0usize] = 3u8; return 1u8; }
+fn f(flag: bool) -> u8 { var b = B(a: [[1u8, 2u8], [3u8, 4u8]]); rd(b.a[1usize][..], if flag { return wr(write b) } else { 1u8 }); return 0u8; }

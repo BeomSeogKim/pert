@@ -1,0 +1,5 @@
+// want: TOOL.0015
+struct L { v: [u8; 2], o: Option<Result<u8, u8>> }
+fn mkl() -> L { return L(v: [1u8, 2u8], o: None); }
+fn ln(v: read Bytes) -> usize { return len(v); }
+fn f() -> usize { return ln(mkl().v[..]); }

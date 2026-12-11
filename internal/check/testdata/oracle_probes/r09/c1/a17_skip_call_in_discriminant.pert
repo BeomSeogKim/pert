@@ -1,0 +1,4 @@
+// want: CONST.0002
+fn g() -> u8 { return 2u8; }
+enum E: u8 { A = if true { 1u8 } else { g() }, B = 3u8 }
+fn f() -> E { return E::A; }

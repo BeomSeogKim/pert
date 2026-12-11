@@ -1,0 +1,8 @@
+// want: accept
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "ext_add") fn ext(x: u32) -> u32;
+fn plain(x: u32) -> u32 { return x; }
+@test fn t1() {}
+fn invoke(p: fn()) { p(); }
+@test fn t2() { invoke(t1); }

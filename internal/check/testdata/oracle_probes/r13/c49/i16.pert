@@ -1,0 +1,3 @@
+// want: TYPE.0007
+const L: usize = match checked_rem(7usize) { Some(_) => 1usize, None => 2usize };
+fn f() -> usize { let a = [0u8; L]; return len(a[..]); }

@@ -1,0 +1,7 @@
+// want: NAME.0001
+@unsafe_call("fixture")
+@authority(none)
+extern(C, "ext_add") fn ext(x: u32) -> u32;
+fn plain(x: u32) -> u32 { return x; }
+struct H { g: extern(C) fn(u32) -> u32 }
+fn f() -> u8 { let h = H(g: ext); _ = h; return 0u8; }

@@ -1,0 +1,2 @@
+// want: accept
+fn mkr(a: read Allocator, byte: u8) -> Result<Buffer, u8> { return match alloc_bytes(a, 1usize, byte) { Ok(b) => Ok(move(b)), Err(_) => Err(0u8) }; }

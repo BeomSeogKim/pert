@@ -1,0 +1,6 @@
+// want: accept
+struct Q { arr: [u8; 2], n: u8 }
+fn mkq() -> Q { return Q(arr: [5u8, 6u8], n: 1u8); }
+fn mkoq() -> Option<Q> { return Some(mkq()); }
+fn id(v: View<Bytes>) -> View<Bytes> from v { return v; }
+fn f(k: bool) -> u8 { let a = [[1u8, 2u8]]; var t = 0u8; for x in (if k { a } else { [[5u8, 6u8]] }) { let v = x[..]; t += v[1usize]; } return t; }

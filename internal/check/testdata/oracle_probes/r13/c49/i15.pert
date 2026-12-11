@@ -1,0 +1,2 @@
+// want: TYPE.0007
+fn f() { match checked_div() {} }

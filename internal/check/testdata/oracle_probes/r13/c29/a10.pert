@@ -1,0 +1,2 @@
+// want: THREAD.0007
+fn f(o: AtomicOrdering) -> u32 { let c = atomic_u32(0u32); return atomic_fetch_add(c, 1u32, o); }

@@ -1,0 +1,3 @@
+// want: CONST.0002
+enum E { A = if true { 1 } else { unreachable() }, B = 3 }
+fn f() -> E { return E::A; }

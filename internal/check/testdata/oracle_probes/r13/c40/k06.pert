@@ -1,0 +1,4 @@
+// want: accept
+enum E { A, B }
+const OK: usize = if E::A != E::B && E::A == E::A { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

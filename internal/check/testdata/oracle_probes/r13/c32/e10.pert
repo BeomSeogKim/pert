@@ -1,0 +1,4 @@
+// want: accept
+
+const OK: usize = if -0.0f64 == 0.0f64 && !(-0.0f64 < 0.0f64) { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

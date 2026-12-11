@@ -1,0 +1,2 @@
+// want: TYPE.0029
+fn f(out: write Result<u8, View<Bytes>>) { _ = out; }

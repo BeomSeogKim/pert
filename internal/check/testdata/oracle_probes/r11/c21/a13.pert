@@ -1,0 +1,2 @@
+// want: TYPE.0028+TYPE.0028
+fn f(a: write [u8; 2], b: write Bytes) { a[..] = b; b = a[..]; }

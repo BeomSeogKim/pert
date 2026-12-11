@@ -1,0 +1,2 @@
+// want: accept
+fn f(k: bool, arr: read [[u8; 2]; 2]) -> View<Bytes> from arr { for x in (if k { arr } else { arr }) { return x[..]; } return arr[0usize][..]; }

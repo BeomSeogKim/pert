@@ -1,0 +1,2 @@
+// want: FLOW.0001
+fn f(c: bool) -> u8 { while true { let x = if c { break } else { 1u8 }; _ = x; } }

@@ -1,0 +1,4 @@
+// want: THREAD.0002
+fn work(x: u8) -> u8 { return x; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn f(t: Threads) -> Result<u8, u8> { thread::spawn(t, work(1u8)) as task { _ = mk()?; _ = thread::join(move(task)); } else (_) {} return Ok(0u8); }

@@ -1,0 +1,2 @@
+// want: TYPE.0029+TYPE.0029
+fn f(a: write View<Bytes>, b: write [View<Bytes>; 1]) { _ = a; _ = len(b); }

@@ -1,0 +1,10 @@
+// want: RESULT.0001
+struct P { x: u8 }
+struct HR { a: Option<Result<u8, u8>>, b: u8 }
+struct NR { h: HR }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn take(r: Result<u8, u8>) { match move(r) { Ok(_) => {}, Err(_) => {} } }
+fn tako(r: Option<Result<u8, u8>>) { match move(r) { Some(x) => { take(move(x)); }, None => {} } }
+enum Two { Both(Result<u8, u8>, Result<u8, u8>) }
+fn f() { match Two::Both(mk(), mk()) { Two::Both(a, _) => { take(move(a)); } } }

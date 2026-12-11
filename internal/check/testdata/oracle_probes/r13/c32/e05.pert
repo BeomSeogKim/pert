@@ -1,0 +1,4 @@
+// want: accept
+const A: Option<Option<u8>> = Some(None); const B: Option<Option<u8>> = None;
+const OK: usize = if A != B { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

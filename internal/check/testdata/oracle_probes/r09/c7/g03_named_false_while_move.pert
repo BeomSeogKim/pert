@@ -1,0 +1,9 @@
+// want: accept
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn tk(p: P) -> bool { _ = p.x; return true; }
+fn stop() -> never { unreachable(); }
+const D: bool = false;
+const T: bool = true;
+fn f() { let p = P(x: 1u8); while D { sink(move(p)); } see(p); }

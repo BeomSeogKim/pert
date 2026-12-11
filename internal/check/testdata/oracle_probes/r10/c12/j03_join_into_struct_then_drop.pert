@@ -1,0 +1,4 @@
+// want: RESULT.0001
+struct H { r: Result<u8, u8> }
+fn w() -> Result<u8, u8> { return Ok(1u8); }
+fn f(t: Threads) { thread::spawn(t, w()) as task { let h = H(r: thread::join(move(task))); _ = h; } else (_) {} }

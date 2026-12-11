@@ -1,0 +1,2 @@
+// want: NAME.0001
+enum E { A, B } fn f() { let x = E; _ = x; }

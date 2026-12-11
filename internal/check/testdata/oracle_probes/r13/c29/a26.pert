@@ -1,0 +1,2 @@
+// want: THREAD.0008
+fn f() { var cs = [atomic_u32(0u32), atomic_u32(1u32)]; split_write(write cs[..], 1usize) as l, r { _ = len(l); _ = len(r); } else {} }

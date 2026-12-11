@@ -1,0 +1,4 @@
+// want: accept
+fn eat(b: Buffer, n: u8) { _ = len(b.bytes); _ = n; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn f(b: Buffer, flag: bool) -> Result<u8, u8> { eat(move(b), if flag { mk()? } else { 1u8 }); return Ok(0u8); }

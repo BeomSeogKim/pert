@@ -1,0 +1,2 @@
+// want: accept
+const Z: [u8; 4194304] = [0u8; 4194304]; fn f() -> u8 { return Z[4194303usize]; }

@@ -1,0 +1,4 @@
+// want: LOAN.0010
+fn obs(x: read u8, n: u8) { _ = x; _ = n; }
+fn chg(x: write u8) -> u8 { x = 1u8; return 1u8; }
+fn f() { var x = 0u8; obs(x, if false { chg(write x) } else { 1u8 }); }

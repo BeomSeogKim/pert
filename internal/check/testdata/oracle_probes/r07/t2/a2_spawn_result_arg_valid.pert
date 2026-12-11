@@ -1,0 +1,5 @@
+// want: accept
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn w8(n: u8) { _ = n; }
+fn wres(r: Result<u8, u8>, n: u8) { match move(r) { Ok(_) => {}, Err(_) => {} } _ = n; }
+fn f(t: Threads) { thread::spawn(t, wres(mk(), 1u8)) as _ {} else (_) {} }

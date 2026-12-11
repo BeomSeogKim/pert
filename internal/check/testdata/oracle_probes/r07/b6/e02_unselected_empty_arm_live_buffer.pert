@@ -1,0 +1,3 @@
+// want: accept
+fn eat(b: Buffer) { _ = len(b.bytes); }
+fn f(b: Buffer) { if false { _ = 1u8; } eat(move(b)); }

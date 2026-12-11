@@ -1,0 +1,2 @@
+// want: accept
+fn f() -> u8 { while 1u8 < 2u8 {} }

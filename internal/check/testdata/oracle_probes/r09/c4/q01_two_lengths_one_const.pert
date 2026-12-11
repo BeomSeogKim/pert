@@ -1,0 +1,4 @@
+// want: CONST.0003
+const Z: usize = 1usize / 0usize;
+struct S { a: [u8; Z], b: [u8; Z + 1usize] }
+fn f(x: read [u8; Z]) -> usize { let r = [0u8; Z]; return len(x) + len(r); }

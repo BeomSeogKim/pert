@@ -1,0 +1,2 @@
+// want: LOAN.0007
+fn f() -> u8 { let base = [0u8]; var v = base[..]; for x in [[5u8, 6u8], [7u8, 8u8]] { v = x[..]; } return v[0usize]; }

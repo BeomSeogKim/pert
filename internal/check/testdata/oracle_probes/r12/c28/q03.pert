@@ -1,0 +1,2 @@
+// want: NAME.0001
+fn f() { let g = target::nonesuch; _ = g; }

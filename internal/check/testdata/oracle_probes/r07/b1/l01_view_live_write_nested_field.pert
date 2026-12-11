@@ -1,0 +1,4 @@
+// want: LOAN.0001
+struct B { a: [u8; 2] }
+struct C { b: B }
+fn f() -> u8 { var c = C(b: B(a: [1u8, 2u8])); let v = c.b.a[..]; c.b.a[0usize] = 3u8; return v[0usize]; }

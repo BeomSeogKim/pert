@@ -1,0 +1,10 @@
+// want: LOAN.0001
+struct P { x: u8 }
+struct Q { p: P, n: u8 }
+fn see(p: read P) { _ = p.x; }
+fn setq(q: write Option<Q>) { q = None; }
+fn obs(p: read P, n: u8) { _ = p.x; _ = n; }
+fn chg(q: write Option<Q>) -> u8 { q = None; return 1u8; }
+fn mk() -> Result<u8, u8> { return Ok(1u8); }
+fn chgr(q: write Option<Q>) -> Result<u8, u8> { q = None; return Ok(1u8); }
+fn f(flag: bool) -> Result<u8, u8> { var o: Option<Q> = Some(Q(p: P(x: 1u8), n: 2u8)); match o { Some(q) => { obs(q.p, if flag { chgr(write o)? } else { 1u8 }); }, None => {} } return Ok(0u8); }

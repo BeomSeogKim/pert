@@ -1,0 +1,2 @@
+// want: TYPE.0029
+enum E { A(View<Bytes>), B } fn f(out: write E) { _ = out; }

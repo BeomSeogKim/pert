@@ -1,0 +1,2 @@
+// want: accept
+fn f(s: write Bytes) { s[0usize] += 1u8; }

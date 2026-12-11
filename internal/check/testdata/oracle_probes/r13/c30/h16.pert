@@ -1,0 +1,2 @@
+// want: LOAN.0007
+fn f() -> u8 { let keep = [1u8]; var vs = [keep[..], keep[..]]; split_write(write vs[..], 1usize) as l, r { let short = [3u8]; split_write(write l, 1usize) as a, b { fill(write a, short[..]); _ = len(b); } else {} _ = len(r); } else {} return vs[0usize][0usize]; }

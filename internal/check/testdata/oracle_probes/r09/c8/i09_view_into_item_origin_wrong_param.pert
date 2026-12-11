@@ -1,0 +1,8 @@
+// want: LOAN.0006
+struct Cell { a: [u8; 2] }
+struct S { cells: [Cell; 2], n: u8 }
+struct G { s: S }
+fn sink(c: Cell) { _ = c.a[0usize]; }
+fn wcell(c: write Cell) { c.a[0usize] = 1u8; }
+fn ws(s: write S) { s.n = 1u8; }
+fn f(s: read S, t: read S) -> View<Bytes> from t { for item in s.cells { return item.a[..]; } return t.cells[0usize].a[..]; }

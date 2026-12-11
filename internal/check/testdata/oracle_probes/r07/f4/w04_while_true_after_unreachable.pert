@@ -1,0 +1,5 @@
+// want: accept
+struct P { x: u8 }
+fn sink(p: P) { _ = p.x; }
+fn see(p: read P) { _ = p.x; }
+fn f() -> u8 { let p = P(x: 1u8); while true { return p.x; } }

@@ -1,0 +1,3 @@
+// want: RESULT.0001
+struct HR { a: Result<u8, u8>, b: u8 }
+fn f() -> bool { return false && HR(a: Ok(1u8), b: 1u8).b == 1u8; }

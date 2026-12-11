@@ -1,0 +1,2 @@
+// want: accept
+fn f() { let o: Option<Result<u8, u8>> = None; _ = o; }

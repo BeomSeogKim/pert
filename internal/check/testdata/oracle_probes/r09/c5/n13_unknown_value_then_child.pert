@@ -1,0 +1,7 @@
+// want: TOOL.0015
+struct Pair { a: Option<Result<u8, u8>>, b: Option<Result<u8, u8>> }
+struct Outer { h: Pair, n: u8 }
+struct Arr { v: [Option<Result<u8, u8>>; 2] }
+fn mko() -> Option<Result<u8, u8>> { return None; }
+fn mkp() -> Pair { return Pair(a: None, b: None); }
+fn f() -> Outer { var p = Outer(h: Pair(a: None, b: None), n: 0u8); p.h = mkp(); p.h.a = None; return move(p); }

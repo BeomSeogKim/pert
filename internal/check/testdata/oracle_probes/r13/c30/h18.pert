@@ -1,0 +1,3 @@
+// want: LOAN.0007
+fn last(s: read Slice<View<Bytes>>) -> View<Bytes> from s { return s[len(s) - 1usize]; }
+fn f() -> u8 { let keep = [1u8]; var vs = [keep[..], keep[..]]; var out = keep[..]; split_write(write vs[..], 1usize) as l, r { let short = [3u8]; split_write(write r, 0usize) as a, b { fill(write b, short[..]); _ = len(a); } else {} out = last(r); } else {} return out[0usize]; }

@@ -1,0 +1,4 @@
+// want: CONST.0003
+
+const OK: usize = if [1u8, 1u8 / 0u8] == [2u8, 0u8] { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

@@ -1,0 +1,2 @@
+// want: RESULT.0001
+fn maybe(k: bool) -> Option<Result<u8, u8>> { if k { return Some(Ok(1u8)); } return None; } fn step() -> Result<u8, u8> { return Ok(1u8); } fn f(x: bool) -> Result<u8, u8> { let o = maybe(x); let v = step()?; match move(o) { Some(r) => { match r { Ok(_) => {}, Err(_) => {} } }, None => {} } return Ok(v); }

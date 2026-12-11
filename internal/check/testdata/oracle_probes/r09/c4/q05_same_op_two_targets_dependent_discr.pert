@@ -1,0 +1,4 @@
+// want: CONST.0003
+const Z: u8 = 255u8 + 1u8;
+enum E { A = Z, B = 3 }
+fn f() -> E { return E::A; }

@@ -1,0 +1,4 @@
+// want: accept
+const N: f32 = 0.0f32 / 0.0f32;
+const OK: usize = if [1.0f32, N] != [1.0f32, N] { 1usize } else { 1usize / 0usize };
+fn f() -> usize { return OK; }

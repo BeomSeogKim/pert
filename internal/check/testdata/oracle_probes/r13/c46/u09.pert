@@ -1,0 +1,3 @@
+// want: LOAN.0006
+fn mko() -> Option<[u8; 2]> { return Some([5u8, 6u8]); }
+fn f(k: bool, o: read Option<[u8; 2]>) -> View<Bytes> from o { return match (if k { o } else { mko() }) { Some(x) => x[..], None => unreachable() }; }

@@ -1,0 +1,2 @@
+// want: accept
+fn f(c: bool) -> u8 { while true { for _ in 0u8..3u8 { if c { break; } } } }

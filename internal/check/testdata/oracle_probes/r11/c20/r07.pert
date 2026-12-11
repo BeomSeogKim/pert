@@ -1,0 +1,2 @@
+// want: accept
+const Z: [u16; 4] = [7u16; 4]; const Y: [[u16; 4]; 3] = [Z; 3]; fn f(i: usize) -> u16 { return Y[i][3usize]; }

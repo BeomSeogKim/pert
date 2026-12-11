@@ -1,0 +1,2 @@
+// want: accept
+fn f(v: View<Bytes>) -> u8 { return v[0usize]; }

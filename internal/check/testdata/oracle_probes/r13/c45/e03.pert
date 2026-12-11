@@ -1,0 +1,14 @@
+// want: LOAN.0007
+fn make(a: read Allocator, byte: u8) -> Buffer { return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() }; }
+struct S2 { b: Buffer, arr: [u8; 2] }
+fn mk2(a: read Allocator) -> S2 { return S2(b: make(a, 1u8), arr: [1u8, 2u8]); }
+fn mko2(a: read Allocator) -> Option<S2> { return Some(mk2(a)); }
+fn id(v: View<Bytes>) -> View<Bytes> from v { return v; }
+fn arrv(s: read S2) -> View<Bytes> from s { return s.arr[..]; }
+fn idarr(x: read [u8; 2]) -> View<Bytes> from x { return x[..]; }
+struct H { v: View<Bytes> }
+enum E { A(S2), B(S2), C }
+fn mke(a: read Allocator) -> E { return E::A(mk2(a)); }
+struct W { o: Option<S2> }
+fn mkw(a: read Allocator) -> W { return W(o: mko2(a)); }
+fn f(a: read Allocator, k: bool) -> u8 { let o = mko2(a); let base = [0u8]; var v = base[..]; match (if k { o } else { mko2(a) }) { Some(s) => { v = id(s.arr[..]); }, None => {} } return v[0usize]; }

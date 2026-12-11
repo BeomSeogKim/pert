@@ -1,0 +1,9 @@
+// want: TOOL.0015
+struct Cell { a: [u8; 2] }
+struct S { cells: [Cell; 2], n: u8 }
+struct G { s: S }
+fn sink(c: Cell) { _ = c.a[0usize]; }
+fn wcell(c: write Cell) { c.a[0usize] = 1u8; }
+fn ws(s: write S) { s.n = 1u8; }
+const K: S = S(cells: [Cell(a: [1u8, 2u8]), Cell(a: [3u8, 4u8])], n: 0u8);
+fn f() -> u8 { var t = 0u8; for item in K.cells { t = item.a[0usize]; } return t; }
