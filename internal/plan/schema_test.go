@@ -47,7 +47,7 @@ type jsonSchema struct {
 	res  map[string]*regexp.Regexp
 }
 
-func loadSchema(t *testing.T, name string) *jsonSchema {
+func loadSchema(t testing.TB, name string) *jsonSchema {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "schema", name))
 	if err != nil {
