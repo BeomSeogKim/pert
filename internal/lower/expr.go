@@ -37,6 +37,9 @@ func (b *builder) expr(e syntax.Expr) *ir.Value {
 			return b.constRef(obj, e.Sp)
 		case *check.TargetConst:
 			return b.targetConst(obj, e.Sp)
+		case *check.Func:
+			// T25: a named free function captures no environment.
+			return b.emit(ir.Op{Kind: ir.FuncAddr, Callee: declID(obj)}, t, e.Sp)
 		default:
 			b.unsupported(e.Sp, "value reference %q", e.Path.Segs[len(e.Path.Segs)-1].Name)
 		}
@@ -342,8 +345,7 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, borrow bool, view ty
 	return b.emit(ir.Op{Kind: ir.SlotView, Slot: slot}, view, site)
 }
 
-// I1, I5: resolve the direct callee first, then lower arguments in source
-// order. The only indirect call is through a C callback pointer.
+// S26, I1, I5: evaluate an indirect callee before arguments in source order.
 func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	if _, ok := b.object(e.Fun).(*check.TypeObj); ok {
 		return b.construct(e, t)
@@ -365,20 +367,15 @@ func (b *builder) call(e *syntax.CallExpr, t types.Type) *ir.Value {
 	case *check.Builtin:
 		return b.intrinsic(fn.Name(), e.Args, nil, t, e.Sp)
 	default:
-		// A23, Y11: a call through a C callback pointer value.
-		if f, ok := b.info.Types[e.Fun].(*types.Func); ok && f.C {
-			callee := b.expr(e.Fun)
-			if !b.live() {
-				return nil
-			}
-			args := b.arguments(e.Args, false, nil)
-			if !b.live() {
-				return nil
-			}
-			return b.emit(ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}, t, e.Sp)
+		callee := b.expr(e.Fun)
+		if !b.live() {
+			return nil
 		}
-		b.unsupported(e.Sp, "indirect call")
-		return nil
+		args := b.arguments(e.Args, false, nil)
+		if !b.live() {
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.CallIndirect, Args: append([]*ir.Value{callee}, args...)}, t, e.Sp)
 	}
 	op.Args = b.arguments(e.Args, false, nil)
 	if !b.live() {

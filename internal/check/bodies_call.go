@@ -38,7 +38,13 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		}
 	}
 
-	t := c.expr(e.Fun, nil)
+	var t types.Type
+	if fn, direct := callee.(*Func); direct {
+		t = fn.Type
+		c.calleeType(e.Fun, t)
+	} else {
+		t = c.expr(e.Fun, nil)
+	}
 	f, ok := t.(*types.Func)
 	if !ok {
 		for _, a := range e.Args {
@@ -50,7 +56,7 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 			return invalid
 		}
 		if t != invalid && t != bodyNever {
-			c.report("TYPE.0001", bodySpan(e.Fun), fmt.Sprintf("call requires a function, found %s", t))
+			c.report("NAME.0013", bodySpan(e.Fun), fmt.Sprintf("call requires a function, found %s", t))
 			return invalid
 		}
 		return t
@@ -59,8 +65,10 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		// A13, I10: a call through a C callback pointer is a foreign call.
 		c.report("AUTH.0008", e.Sp, "call through a C callback pointer requires a trusted body")
 	}
+	if _, direct := callee.(*Func); !direct && (f.Noalloc || f.Result == bodyNever) {
+		return c.unsupported(e.Sp, "indirect call with a noalloc contract or never result")
+	}
 
-	result := f.Result
 	if len(e.Args) != len(f.Params) {
 		c.argumentCount(e.Args, len(f.Params), e.Sp)
 		return invalid
@@ -81,44 +89,25 @@ func (c *bodyChecker) call(e *syntax.CallExpr, want types.Type) types.Type {
 		bad = bad || actual == invalid
 		diverges = diverges || actual == bodyNever
 	}
-	// The argument types are now available to project the declared origin.
-	if path != nil {
-		if fn, ok := c.use(path).(*Func); ok {
-			result = c.callOrigin(f.Result, funcParamSyntax(fn), e.Args)
-		}
-	}
 	switch {
 	case bad:
 		return invalid
 	case diverges:
 		return bodyNever
 	default:
-		return result
-	}
-}
-
-func funcParamSyntax(fn *Func) []*syntax.Param {
-	switch d := fn.Decl.(type) {
-	case *syntax.FnDecl:
-		return d.Params
-	case *syntax.ExternDecl:
-		return d.Params
-	}
-	return nil
-}
-
-func (c *bodyChecker) callOrigin(t types.Type, params []*syntax.Param, args []*syntax.Arg) types.Type {
-	return mapBodyOrigins(t, func(origin types.Origin) types.Origin {
-		if origin.Kind == types.ParamOrigin {
-			for i, p := range params {
-				if p.Name.Name == origin.Name && i < len(args) {
-					return c.origin(args[i].X)
-				}
-			}
-			return types.Origin{}
+		// Y10, O19: project the signature's origin through the actual argument.
+		switch f.Origin.Kind {
+		case types.ParamOrigin:
+			origin := c.origin(e.Args[f.Origin.Param].X)
+			return mapBodyOrigins(f.Result, func(types.Origin) types.Origin { return origin })
+		case types.StaticOrigin:
+			return mapBodyOrigins(f.Result, func(types.Origin) types.Origin {
+				return types.Origin{Kind: types.StaticOrigin}
+			})
+		default:
+			return f.Result
 		}
-		return origin
-	})
+	}
 }
 
 func (c *bodyChecker) calleeType(e syntax.Expr, t types.Type) {

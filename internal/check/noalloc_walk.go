@@ -45,7 +45,7 @@ func (w *noallocWalk) typ(t syntax.Type) {
 	}
 }
 
-// Find source evidence of a Buffer or function value, including a field of
+// Find source evidence of a Buffer, including a field of
 // an aggregate. A named aggregate's use is the source origin in this body.
 func (w *noallocWalk) typeSite(t syntax.Type, seen map[syntax.Decl]bool) (source.Span, bool) {
 	switch t := t.(type) {
@@ -67,8 +67,6 @@ func (w *noallocWalk) typeSite(t syntax.Type, seen map[syntax.Decl]bool) (source
 		}
 	case *syntax.ArrayType:
 		return w.typeSite(t.Elem, seen)
-	case *syntax.FnType:
-		return t.Sp, true
 	}
 	return source.Span{}, false
 }
@@ -163,14 +161,7 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 		expr = p.X
 	}
 	if p, ok := expr.(*syntax.PathExpr); ok {
-		obj := w.path(p.Path)
-		// Resolve records built-in module paths at their head (B3).
-		if segs := p.Path.Segs; obj == nil && len(segs) == 2 && segs[1].Name == "join" {
-			if mod, ok := w.info.Uses[segs[0]].(*ModuleObj); ok && mod.Builtin == "thread" {
-				obj = w.node.fn.Module.Scope.Lookup("thread::join")
-			}
-		}
-		w.call(obj, span)
+		w.call(w.path(p.Path), span)
 		return
 	}
 	w.site(span, noallocUnknown)
@@ -249,8 +240,6 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 	switch e := expr.(type) {
 	case *syntax.PathExpr:
 		switch obj := w.path(e.Path).(type) {
-		case *Func:
-			w.site(e.Path.Sp, noallocUnknown)
 		case *Builtin:
 			if obj.Kind == BuiltinFunc || obj.Name() == "Buffer" {
 				w.site(e.Path.Sp, noallocUnknown)

@@ -226,6 +226,9 @@ func (e *execution) operation(f *frame, op *ir.Op, args []Value) (Value, error) 
 		return comparison(op.Kind, args[0], args[1])
 	case ir.Call:
 		return e.call(op.Callee, args)
+	case ir.FuncAddr, ir.CallIndirect:
+		// I24, I25: the deterministic table covers direct calls only.
+		return Value{}, fmt.Errorf("function values and indirect calls are unavailable in the reference interpreter")
 	case ir.Intrinsic:
 		return intrinsic(op, args, t)
 	case ir.MakeVariant:

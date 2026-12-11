@@ -197,22 +197,29 @@ func (c *authorityChecker) typ(t syntax.Type, allowRaw bool) {
 		c.typ(t.Elem, allowRaw)
 		c.expr(t.Len)
 	case *syntax.FnType:
+		checkCallbackABI(c.info, t, c.report)
 		for _, p := range t.Params {
-			if t.Kind == syntax.ExternCFn {
-				// Y11: by value, without a mode, each type under A19.
-				switch {
-				case p.Mode != syntax.NoMode:
-					c.report("ABI.0001", p.Sp, "C callback parameter cannot use a Pert borrow mode")
-				case !isCABIType(c.info.TypeOf[p.Type], false):
-					c.report("ABI.0001", p.Sp, "C callback parameter type has no C ABI representation")
-				}
-			}
 			c.typ(p.Type, allowRaw)
 		}
-		if t.Kind == syntax.ExternCFn && t.Result != nil && !isCABIType(c.info.TypeOf[t.Result], true) {
-			c.report("ABI.0001", authorityTypeSpan(t.Result), "C callback result type has no C ABI representation")
-		}
 		c.typ(t.Result, allowRaw)
+	}
+}
+
+// Y11, A19: a callback signature uses by-value C ABI types only.
+func checkCallbackABI(info *Info, t *syntax.FnType, report func(string, source.Span, string)) {
+	if t.Kind != syntax.ExternCFn {
+		return
+	}
+	for _, p := range t.Params {
+		switch {
+		case p.Mode != syntax.NoMode:
+			report("ABI.0001", p.Sp, "C callback parameter cannot use a Pert borrow mode")
+		case !isCABIType(info.TypeOf[p.Type], false):
+			report("ABI.0001", p.Sp, "C callback parameter type has no C ABI representation")
+		}
+	}
+	if t.Result != nil && !isCABIType(info.TypeOf[t.Result], true) {
+		report("ABI.0001", authorityTypeSpan(t.Result), "C callback result type has no C ABI representation")
 	}
 }
 

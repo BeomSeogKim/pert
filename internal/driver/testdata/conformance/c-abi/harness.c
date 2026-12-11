@@ -4,6 +4,7 @@
 #include <string.h>
 
 typedef uint32_t (*cb_u32)(uint32_t);
+typedef uint32_t (*cb_context)(const uint8_t *, uint32_t);
 
 typedef struct { uint8_t a; uint16_t b; uint32_t c; } Small;
 typedef struct { uint8_t a, b, c; } Odd;
@@ -39,6 +40,9 @@ extern cb_u32 p_identity_callback(cb_u32);
 extern uint32_t p_twice(uint32_t);
 extern uint32_t p_invoke_in_c(cb_u32, uint32_t);
 extern uint32_t p_invoke_nested_in_c(cb_u32, uint32_t);
+extern uint32_t p_add_context(const uint8_t *, uint32_t);
+extern uint32_t p_invoke_context(cb_context, const uint8_t *, uint32_t);
+extern uint32_t p_pert_indirect(uint8_t);
 extern size_t p_layout(uint32_t);
 
 static int failures;
@@ -69,6 +73,9 @@ Mid c_mid(Mid m) { return (Mid){m.a + 1, (uint8_t)(m.b + 1)}; }
 Odd c_odd(Odd o) { return (Odd){o.b, o.c, o.a}; }
 uint64_t c_read_big(const Big *p) { return p->a + p->b + p->c + p->d[0] + p->d[4]; }
 uint32_t c_invoke(cb_u32 cb, uint32_t x) { return cb(x) + 100; }
+uint32_t c_invoke_context(cb_context cb, const uint8_t *context, uint32_t x) {
+    return cb(context, x) + 100;
+}
 uint32_t c_invoke_nested(Nested n, uint32_t x) {
     if (n.s.a != 1 || n.s.b != 2 || n.s.c != 3 || n.t != -4 || n.arr[0] != 5 || n.arr[1] != 6 || n.arr[2] != 7) {
         return 0;
@@ -173,6 +180,13 @@ int main(void) {
     CHECK(p_invoke_in_c(add_seven, 1) == 108);
     CHECK(p_invoke_in_c(p_twice, 4) == 108);
     CHECK(p_invoke_nested_in_c(p_twice, 5) == 1010);
+    /* The context remains live on this thread for the synchronous call. */
+    const uint8_t context = 7;
+    CHECK(p_invoke_context(p_add_context, &context, 5) == 112);
+
+    /* A Pert call evaluates its callee before an argument replaces it. */
+    CHECK(p_pert_indirect(1) == 44);
+    CHECK(p_pert_indirect(0) == 35);
 
     if (failures != 0) {
         fprintf(stderr, "%d failures\n", failures);

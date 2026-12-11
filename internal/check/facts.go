@@ -9,6 +9,7 @@ import (
 	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/types"
 )
 
 // trustedIntrinsics are the operations whose privilege column in the
@@ -308,6 +309,15 @@ func (b *factBuilder) call(obj Object, unknown bool, site source.Span) {
 }
 
 func (b *factBuilder) callee(fun syntax.Expr, site source.Span) {
+	// A17, A32, P26: a callback's boundary is foreign even when the
+	// declaration and its assumptions are unavailable.
+	if f, ok := b.prog.Info.Types[fun].(*types.Func); ok && f.C {
+		b.call(nil, true, site)
+		b.set.Trusts = append(b.set.Trusts, facts.Trust{
+			Site: site, Owner: b.owner, Kind: "foreign_call", Assumptions: assumptions(nil, "", false),
+		})
+		return
+	}
 	for {
 		p, ok := fun.(*syntax.ParenExpr)
 		if !ok {

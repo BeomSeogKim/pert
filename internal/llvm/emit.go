@@ -174,9 +174,7 @@ func (e *emitter) storageType(t types.Type) string {
 	case *types.RawPtr:
 		return "ptr"
 	case *types.Func:
-		if t.C {
-			return "ptr" // A19, Y11: a C callback pointer
-		}
+		return "ptr" // T25, A19, Y11: the function type selects its call ABI.
 	case *types.Array:
 		return fmt.Sprintf("[%d x %s]", t.Len, e.storageType(t.Elem))
 	case *types.View, *types.Slice:

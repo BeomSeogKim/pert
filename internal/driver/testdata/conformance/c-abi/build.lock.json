@@ -15,6 +15,6 @@
   },
   "dependencies": {},
   "bindings": {
-    "app/harness.bindings.json": "sha256:4c6bbb1d667511728d9afa8ffd69c22eec15a2bf5a82fa367a217b441bfc30e3"
+    "app/harness.bindings.json": "sha256:9abf6dd7edbaa9c9adb6e3d7e267bdfc28048f5761f668970d5b24d658f1fa1e"
   }
 }

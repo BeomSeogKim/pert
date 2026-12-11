@@ -88,10 +88,6 @@ func (b *builder) scan(node any) {
 		if n.Kind != "int" && n.Kind != "float" && n.Kind != "bool" && n.Kind != "text" {
 			b.unsupported(n.Sp, "%s literal", n.Kind)
 		}
-	case *syntax.PathExpr:
-		if f, ok := b.info.Types[n].(*types.Func); ok && !f.C {
-			b.unsupported(n.Sp, "first-class function value")
-		}
 	case *syntax.UnaryExpr:
 		b.scan(n.X)
 	case *syntax.BinaryExpr:
@@ -113,11 +109,7 @@ func (b *builder) scan(node any) {
 			}
 		case *check.Func, *check.VariantObj, *check.TypeObj:
 		default:
-			if f, ok := b.info.Types[n.Fun].(*types.Func); ok && f.C {
-				b.scan(n.Fun) // A23: a call through a C callback pointer
-			} else {
-				b.unsupported(n.Sp, "indirect call")
-			}
+			b.scan(n.Fun) // I1: the callee is evaluated before arguments.
 		}
 		for _, arg := range n.Args {
 			b.scan(arg.X)

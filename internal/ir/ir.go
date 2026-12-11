@@ -97,10 +97,11 @@ const (
 	MakeStruct     // Args are the fields in declaration order (T15)
 	Field          // the field of Args[0] reached by the field indices Fields
 	StoreField     // Args[0] -> the field of Slot reached by Fields
-	CallIndirect   // call through the C callback pointer Args[0] with Args[1:] (A23, Y11)
+	CallIndirect   // call through function value Args[0] with Args[1:] (S26, Y11)
 	SlotAddr       // the address of Slot, a RawPtr to its type (a write place, O10)
 	FieldAddr      // the address of the field of the RawPtr Args[0] reached by Fields
 	ElemAddr       // the address of element Args[1] of the view or array pointer Args[0]: traps index_out_of_bounds at Site
+	FuncAddr       // the named function Callee as a value (T25)
 )
 
 // Op is one operation. Result is nil when the operation has no value.
@@ -109,7 +110,7 @@ type Op struct {
 	Result   *Value
 	Args     []*Value
 	Lit      string       // Const: the decoded literal in Go syntax ("42", "true", "()")
-	Callee   string       // Call: the declaration ID; Intrinsic: its name
+	Callee   string       // Call, FuncAddr: the declaration ID; Intrinsic: its name
 	TypeArgs []types.Type // Intrinsic: the B4 type arguments
 	Variant  int          // MakeVariant, VariantPayload
 	Slot     *Slot        // Load, Store, SlotView, StoreField, SlotAddr

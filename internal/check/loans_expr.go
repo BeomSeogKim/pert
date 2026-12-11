@@ -187,6 +187,8 @@ func (c *loanWalk) copyExpr(out loanSlot, e syntax.Expr, placeOnly bool) {
 func (c *loanWalk) path(e *syntax.PathExpr, out loanSlot, placeOnly bool) {
 	obj := c.object(e)
 	switch obj := obj.(type) {
+	case *Func:
+		c.temporary(out, e.Sp) // T25, Q-R: a named function value may be lent for the call.
 	case *Const:
 		c.define(out, e.Sp, nil, func(loanState) loanRefs {
 			refs := loanTypedRefs(obj.Type, loanStatic)

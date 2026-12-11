@@ -109,7 +109,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 				continue
 			}
 			lent = append(lent, nil)
-			if _, array := t.(*types.Array); array && originatesAt(fn.Result, p.Name.Name) {
+			if _, array := t.(*types.Array); array && obj.Type.Origin.Kind == types.ParamOrigin && obj.Type.Origin.Param == i {
 				// I7, T12: a by-value array parameter cannot provide the
 				// caller storage required by a returned borrow.
 				return nil, fmt.Errorf("%s: %s: unsupported returned view of an array parameter", fn.Name, p.Sp.At())
@@ -264,21 +264,6 @@ func isVariant(t types.Type) bool {
 		return t.Obj.Kind == types.EnumType
 	case *types.Option, *types.Result:
 		return true
-	default:
-		return false
-	}
-}
-
-func originatesAt(t types.Type, param string) bool {
-	switch t := t.(type) {
-	case *types.View:
-		return t.Origin.Kind == types.ParamOrigin && t.Origin.Name == param
-	case *types.Array:
-		return originatesAt(t.Elem, param)
-	case *types.Option:
-		return originatesAt(t.Elem, param)
-	case *types.Result:
-		return originatesAt(t.Ok, param) || originatesAt(t.Err, param)
 	default:
 		return false
 	}

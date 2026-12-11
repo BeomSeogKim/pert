@@ -181,16 +181,57 @@ func (e *emitter) cCall(target string, params []types.Type, resultT types.Type, 
 	}
 }
 
-// callIndirect lowers a call through a C callback pointer (A23, Y11).
+// S26, A23, Y11: the function type selects the calling convention.
 func (e *emitter) callIndirect(op *ir.Op, result string) {
 	f, ok := op.Args[0].Type.(*types.Func)
-	if !ok || !f.C {
+	if !ok {
 		e.fail("indirect call through %v", op.Args[0].Type)
+		return
+	}
+	callee, args := valueName(op.Args[0]), op.Args[1:]
+	if !f.C {
+		e.pertCall(callee, f.Result, args, result)
 		return
 	}
 	params := make([]types.Type, len(f.Params))
 	for i, p := range f.Params {
 		params[i] = p.Type
 	}
-	e.cCall(valueName(op.Args[0]), params, f.Result, op.Args[1:], result)
+	e.cCall(callee, params, f.Result, args, result)
+}
+
+// T25, A18, I17: an export's value in Pert uses the Pert convention.
+// Its C symbol still uses the C convention, including aggregate coercion.
+func (e *emitter) functionAddress(op *ir.Op, result string) {
+	fn := e.funcs[op.Callee]
+	if fn == nil || fn.Extern {
+		e.fail("unsupported function address %q", op.Callee)
+		return
+	}
+	address := symbol(fn)
+	if cABI(fn) {
+		name := "pert.adapter." + fn.Name
+		address = quoteSymbol(name)
+		if _, emitted := e.intrinsics[address]; !emitted {
+			var value *ir.Value
+			if fn.Result != nil && !unit(fn.Result) {
+				value = &ir.Value{ID: len(fn.Params), Type: fn.Result}
+			}
+			block := &ir.Block{
+				Params: fn.Params,
+				Ops:    []*ir.Op{{Kind: ir.Call, Callee: fn.Name, Args: fn.Params, Result: value}},
+				Term:   &ir.Return{Value: value},
+			}
+			adapter := &ir.Func{Name: name, Params: fn.Params, Result: fn.Result, Blocks: []*ir.Block{block}}
+			a := emitter{fn: adapter, funcs: e.funcs}
+			var code strings.Builder
+			a.function(&code)
+			if a.err != nil {
+				e.fail("adapter for %s: %v", fn.Name, a.err)
+				return
+			}
+			e.intrinsics[address] = code.String()
+		}
+	}
+	e.emitValue(result, "freeze ptr %s", address)
 }

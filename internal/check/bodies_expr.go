@@ -198,6 +198,13 @@ func (c *bodyChecker) pathExpr(e *syntax.PathExpr, want types.Type) types.Type {
 			return o.Type
 		}
 	case *Func:
+		// A12, A13: an ordinary function type cannot carry these obligations.
+		if o.Fn == nil || hasAttr(o.Fn.Attrs, "unsafe_call") {
+			return c.unsupported(e.Sp, "function value with a caller obligation")
+		}
+		if hasAttr(o.Fn.Attrs, "test") {
+			return c.unsupported(e.Sp, "function value of a test entry")
+		}
 		if o.Type != nil {
 			return o.Type
 		}
@@ -548,6 +555,9 @@ func (c *bodyChecker) common(es []syntax.Expr, want types.Type) types.Type {
 		t := c.info.Types[e]
 		if t == nil {
 			t = c.expect(e, context, "TYPE.0001")
+		}
+		if _, fn := t.(*types.Func); fn {
+			t = bodyBindingType(t, want) // C6: an explicit result type can forget the guarantee.
 		}
 		switch {
 		case common == invalid || t == bodyNever:

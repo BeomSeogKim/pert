@@ -57,6 +57,8 @@ func (e *emitter) operation(op *ir.Op) {
 		e.emitValue(result, "%s", resizeInteger(valueName(arg), integerWidth(arg.Type), integerWidth(op.Result.Type), types.IsSigned(arg.Type)))
 	case ir.Call:
 		e.call(op, result)
+	case ir.FuncAddr:
+		e.functionAddress(op, result)
 	case ir.CallIndirect:
 		e.callIndirect(op, result)
 	case ir.Intrinsic:
@@ -291,13 +293,23 @@ func (e *emitter) call(op *ir.Op, result string) {
 		e.cCall(symbol(fn), params, fn.Result, op.Args, result)
 		return
 	}
+	e.pertCall(symbol(fn), fn.Result, op.Args, result)
+}
+
+// I17: Pert calls use the same lowered argument representations for direct
+// calls and calls through a Pert function value.
+func (e *emitter) pertCall(target string, resultType types.Type, operands []*ir.Value, result string) {
 	var args []string
-	for i, arg := range op.Args {
+	for _, arg := range operands {
 		if hasValue(arg) {
-			args = append(args, e.parameterType(fn.Params[i].Type, fn)+" "+valueName(arg))
+			args = append(args, e.storageType(arg.Type)+" "+valueName(arg))
 		}
 	}
-	call := fmt.Sprintf("call %s %s(%s)", e.resultType(fn), symbol(fn), strings.Join(args, ", "))
+	ret := "void"
+	if resultType != nil && !unit(resultType) {
+		ret = e.storageType(resultType)
+	}
+	call := fmt.Sprintf("call %s %s(%s)", ret, target, strings.Join(args, ", "))
 	if result == "" {
 		e.line("%s", call)
 	} else {

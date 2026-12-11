@@ -157,6 +157,14 @@ type Func struct {
 	Result  Type
 	Noalloc bool // a required contract (C1)
 	C       bool // extern(C) fn(...)
+	Origin  ResultOrigin
+}
+
+// ResultOrigin identifies the Y10 origin by position, independently of
+// parameter spelling and of where the annotation appears in the result.
+type ResultOrigin struct {
+	Kind  OriginKind
+	Param int // zero-based when Kind is ParamOrigin
 }
 
 func (f *Func) String() string {
@@ -228,6 +236,10 @@ func (n *Named) String() string { return n.Obj.Name }
 // declaration, constructors by their parts, array lengths and origins
 // included.
 func Identical(a, b Type) bool {
+	return identical(a, b, false)
+}
+
+func identical(a, b Type, result bool) bool {
 	switch x := a.(type) {
 	case *Basic:
 		return a == b
@@ -236,25 +248,26 @@ func Identical(a, b Type) bool {
 		return ok && x.Obj == y.Obj
 	case *Array:
 		y, ok := b.(*Array)
-		return ok && x.Len == y.Len && Identical(x.Elem, y.Elem)
+		return ok && x.Len == y.Len && identical(x.Elem, y.Elem, result)
 	case *Slice:
 		y, ok := b.(*Slice)
 		return ok && Identical(x.Elem, y.Elem)
 	case *View:
 		y, ok := b.(*View)
-		return ok && x.Origin == y.Origin && Identical(x.Seq, y.Seq)
+		return ok && (result || x.Origin == y.Origin) && Identical(x.Seq, y.Seq)
 	case *Option:
 		y, ok := b.(*Option)
-		return ok && Identical(x.Elem, y.Elem)
+		return ok && identical(x.Elem, y.Elem, result)
 	case *Result:
 		y, ok := b.(*Result)
-		return ok && Identical(x.Ok, y.Ok) && Identical(x.Err, y.Err)
+		return ok && identical(x.Ok, y.Ok, result) && identical(x.Err, y.Err, result)
 	case *RawPtr:
 		y, ok := b.(*RawPtr)
 		return ok && Identical(x.Elem, y.Elem)
 	case *Func:
 		y, ok := b.(*Func)
-		if !ok || x.Noalloc != y.Noalloc || x.C != y.C || len(x.Params) != len(y.Params) || !Identical(x.Result, y.Result) {
+		if !ok || x.Noalloc != y.Noalloc || x.C != y.C || x.Origin != y.Origin ||
+			len(x.Params) != len(y.Params) || !identical(x.Result, y.Result, true) {
 			return false
 		}
 		for i := range x.Params {

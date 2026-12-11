@@ -371,15 +371,21 @@ func (c *bodyChecker) require(want, got types.Type, sp source.Span, code string)
 	if code == "TYPE.0001" {
 		wantC, wantOther := pointerConvention(want)
 		gotC, gotOther := pointerConvention(got)
+		w, wantFunc := want.(*types.Func)
+		g, gotFunc := got.(*types.Func)
 		switch {
 		case wantC && gotOther || gotC && wantOther:
 			code = "ABI.0002" // A19, A23, Y11
-		case wantOther && gotOther:
-			_, wantFunc := want.(*types.Func)
-			_, gotFunc := got.(*types.Func)
-			if wantFunc && gotFunc {
-				code = "TYPE.0021" // T25
+		case wantOther && gotOther && wantFunc && gotFunc:
+			if w.Noalloc && !g.Noalloc {
+				without := *w
+				without.Noalloc = false
+				if types.Identical(&without, g) {
+					c.unsupported(sp, "inference of a noalloc function value")
+					return false
+				}
 			}
+			code = "TYPE.0021" // T25
 		}
 	}
 	c.report(code, sp, fmt.Sprintf("expected %s, found %s", want, got))
@@ -420,12 +426,22 @@ func bodyCompatible(want, got types.Type) bool {
 	case *types.Result:
 		g, ok := got.(*types.Result)
 		return ok && bodyCompatible(w.Ok, g.Ok) && bodyCompatible(w.Err, g.Err)
+	case *types.Func:
+		if g, ok := got.(*types.Func); ok && !w.Noalloc && g.Noalloc {
+			// C6: a function value may forget its declared guarantee.
+			without := *g
+			without.Noalloc = false
+			return types.Identical(w, &without)
+		}
 	}
 	return types.Identical(want, got)
 }
 
 func bodyBindingType(got, want types.Type) types.Type {
 	if want != nil && (got == invalid || got == bodyNever) {
+		return want
+	}
+	if _, ok := want.(*types.Func); ok && bodyCompatible(want, got) {
 		return want
 	}
 	return got

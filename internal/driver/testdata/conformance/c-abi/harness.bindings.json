@@ -73,6 +73,12 @@
           "u32"
         ],
         "result": "u32"
+      },
+      {
+        "symbol": "c_invoke_context",
+        "calling_convention": "darwin-arm64",
+        "params": ["fn(u32,ptr,u32)", "ptr", "u32"],
+        "result": "u32"
       }
     ]
   }

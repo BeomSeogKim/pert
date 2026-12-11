@@ -152,6 +152,7 @@ func (c *bodyChecker) annotationLengths(t syntax.Type) {
 			c.annotationLengths(arg)
 		}
 	case *syntax.FnType:
+		checkCallbackABI(c.info, t, c.report)
 		for _, p := range t.Params {
 			c.annotationLengths(p.Type)
 		}

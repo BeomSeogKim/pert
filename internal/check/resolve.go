@@ -159,6 +159,9 @@ func (r *resolver) path(scope *Scope, path *syntax.Path) {
 		r.use(head, obj)
 		if obj.Builtin == "target" {
 			r.targetMember(segs[1:])
+		} else if obj.Builtin == "thread" && len(segs) == 2 && segs[1].Name == "join" {
+			// B3, H6: a qualified intrinsic resolves to its prelude entry.
+			r.use(segs[1], prelude.Lookup("thread::join"))
 		}
 		return
 	}

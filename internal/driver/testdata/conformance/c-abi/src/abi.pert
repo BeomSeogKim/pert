@@ -257,6 +257,57 @@ fn invoke_nested_in_c(cb: extern(C) fn(u32) -> u32, x: u32) -> u32 {
     return c_invoke_nested(Nested(s: Small(a: 1, b: 2, c: 3), t: -4, cb: cb, arr: [5, 6, 7]), x);
 }
 
+@unsafe_call("context points to a readable byte for this synchronous invocation")
+@trusted("forward the host obligation to raw_read_bytes")
+@export("p_add_context")
+fn add_context(context: RawPtr<u8>, x: u32) -> u32 {
+    return x + convert<u32>(raw_read_bytes(context, 1)[0]);
+}
+
+@unsafe_call("C calls cb synchronously on the current thread with one readable context byte; it retains neither pointer, uses no authority, and never jumps across the callback frame")
+@authority(none)
+extern(C, "c_invoke_context") fn c_invoke_context(cb: extern(C) fn(RawPtr<u8>, u32) -> u32, context: RawPtr<u8>, x: u32) -> u32;
+
+@unsafe_call("cb and its context remain valid through the synchronous call on this thread; the callback uses no authority and returns normally")
+@trusted("forward the host-supplied callback and readable context byte")
+@export("p_invoke_context")
+fn invoke_context(cb: extern(C) fn(RawPtr<u8>, u32) -> u32, context: RawPtr<u8>, x: u32) -> u32 {
+    return c_invoke_context(cb, context, x);
+}
+
+@noalloc
+fn plus_one(x: u32) -> u32 {
+    return x + 1;
+}
+
+fn choose_flag(flag: bool) -> fn(u32) -> u32 {
+    return if flag { twice } else { plus_one };
+}
+
+fn replace_callee(slot: write fn(u32) -> u32) -> u32 {
+    slot = plus_one;
+    return 10;
+}
+
+fn read_callee(cb: read fn(u32) -> u32, x: u32) -> u32 {
+    return cb(x);
+}
+
+struct FunctionField {
+    call: fn(Odd) -> Odd
+}
+
+@export("p_pert_indirect")
+fn pert_indirect(flag: u8) -> u32 {
+    var cb = choose_flag(flag != 0);
+    let first = cb(replace_callee(write cb));
+    let aggregate = FunctionField(call: odd);
+    let rotated = aggregate.call(Odd(a: 1, b: 2, c: 3));
+    let replaced = cb(20);
+    assert_eq(replaced, read_callee(plus_one, 20));
+    return first + replaced + convert<u32>(rotated.a);
+}
+
 // T17: the layout queries, compared with C's sizeof, _Alignof and offsetof.
 @export("p_layout")
 fn layout(i: u32) -> usize {

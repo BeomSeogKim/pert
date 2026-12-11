@@ -223,6 +223,7 @@ func (c *typeChecker) function(t *syntax.FnType) types.Type {
 	}
 	if t.Result != nil {
 		f.Result = c.typeOf(t.Result)
+		f.Origin = resultOrigin(t.Result, len(t.Params), func(i int) *syntax.Ident { return t.Params[i].Name })
 	}
 	return f
 }
@@ -338,8 +339,42 @@ func (c *typeChecker) signature(attrs []*syntax.Attr, params []*syntax.Param, re
 	}
 	if result != nil {
 		f.Result = c.typeOf(result)
+		f.Origin = resultOrigin(result, len(params), func(i int) *syntax.Ident { return params[i].Name })
 	}
 	return f
+}
+
+// Y9, Y10: the single annotation may appear on an enclosing aggregate.
+// Loans diagnoses missing, ambiguous or invalid origins.
+func resultOrigin(t syntax.Type, count int, param func(int) *syntax.Ident) types.ResultOrigin {
+	var from *syntax.Origin
+	switch t := t.(type) {
+	case *syntax.NamedType:
+		from = t.From
+		if from == nil {
+			for _, arg := range t.Args {
+				if origin := resultOrigin(arg, count, param); origin.Kind != types.NoOrigin {
+					return origin
+				}
+			}
+		}
+	case *syntax.ArrayType:
+		from = t.From
+		if from == nil {
+			return resultOrigin(t.Elem, count, param)
+		}
+	}
+	if from != nil {
+		if from.Static {
+			return types.ResultOrigin{Kind: types.StaticOrigin}
+		}
+		for i := 0; i < count; i++ {
+			if p := param(i); p != nil && p.Name == from.Name.Name {
+				return types.ResultOrigin{Kind: types.ParamOrigin, Param: i}
+			}
+		}
+	}
+	return types.ResultOrigin{}
 }
 
 func attr(attrs []*syntax.Attr, name string) *syntax.Attr {
