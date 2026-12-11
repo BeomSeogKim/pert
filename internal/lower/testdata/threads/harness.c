@@ -15,6 +15,7 @@ extern uint8_t leave_fixture(void);
 extern uint8_t view_fixture(void);
 extern uint8_t result_fixture(void);
 extern uint32_t joined_fixture(void);
+extern uint8_t joined_large_fixture(void);
 extern uint8_t unit_on_error_fixture(void);
 extern void owned_payload_fixture(void *allocator);
 extern void borrowed_payloads_fixture(void *allocator);
@@ -104,6 +105,7 @@ int main(int argc, char **argv) {
     assert(view_fixture() == 9);
     assert(result_fixture() == 4);
     assert(joined_fixture() == 4445);
+    assert(joined_large_fixture() == 1);
     assert(unit_on_error_fixture() == 6);
     assert(split_control(0) == 6 && split_control(1) == 7);
 

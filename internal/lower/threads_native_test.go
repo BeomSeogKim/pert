@@ -115,6 +115,10 @@ define i32 @joined_fixture() {
   %v = call i32 @"app::threads::joined_all"({} zeroinitializer)
   ret i32 %v
 }
+define zeroext i8 @joined_large_fixture() {
+  %v = call i8 @"app::threads::joined_large"({} zeroinitializer)
+  ret i8 %v
+}
 define zeroext i8 @unit_on_error_fixture() {
   %v = call i8 @"app::threads::joined_on_error"({} zeroinitializer)
   ret i8 %v

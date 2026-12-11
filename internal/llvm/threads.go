@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"pert/internal/check"
 	"pert/internal/ir"
 )
 
@@ -78,7 +79,7 @@ func (e *emitter) thread(op *ir.Op, result string) {
 		for i, arg := range op.Args[1:] {
 			if hasValue(arg) {
 				field := e.threadField(layout.typ, context, layout.params[i])
-				e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), field)
+				e.storeValue(arg.Type, valueName(arg), field)
 			}
 		}
 		flag := e.threadField(threadHeader, context, 2)
@@ -89,14 +90,14 @@ func (e *emitter) thread(op *ir.Op, result string) {
 		e.line("call void @__pert_thread_finish(ptr %s)", context)
 		if result != "" {
 			field := e.threadField(layout.typ, context, layout.result)
-			e.emitValue(result, "load %s, ptr %s", e.storageType(op.Result.Type), field)
+			e.loadValue(result, op.Result.Type, field)
 		}
 	}
 }
 
 func (e *emitter) threadTrampoline(name string, worker *ir.Func, layout threadLayout) string {
 	var out, body strings.Builder
-	trampoline := emitter{code: &body, funcs: e.funcs}
+	trampoline := emitter{code: &body, funcs: e.funcs, intrinsics: e.intrinsics}
 	e.intrinsics["@llvm.trap"] = "declare void @llvm.trap()\n"
 	fmt.Fprintf(&out, "define internal ptr %s(ptr %%context) {\nentry:\n", name)
 	out.WriteString(`  %gate.addr = getelementptr inbounds { ptr, ptr, i1 }, ptr %context, i32 0, i32 1
@@ -110,7 +111,11 @@ run:
 	for i, param := range worker.Params {
 		if hasValue(param) {
 			field := trampoline.threadField(layout.typ, "%context", layout.params[i])
-			trampoline.emitValue(valueName(param), "load %s, ptr %s", trampoline.storageType(param.Type), field)
+			if check.LargeArray(param.Type) {
+				trampoline.emitValue(valueName(param), "getelementptr inbounds %s, ptr %s, i32 0", trampoline.storageType(param.Type), field)
+			} else {
+				trampoline.loadValue(valueName(param), param.Type, field)
+			}
 		}
 	}
 	var result string
@@ -120,7 +125,7 @@ run:
 	trampoline.call(&ir.Op{Callee: worker.Name, Args: worker.Params}, result)
 	if result != "" {
 		field := trampoline.threadField(layout.typ, "%context", layout.result)
-		trampoline.line("store %s %s, ptr %s", trampoline.storageType(worker.Result), result, field)
+		trampoline.storeValue(worker.Result, result, field)
 	}
 	if trampoline.err != nil {
 		e.fail("scoped worker %s: %v", worker.Name, trampoline.err)

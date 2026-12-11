@@ -287,11 +287,11 @@ are the evidence for each item.
   function can complete normally is decided for each target of the plan: a
   path that a target constant excludes does not count on that target. The
   `?` operator propagates a `Result`.
-- **Large arrays.** An array of more than 8,192 elements (`[7u8; 70000]`,
-  a 1 MiB buffer) lives in memory and is filled in place. Element access,
-  `[..]`, iteration, `len`, `read` and `write` arguments, and `==` and `!=`
-  on array places use that storage. In these uses, a non-place operand
-  that requires a whole array value gets `TOOL.0015` (see below).
+- **Large arrays.** Arrays and array-bearing aggregates with more than
+  8,192 scalar leaves stay in memory during construction, moves, calls
+  and returns. Repeat literals fill storage in place. Element access,
+  `[..]`, iteration, `len`, `read` and `write` arguments, and array-place
+  equality use that storage.
 - **Places.** Assignment and compound assignment to a local, a field, an
   element or a projection of them. A destination of slice type, such as
   `a[..]`, is rejected with `TYPE.0028`; `fill` and element assignment are
@@ -358,9 +358,6 @@ are the evidence for each item.
 - **Language.** Known cases where the checker reports `TOOL.0015` include
   the following.
 
-  - A whole-value operation such as moving or returning an array or a
-    struct containing an array when the value has more than 8,192 scalar
-    leaves. Local array element access through storage is supported.
   - A `checked_enum` on a later enum in a declaration's array length or enum
     discriminant. The same forward lookup works in a `const` initializer.
     A lookup that matches an already known earlier variant of the enum being
@@ -370,8 +367,9 @@ are the evidence for each item.
   - A target-dependent text-view constant, or an aggregate constant
     containing a text view, including target-independent arrays, structs
     and options.
-  - A conditional with a place arm and an owned arm in a conditionally
-    evaluated position, such as the right operand of `||` in
+  - A conditional with a place arm and an owned arm whose type requires
+    cleanup in a conditionally evaluated position, such as the right
+    operand of `||` in
     `k || (if k { s } else { make_s(a) }).n > 5u8` or an arm of another
     conditional.
   - A layout query that requires an unsupported built-in nominal layout,

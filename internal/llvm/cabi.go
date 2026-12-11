@@ -96,7 +96,7 @@ func (e *emitter) toC(v string, t types.Type, pass cPass, abi string) string {
 		return e.temp("load %s, ptr %s, align 8", abi, mem)
 	case cIndirect:
 		mem := e.entryAlloca(typ)
-		e.line("store %s %s, ptr %s", typ, v, mem)
+		e.storeValue(t, v, mem)
 		return mem
 	}
 	return v
@@ -111,7 +111,12 @@ func (e *emitter) fromC(dst, v string, t types.Type, pass cPass, abi string) {
 		e.line("store %s %s, ptr %s, align 8", abi, v, mem)
 		e.emitValue(dst, "load %s, ptr %s", typ, mem)
 	case cIndirect:
-		e.emitValue(dst, "load %s, ptr %s", typ, v)
+		if check.LargeArray(t) {
+			// T16: the ABI already passed a pointer to a copy.
+			e.emitValue(dst, "getelementptr inbounds %s, ptr %s, i32 0", typ, v)
+		} else {
+			e.emitValue(dst, "load %s, ptr %s", typ, v)
+		}
 	}
 }
 
@@ -152,7 +157,13 @@ func (e *emitter) cCall(target string, params []types.Type, resultT types.Type, 
 	var list []string
 	var out string
 	if sret != "" {
-		out = e.entryAlloca(e.storageType(resultT))
+		if check.LargeArray(resultT) && result != "" {
+			out = result
+			e.valueStorage(out, resultT)
+			result = ""
+		} else {
+			out = e.entryAlloca(e.storageType(resultT))
+		}
 		list = append(list, sret+" "+out)
 	}
 	for i, arg := range args {
@@ -223,7 +234,7 @@ func (e *emitter) functionAddress(op *ir.Op, result string) {
 				Term:   &ir.Return{Value: value},
 			}
 			adapter := &ir.Func{Name: name, Params: fn.Params, Result: fn.Result, Blocks: []*ir.Block{block}}
-			a := emitter{fn: adapter, funcs: e.funcs}
+			a := emitter{fn: adapter, funcs: e.funcs, intrinsics: e.intrinsics}
 			var code strings.Builder
 			a.function(&code)
 			if a.err != nil {

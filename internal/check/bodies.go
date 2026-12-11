@@ -101,9 +101,6 @@ func (c *bodyChecker) bodyDecl(decl syntax.Decl) {
 		start := len(c.diagnostics[c.mod])
 		c.targetControl = false
 		ends := c.block(d.Body)
-		if !c.bodyUnsupportedSince(start) {
-			c.largeValues(d.Body) // T135, before S11 like every fence
-		}
 		if !ends && c.result != bodyUnit && c.result != invalid && !c.bodyUnsupportedSince(start) {
 			sp := d.Body.Sp
 			sp.Start = sp.End - 1
@@ -207,8 +204,8 @@ const MaxRepeatElements = 1 << 16
 // aggregate values makes -O2 builds grow superlinearly (T133, T135).
 const LargeElements = 1 << 13
 
-// LargeArray reports a type with more than LargeElements scalar elements
-// that holds an array: lowering keeps a value of it only in memory.
+// LargeArray reports whether t holds an array and more than LargeElements
+// scalar leaves. Variants count all payload fields in their storage (T20).
 func LargeArray(t types.Type) bool {
 	return holdsArrayType(t) && scalarElements(t) > LargeElements
 }
@@ -217,10 +214,19 @@ func holdsArrayType(t types.Type) bool {
 	switch t := t.(type) {
 	case *types.Array:
 		return true
+	case *types.Option:
+		return holdsArrayType(t.Elem)
+	case *types.Result:
+		return holdsArrayType(t.Ok) || holdsArrayType(t.Err)
 	case *types.Named:
-		if t.Obj.Kind == types.StructType {
-			for _, f := range t.Obj.Fields {
-				if holdsArrayType(f.Type) {
+		for _, f := range t.Obj.Fields {
+			if holdsArrayType(f.Type) {
+				return true
+			}
+		}
+		for _, v := range t.Obj.Variants {
+			for _, p := range v.Payloads {
+				if holdsArrayType(p) {
 					return true
 				}
 			}
@@ -232,24 +238,39 @@ func holdsArrayType(t types.Type) bool {
 // scalarElements counts a type's scalar leaves, saturating above
 // LargeElements.
 func scalarElements(t types.Type) uint64 {
+	const limit = LargeElements + 1
 	switch t := t.(type) {
 	case *types.Array:
 		n := scalarElements(t.Elem)
-		if t.Len != 0 && n > (LargeElements+1)/t.Len+1 {
-			return LargeElements + 1
+		if n != 0 && t.Len > limit/n {
+			return limit
 		}
 		return n * t.Len
+	case *types.Option:
+		return min(limit, 1+scalarElements(t.Elem))
+	case *types.Result:
+		return min(limit, 1+scalarElements(t.Ok)+scalarElements(t.Err))
 	case *types.Named:
 		if t.Obj.Kind == types.StructType {
 			var n uint64
 			for _, f := range t.Obj.Fields {
 				n += scalarElements(f.Type)
-				if n > LargeElements {
-					return n
+				if n >= limit {
+					return limit
 				}
 			}
 			return n
 		}
+		n := uint64(1)
+		for _, v := range t.Obj.Variants {
+			for _, p := range v.Payloads {
+				n += scalarElements(p)
+				if n >= limit {
+					return limit
+				}
+			}
+		}
+		return n
 	}
 	return 1
 }

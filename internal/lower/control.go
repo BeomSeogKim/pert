@@ -33,6 +33,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 			if b.live() && s.Name.Name != "_" {
 				b.bindings[b.info.Defs[s.Name]] = binding{slot: slot}
 			}
+			b.cleanups(check.FullExpression{Node: s}) // O37
 			return
 		}
 		v := b.expr(s.Value)

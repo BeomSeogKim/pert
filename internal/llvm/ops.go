@@ -72,7 +72,7 @@ func (e *emitter) operation(op *ir.Op) {
 		arg := op.Args[0]
 		tag := valueName(arg)
 		if !fieldlessVariant(arg.Type) {
-			tag = e.temp("extractvalue %s %s, 0", e.storageType(arg.Type), tag)
+			tag = e.project("", arg.Type, tag, types.Typ[types.U8], 0)
 		}
 		e.emitValue(result, "zext i8 %s to i64", tag)
 	case ir.VariantPayload:
@@ -82,18 +82,18 @@ func (e *emitter) operation(op *ir.Op) {
 			if len(op.Fields) > 0 {
 				position = op.Fields[0]
 			}
-			e.emitValue(result, "extractvalue %s %s, %d", e.storageType(arg.Type), valueName(arg), payloadField(arg.Type, op.Variant, position))
+			e.project(result, arg.Type, valueName(arg), op.Result.Type, payloadField(arg.Type, op.Variant, position))
 		}
 	case ir.MakeArray:
 		e.makeArray(op, result, typ)
 	case ir.Load:
 		if result != "" {
-			e.emitValue(result, "load %s, ptr %s", typ, slotName(op.Slot))
+			e.loadValue(result, op.Result.Type, slotName(op.Slot))
 		}
 	case ir.Store:
 		arg := op.Args[0]
 		if hasValue(arg) {
-			e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), slotName(op.Slot))
+			e.storeValue(arg.Type, valueName(arg), slotName(op.Slot))
 		}
 	case ir.SlotView:
 		e.slotView(op, result)
@@ -106,7 +106,7 @@ func (e *emitter) operation(op *ir.Op) {
 	case ir.Field:
 		if result != "" {
 			arg := op.Args[0]
-			e.emitValue(result, "extractvalue %s %s, %s", e.storageType(arg.Type), valueName(arg), fieldIndices(op.Fields))
+			e.project(result, arg.Type, valueName(arg), op.Result.Type, op.Fields...)
 		}
 	case ir.StoreField:
 		e.storeField(op)
@@ -122,11 +122,11 @@ func (e *emitter) operation(op *ir.Op) {
 		e.thread(op, result)
 	case ir.LoadAddr:
 		if result != "" {
-			e.emitValue(result, "load %s, ptr %s", typ, valueName(op.Args[0]))
+			e.loadValue(result, op.Result.Type, valueName(op.Args[0]))
 		}
 	case ir.StoreAddr:
 		if arg := op.Args[1]; hasValue(arg) {
-			e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), valueName(op.Args[0]))
+			e.storeValue(arg.Type, valueName(arg), valueName(op.Args[0]))
 		}
 	default:
 		e.fail("unsupported LLVM operation %d", op.Kind)
@@ -319,14 +319,25 @@ func (e *emitter) call(op *ir.Op, result string) {
 // calls and calls through a Pert function value.
 func (e *emitter) pertCall(target string, resultType types.Type, operands []*ir.Value, result string) {
 	var args []string
+	ret := "void"
+	if check.LargeArray(resultType) {
+		out := result
+		if out == "" {
+			out = e.entryAlloca(e.storageType(resultType))
+		} else {
+			e.valueStorage(out, resultType)
+		}
+		args = append(args, e.largeResult(resultType)+" "+out)
+		result = ""
+	} else if resultType != nil && !unit(resultType) && resultType != types.Typ[types.Never] { // T24
+		ret = e.storageType(resultType)
+	}
 	for _, arg := range operands {
 		if hasValue(arg) {
-			args = append(args, e.storageType(arg.Type)+" "+valueName(arg))
+			// O8: a value argument is already a snapshot. The callee
+			// copies it into its own slot if it needs an addressable place.
+			args = append(args, e.valueType(arg.Type)+" "+valueName(arg))
 		}
-	}
-	ret := "void"
-	if resultType != nil && !unit(resultType) && resultType != types.Typ[types.Never] { // T24
-		ret = e.storageType(resultType)
 	}
 	call := fmt.Sprintf("call %s %s(%s)", ret, target, strings.Join(args, ", "))
 	if result == "" {
@@ -368,6 +379,18 @@ func fieldlessVariant(t types.Type) bool {
 
 func (e *emitter) makeVariant(op *ir.Op, result, typ string) {
 	tag := strconv.Itoa(op.Variant)
+	if check.LargeArray(op.Result.Type) {
+		t := op.Result.Type
+		e.valueStorage(result, t)
+		e.line("store i8 %s, ptr %s", tag, e.memberAddress(t, result, []int{0}))
+		for i, arg := range op.Args {
+			if hasValue(arg) {
+				dst := e.memberAddress(t, result, []int{payloadField(t, op.Variant, i)})
+				e.storeValue(arg.Type, valueName(arg), dst)
+			}
+		}
+		return
+	}
 	if fieldlessVariant(op.Result.Type) {
 		e.emitValue(result, "freeze i8 %s", tag)
 		return
@@ -396,6 +419,16 @@ func fieldIndices(fields []int) string {
 
 // T15: insert each field with a value; a unit field has none.
 func (e *emitter) makeAggregate(op *ir.Op, result, typ string) {
+	if check.LargeArray(op.Result.Type) {
+		e.valueStorage(result, op.Result.Type)
+		for i, arg := range op.Args {
+			if hasValue(arg) {
+				dst := e.memberAddress(op.Result.Type, result, []int{i})
+				e.storeValue(arg.Type, valueName(arg), dst)
+			}
+		}
+		return
+	}
 	aggregate := "undef"
 	var last int
 	for i, arg := range op.Args {
@@ -425,15 +458,15 @@ func (e *emitter) storeField(op *ir.Op) {
 	if !hasValue(arg) {
 		return
 	}
-	indices := make([]string, len(op.Fields))
-	for i, f := range op.Fields {
-		indices[i] = ", i32 " + strconv.Itoa(f)
-	}
-	ptr := e.temp("getelementptr inbounds %s, ptr %s, i32 0%s", e.storageType(op.Slot.Type), slotName(op.Slot), strings.Join(indices, ""))
-	e.line("store %s %s, ptr %s", e.storageType(arg.Type), valueName(arg), ptr)
+	ptr := e.memberAddress(op.Slot.Type, slotName(op.Slot), op.Fields)
+	e.storeValue(arg.Type, valueName(arg), ptr)
 }
 
 func (e *emitter) makeArray(op *ir.Op, result, typ string) {
+	if check.LargeArray(op.Result.Type) {
+		e.makeAggregate(op, result, typ)
+		return
+	}
 	if len(op.Args) == 0 || !hasValue(op.Args[0]) {
 		e.emitValue(result, "freeze %s zeroinitializer", typ)
 		return
@@ -535,7 +568,7 @@ func (e *emitter) viewIndex(op *ir.Op, result, typ string) {
 	if result != "" {
 		data := e.temp("extractvalue %s %s, 0", viewType, view)
 		ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 %s", typ, data, index)
-		e.emitValue(result, "load %s, ptr %s", typ, ptr)
+		e.loadValue(result, op.Result.Type, ptr)
 	}
 }
 

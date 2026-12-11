@@ -275,3 +275,21 @@ fn joined_payloads(t: read Threads, a: read Allocator) {
 		Err(error) => { match move(error) { PayloadError::Bytes(b) => { assert(b.bytes[0] == 76); } } },
 	}
 }
+
+// H2, H5, O8: the worker receives a whole value and publishes a
+// large Result to the joining parent.
+fn large_worker(data: [u8; 70000]) -> Result<[u8; 70000], u8> {
+    assert(data[0usize] == 13u8 && data[69999usize] == 17u8);
+    return Ok(move(data));
+}
+fn join_large(t: read Threads) -> Result<u8, u8> {
+    var data = [13u8; 70000];
+    data[69999usize] = 17u8;
+    thread::spawn(t, large_worker(move(data))) as task {
+        let returned = thread::join(move(task))?;
+        return Ok(if returned[0usize] == 13u8 && returned[69999usize] == 17u8 { 1u8 } else { 2u8 });
+    } else (_) { return Err(3u8); }
+}
+fn joined_large(t: read Threads) -> u8 {
+    return match join_large(t) { Ok(n) | Err(n) => n };
+}

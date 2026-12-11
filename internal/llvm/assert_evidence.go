@@ -145,7 +145,6 @@ func boundedAssertName(name string) string {
 
 func (e *emitter) assertFields(out string, t types.Type, v, open, close string, count uint64, depth int, field func(int) (types.Type, string, int)) string {
 	out = e.assertText(out, open)
-	layout := e.storageType(t)
 	for i := 0; i < int(min(count, assertPartsLimit)); i++ {
 		if i != 0 {
 			out = e.assertText(out, ", ")
@@ -156,7 +155,7 @@ func (e *emitter) assertFields(out string, t types.Type, v, open, close string, 
 		}
 		member := ""
 		if depth > 1 && !unit(typ) {
-			member = e.temp("extractvalue %s %s, %d", layout, v, index)
+			member = e.project("", t, v, typ, index)
 		}
 		out = e.assertValue(out, typ, member, depth-1)
 	}
@@ -173,7 +172,7 @@ func (e *emitter) assertVariant(out string, t types.Type, v, name string, varian
 	}
 	tag := v
 	if !fieldlessVariant(t) {
-		tag = e.temp("extractvalue %s %s, 0", e.storageType(t), v)
+		tag = e.project("", t, v, types.Typ[types.U8], 0)
 	}
 	if len(variants) > assertPartsLimit {
 		out = e.assertText(out, name+"#")

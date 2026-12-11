@@ -22,22 +22,22 @@ func (e *emitter) release(t types.Type, value string) {
 	case *types.Array:
 		e.releaseArray(t, typ, value)
 	case *types.Option:
-		e.releaseVariant(t, typ, value, [][]types.Type{nil, {t.Elem}})
+		e.releaseVariant(t, value, [][]types.Type{nil, {t.Elem}})
 	case *types.Result:
-		e.releaseVariant(t, typ, value, [][]types.Type{{t.Ok}, {t.Err}})
+		e.releaseVariant(t, value, [][]types.Type{{t.Ok}, {t.Err}})
 	case *types.Named:
 		if t.Obj.Kind == types.EnumType {
 			payloads := make([][]types.Type, len(t.Obj.Variants))
 			for _, v := range t.Obj.Variants {
 				payloads[v.Index] = v.Payloads
 			}
-			e.releaseVariant(t, typ, value, payloads)
+			e.releaseVariant(t, value, payloads)
 			return
 		}
 		for i := len(t.Obj.Fields) - 1; i >= 0; i-- {
 			field := t.Obj.Fields[i].Type
 			if check.HasCleanup(field) {
-				member := e.temp("extractvalue %s %s, %d", typ, value, i)
+				member := e.project("", t, value, field, i)
 				e.release(field, member)
 			}
 		}
@@ -59,8 +59,11 @@ func (e *emitter) releaseBuffer(value string) {
 }
 
 func (e *emitter) releaseArray(array *types.Array, typ, value string) {
-	storage := e.entryAlloca(typ)
-	e.line("store %s %s, ptr %s", typ, value, storage)
+	storage := value
+	if !check.LargeArray(array) {
+		storage = e.entryAlloca(typ)
+		e.storeValue(array, value, storage)
+	}
 	enter := e.label
 	body, next, done := e.freshLabel("release_element"), e.freshLabel("release_next"), e.freshLabel("released")
 	index := "%" + next + ".index"
@@ -69,7 +72,10 @@ func (e *emitter) releaseArray(array *types.Array, typ, value string) {
 	remaining := e.temp("phi i64 [ %d, %%%s ], [ %s, %%%s ]", array.Len, enter, index, next)
 	e.emitValue(index, "sub i64 %s, 1", remaining)
 	ptr := e.temp("getelementptr inbounds %s, ptr %s, i64 0, i64 %s", typ, storage, index)
-	elem := e.temp("load %s, ptr %s", e.storageType(array.Elem), ptr)
+	elem := ptr
+	if !check.LargeArray(array.Elem) {
+		elem = e.temp("load %s, ptr %s", e.storageType(array.Elem), ptr)
+	}
 	e.release(array.Elem, elem)
 	e.line("br label %%%s", next)
 	e.start(next)
@@ -78,10 +84,10 @@ func (e *emitter) releaseArray(array *types.Array, typ, value string) {
 	e.start(done)
 }
 
-func (e *emitter) releaseVariant(t types.Type, typ, value string, payloads [][]types.Type) {
+func (e *emitter) releaseVariant(t types.Type, value string, payloads [][]types.Type) {
 	done := e.freshLabel("released")
 	labels := make([]string, len(payloads))
-	tag := e.temp("extractvalue %s %s, 0", typ, value)
+	tag := e.project("", t, value, types.Typ[types.U8], 0)
 	e.line("switch i8 %s, label %%%s [", tag, done)
 	for i, p := range payloads {
 		if slices.ContainsFunc(p, check.HasCleanup) {
@@ -97,7 +103,7 @@ func (e *emitter) releaseVariant(t types.Type, typ, value string, payloads [][]t
 		e.start(label)
 		for j, member := range slices.Backward(payloads[i]) {
 			if check.HasCleanup(member) {
-				payload := e.temp("extractvalue %s %s, %d", typ, value, payloadField(t, i, j))
+				payload := e.project("", t, value, member, payloadField(t, i, j))
 				e.release(member, payload)
 			}
 		}

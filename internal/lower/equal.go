@@ -1,6 +1,7 @@
 package lower
 
 import (
+	"pert/internal/check"
 	"pert/internal/ir"
 	"pert/internal/source"
 	"pert/internal/types"
@@ -15,12 +16,12 @@ func (b *builder) equal(x, y *ir.Value, site source.Span) *ir.Value {
 	}
 	switch t := x.Type.(type) {
 	case *types.Array:
-		if scalarComparison(t.Elem) && t.Len > 0 {
-			// K8: the elements of two arrays of scalars compare as views.
+		if t.Len > 0 && (scalarComparison(t.Elem) || check.LargeArray(t)) {
+			// E27, K8: compare elements of the two arrays through views.
 			view := &types.View{Seq: &types.Slice{Elem: t.Elem}}
 			vx := b.emit(ir.Op{Kind: ir.SlotView, Slot: b.slot("", x, site)}, view, site)
 			vy := b.emit(ir.Op{Kind: ir.SlotView, Slot: b.slot("", y, site)}, view, site)
-			return b.emit(ir.Op{Kind: ir.Intrinsic, Callee: "equal_elements", Args: []*ir.Value{vx, vy}}, boolean, site)
+			return b.equalElements([]*ir.Value{vx, vy}, site)
 		}
 		return b.fieldsEqual(x, y, int(t.Len), func(int) types.Type { return t.Elem }, site)
 	case *types.Named:

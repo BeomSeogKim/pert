@@ -274,7 +274,7 @@ var binaryOps = map[string]ir.OpKind{
 // I1, I2: the left operand is evaluated before the right operand, and a
 // short-circuit operator passes the left value straight to the join.
 func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
-	if (e.Op == "==" || e.Op == "!=") && check.LargeArray(b.info.Types[e.X]) {
+	if a, ok := b.info.Types[e.X].(*types.Array); ok && check.LargeArray(a) && (e.Op == "==" || e.Op == "!=") {
 		// E26, E27, K8 (T162): a large array stays in storage; its
 		// elements compare through views of the two places, in order.
 		vx := b.sequence(e.X, e.Sp, true, nil)
@@ -369,6 +369,13 @@ func scalarComparison(t types.Type) bool {
 // I1, I2, T9: listed elements evaluate left to right; a repeated element
 // evaluates once, including for an empty result.
 func (b *builder) array(e *syntax.ArrayExpr, t types.Type) *ir.Value {
+	if e.Repeat != nil && check.LargeArray(t) {
+		slot := b.largeRepeat(e, nil)
+		if !b.live() {
+			return nil
+		}
+		return b.emit(ir.Op{Kind: ir.Load, Slot: slot}, t, e.Sp)
+	}
 	var elems []*ir.Value
 	for _, el := range e.Elems {
 		elems = append(elems, b.expr(el))
@@ -432,7 +439,7 @@ func (b *builder) sequence(e syntax.Expr, site source.Span, fromPlace bool, view
 		slot = b.constSlot(k) // B1: a constant array is traversed in place
 	}
 	if slot == nil {
-		if fromPlace {
+		if fromPlace && b.cellPlace(e) {
 			ptr := b.placeAddr(e, site)
 			if !b.live() {
 				return nil
@@ -555,12 +562,6 @@ func (b *builder) intrinsic(name string, args []*syntax.Arg, ts []types.Type, t 
 		return nil
 	}
 	switch name {
-	case "len":
-		if array, ok := b.info.Types[args[0].X].(*types.Array); ok && check.LargeArray(array) {
-			// B2, T135: a large array place is measured by its type; the
-			// place is read through storage, never loaded whole.
-			return b.constant(size, strconv.FormatUint(array.Len, 10), site)
-		}
 	case "assert_eq":
 		if vals[0].Type == unit {
 			return b.constant(unit, "()", site) // E25: () == () is true
@@ -760,7 +761,7 @@ func (b *builder) lentArguments(args []*syntax.Arg, f *types.Func) []*ir.Value {
 	for i, a := range args {
 		if !lentRead(f, i) {
 			vals = append(vals, b.arguments(args[i:i+1], false, nil)...)
-		} else if b.storagePlace(a.X) || conditionalArms(a.X) != nil {
+		} else if b.cellPlace(a.X) {
 			vals = append(vals, b.addrOf(a.X, a.Sp)) // O36, I7, B-14 (T145)
 		} else {
 			v := b.expr(a.X)

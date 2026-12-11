@@ -95,7 +95,7 @@ type emitter struct {
 	labels           int
 	aggregates       map[*types.TypeName]bool // nominal aggregates whose layout is being printed
 	allocas          strings.Builder          // C ABI temporaries, at the top of the entry block
-	sret             string                   // the sret parameter of a C ABI function, or ""
+	sret             string                   // the sret parameter of an indirect return, or ""
 	err              error
 }
 
@@ -312,7 +312,7 @@ func (e *emitter) resultType(fn *ir.Func) string {
 		typ, _ := e.cResult(fn.Result)
 		return typ
 	}
-	if fn.Result == nil || unit(fn.Result) || fn.Result == types.Typ[types.Never] {
+	if fn.Result == nil || unit(fn.Result) || fn.Result == types.Typ[types.Never] || check.LargeArray(fn.Result) {
 		return "void" // T24: a never function returns no value
 	}
 	return e.storageType(fn.Result)
@@ -322,7 +322,7 @@ func (e *emitter) parameterType(t types.Type, fn *ir.Func) string {
 	if cABI(fn) {
 		return e.cParam(t)
 	}
-	return e.storageType(t)
+	return e.valueType(t)
 }
 
 func symbol(fn *ir.Func) string {
@@ -352,14 +352,18 @@ func (e *emitter) function(out *strings.Builder) {
 	var params []string
 	var prologue strings.Builder
 	e.code = &prologue
+	var sret string
 	if cABI(fn) {
-		if _, sret := e.cResult(fn.Result); sret != "" {
-			e.sret = "%sret"
-			if !fn.Extern {
-				sret += " " + e.sret
-			}
-			params = append(params, sret)
+		_, sret = e.cResult(fn.Result)
+	} else if check.LargeArray(fn.Result) {
+		sret = e.largeResult(fn.Result)
+	}
+	if sret != "" {
+		e.sret = "%sret"
+		if !fn.Extern {
+			sret += " " + e.sret
 		}
+		params = append(params, sret)
 	}
 	for _, param := range fn.Params {
 		if !hasValue(param) {
@@ -452,7 +456,7 @@ func (e *emitter) phis(out *strings.Builder, b *ir.Block) {
 		if !hasValue(p) {
 			continue
 		}
-		typ := e.storageType(p.Type)
+		typ := e.valueType(p.Type)
 		var incoming []string
 		for _, edge := range e.incoming[b] {
 			incoming = append(incoming, fmt.Sprintf("[ %s, %%%s ]", valueName(edge.args[i]), edge.from))
@@ -501,6 +505,9 @@ func (e *emitter) terminator(term ir.Term) {
 		switch {
 		case !hasValue(t.Value):
 			e.line("ret void")
+		case e.sret != "":
+			e.storeValue(t.Value.Type, valueName(t.Value), e.sret)
+			e.line("ret void")
 		case !cABI(e.fn):
 			e.line("ret %s %s", e.storageType(t.Value.Type), valueName(t.Value))
 		default:
@@ -509,9 +516,6 @@ func (e *emitter) terminator(term ir.Term) {
 			switch pass {
 			case cDirect:
 				e.line("ret %s %s", e.storageType(typ), valueName(t.Value))
-			case cIndirect:
-				e.line("store %s %s, ptr %s", e.storageType(typ), valueName(t.Value), e.sret)
-				e.line("ret void")
 			default:
 				e.line("ret %s %s", abi, e.toC(valueName(t.Value), typ, pass, abi))
 			}
