@@ -3,7 +3,6 @@ package check
 import (
 	"fmt"
 
-	"pert/internal/lit"
 	"pert/internal/source"
 	"pert/internal/syntax"
 	"pert/internal/types"
@@ -114,17 +113,7 @@ func (c *bodyChecker) pattern(p *bodyPatterns, pats []syntax.Pattern, last bool)
 		t := c.literal(pat.Lit, p.subject, pat.Neg, pat.Sp)
 		c.info.Types[pat.Lit] = t
 		if t != invalid && c.require(p.subject, t, pat.Sp, "TYPE.0001") {
-			key = pat.Lit.Text
-			switch pat.Lit.Kind {
-			case "int":
-				n, _ := lit.Int(key)
-				if pat.Neg {
-					n.Neg(n)
-				}
-				key = n.String()
-			case "char":
-				key = fmt.Sprintf("'%d", lit.Char(key))
-			}
+			key = matchLiteralKey(pat.Lit, pat.Neg)
 		}
 	case *syntax.UnitPat:
 		// Y24, S16: `()` matches the one unit value.

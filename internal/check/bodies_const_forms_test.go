@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -154,5 +155,31 @@ func TestRequiredConstFloat(t *testing.T) {
 				t.Errorf("got %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// G10, G30, R09-delta note: a condition with a layout query, directly or
+// through a constant it names, depends on the target, so the
+// target-neutral Bodies establishes no value for it; a target-independent
+// constant condition is established.
+func TestConstantBoolsTargetDependent(t *testing.T) {
+	src := "const W: bool = sizeof(u64) == 8usize;\nconst D: bool = true;\n" +
+		"fn a() -> u8 { if sizeof(usize) == 8usize { return 1u8; } return 2u8; }\n" +
+		"fn b() -> u8 { if W { return 1u8; } return 2u8; }\n" +
+		"fn c() -> u8 { if D { return 1u8; } return 2u8; }\n"
+	prog := program(t, map[string]string{"app::a": src})
+	Collect(prog)
+	Resolve(prog)
+	DeclTypes(prog)
+	if ds := Bodies(prog, 64); len(ds) != 0 {
+		t.Fatalf("bodies: %v", ds)
+	}
+	var got []string
+	for e, v := range prog.Info.ConstantBools {
+		sp := bodySpan(e)
+		got = append(got, fmt.Sprintf("%s=%t", prog.Packages[0].Modules[0].Src.Bytes[sp.Start:sp.End], v))
+	}
+	if len(got) != 1 || got[0] != "D=true" {
+		t.Errorf("established %v, want only D=true", got)
 	}
 }

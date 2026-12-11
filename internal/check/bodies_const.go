@@ -351,13 +351,22 @@ func constantBuiltin(name string) bool {
 // not searched further, and a named constant is checked at its own
 // declaration.
 func (c *typeChecker) reportConstForms(e syntax.Expr, message string) {
-	var walk func(e syntax.Expr)
-	walk = func(e syntax.Expr) {
-		if e == nil {
-			return
-		}
+	walkConstExpr(e, func(e syntax.Expr) bool {
 		if c.outsideForm(e) {
 			c.report("CONST.0002", bodySpan(e), message)
+			return false
+		}
+		return true
+	})
+}
+
+// walkConstExpr visits e and every operand and arm in it, also one that
+// I2 skips, in source order; it does not descend below a node for which
+// visit returns false.
+func walkConstExpr(e syntax.Expr, visit func(syntax.Expr) bool) {
+	var walk func(e syntax.Expr)
+	walk = func(e syntax.Expr) {
+		if e == nil || !visit(e) {
 			return
 		}
 		switch e := e.(type) {
@@ -410,6 +419,26 @@ func (c *typeChecker) reportConstForms(e syntax.Expr, message string) {
 	walk(e)
 }
 
+// layoutDependent reports whether e contains a layout query, directly or
+// through a constant it names: G10 makes such an expression depend on the
+// target, so the target-neutral Bodies does not establish its value.
+func (c *typeChecker) layoutDependent(e syntax.Expr, seen map[*Const]bool) bool {
+	found := false
+	walkConstExpr(e, func(x syntax.Expr) bool {
+		switch x := x.(type) {
+		case *syntax.LayoutExpr:
+			found = true
+		case *syntax.PathExpr:
+			if k, ok := c.info.Uses[x.Path.Segs[len(x.Path.Segs)-1]].(*Const); ok && !seen[k] {
+				seen[k] = true
+				found = found || c.layoutDependent(k.Decl.Value, seen)
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 // ownConstFailure reports whether an invalid evaluation (CONST.0003) is
 // at an operation inside e. Q32, D6: one inside a constant that e names is
 // reported once, by that constant, and its dependents stay silent.
@@ -450,8 +479,8 @@ func (c *bodyChecker) constantBool(e syntax.Expr) (value, known bool) {
 	if value, known := knownBool(c.info, e); known {
 		return value, true
 	}
-	if c.info.Types[e] != bodyBool {
-		return false, false
+	if c.info.Types[e] != bodyBool || c.layoutDependent(e, make(map[*Const]bool)) {
+		return false, false // G10: a target-dependent value is the target's
 	}
 	v, fail := c.evalLength(e, bodyBool, make(map[*Const]bool))
 	return v.boolean, fail == nil && v.typ == bodyBool

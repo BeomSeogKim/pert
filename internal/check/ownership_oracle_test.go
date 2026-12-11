@@ -217,6 +217,7 @@ func oracleMatrix() []oracleRow {
 	rows = append(rows, oracleComparisonRows()...)
 	rows = append(rows, oracleIterationRows()...)
 	rows = append(rows, oracleProjectedIterationRows()...)
+	rows = append(rows, oraclePatternValueRows()...)
 	rows = append(rows, oracleCarrierRows()...)
 	return append(rows, oracleLifetimeRows()...)
 }
@@ -407,6 +408,70 @@ struct Grid { r: Row, m: [[u8; 2]; 2] }
 			}
 		}
 	}
+	return rows
+}
+
+// S16, Y24, G30, R09-delta: a literal pattern matches its subject by
+// value, so equal values written differently select the same arm. The
+// selected arm moves p (OWN.0002 at the later read); a pattern of another
+// value leaves the arm unselected and p usable (accept).
+func oraclePatternValueRows() []oracleRow {
+	const helpers = "struct P { x: u8 } fn sink(p: P) { _ = p.x; } fn see(p: read P) { _ = p.x; } fn eat(b: Buffer) { drop(move(b)); } "
+	type spelling struct{ name, subject, pattern, other string }
+	var cases []spelling
+	for _, c := range []spelling{
+		{"escape-u", "'a'", "'\\u{61}'", "'b'"},
+		{"u-escape", "'\\u{61}'", "'a'", "'\\u{62}'"},
+		{"non-ascii", "'é'", "'\\u{e9}'", "'e'"},
+		{"quote", "'\\''", "'\\u{27}'", "'\\\"'"},
+		{"newline", "'\\n'", "'\\u{a}'", "'\\r'"},
+		{"backslash", "'\\\\'", "'\\u{5c}'", "'/'"},
+		{"nul", "'\\0'", "'\\u{0}'", "'0'"},
+	} {
+		c.name = "char/" + c.name
+		cases = append(cases, c)
+	}
+	for _, t := range []string{"u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize"} {
+		cases = append(cases,
+			spelling{"int/" + t + "/hex", "10" + t, "0xa", "0xb"},
+			spelling{"int/" + t + "/binary", "0b1010" + t, "10", "0b1011"},
+			spelling{"int/" + t + "/octal", "0o12" + t, "1_0", "0o13"},
+			spelling{"int/" + t + "/suffix", "1_0" + t, "10" + t, "11" + t},
+		)
+		if t[0] == 'i' {
+			cases = append(cases, spelling{"int/" + t + "/negative", "-10" + t, "-0xa", "-0xb"})
+		}
+	}
+	cases = append(cases,
+		spelling{"bool/grouped", "(true)", "true", "false"},
+		spelling{"bool/negated", "!false", "true", "false"},
+	)
+	var rows []oracleRow
+	for _, c := range cases {
+		for _, tc := range []struct {
+			name, pattern string
+			errors        []string
+		}{
+			{"same-value", c.pattern, []string{"OWN.0002"}},
+			{"other-value", c.other, nil},
+		} {
+			rows = append(rows, oracleRow{
+				name: "pattern-value/" + c.name + "/" + tc.name, carrier: "binding", operand: "match", edge: "fall-through",
+				live: "ownership", arm: "constant-pruned", rules: "S16,Y24,G30,O4", errors: tc.errors,
+				source: helpers + fmt.Sprintf("fn f() { let p = P(x: 1u8); match %s { %s => { sink(move(p)); }, _ => {} } see(p); }", c.subject, tc.pattern),
+			})
+		}
+	}
+	// R09-delta m02, m05: a Buffer moved in the arm that runs, and a write
+	// in it under a live view.
+	rows = append(rows,
+		oracleRow{name: "pattern-value/char/buffer-move", carrier: "binding", operand: "match", edge: "fall-through",
+			live: "ownership", arm: "constant-pruned", rules: "S16,Y24,G30,O4", errors: []string{"OWN.0002"},
+			source: helpers + "fn f(b: Buffer) -> usize { match 'a' { '\\u{61}' => { eat(move(b)); }, _ => {} } return len(b.bytes); }"},
+		oracleRow{name: "pattern-value/char/write-under-view", carrier: "element", operand: "match", edge: "fall-through",
+			live: "shared-view", arm: "constant-pruned", rules: "S16,Y24,G30,O21", errors: []string{"LOAN.0001"},
+			source: "fn f() -> u8 { var a = [1u8, 2u8]; let v = a[..]; match 'a' { '\\u{61}' => { a[0usize] = 9u8; }, _ => {} } return v[0usize]; }"},
+	)
 	return rows
 }
 

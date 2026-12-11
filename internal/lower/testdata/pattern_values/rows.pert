@@ -1,0 +1,18 @@
+// S16, Y24, G30, C3: a literal pattern matches its subject by value; the
+// arm whose pattern has the subject's value runs, however either is
+// written (R09-delta h1-h5, i6).
+@export("p_h1") fn h1() -> u8 { match 'a' { '\u{61}' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_h2") fn h2() -> u8 { match '\u{61}' { 'a' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_h3") fn h3() -> u8 { match 'é' { '\u{e9}' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_h4") fn h4() -> u8 {
+	var n = 0u8;
+	match 'a' { '\u{61}' => { n = 1u8; }, _ => { n = 2u8; } }
+	return n;
+}
+@export("p_h5") fn h5() -> u8 { return match 'a' { '\u{61}' => 1u8, _ => 2u8 }; }
+@export("p_i6") fn i6() -> u8 { match '\'' { '\u{27}' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_nl") fn nl() -> u8 { match '\n' { '\u{a}' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_hex") fn hex() -> u8 { match 10u8 { 0xa => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_neg") fn neg() -> u8 { match -10i16 { -0xa => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_later") fn later() -> u8 { match 'b' { 'a' => { return 3u8; }, '\u{62}' => { return 1u8; }, _ => { return 2u8; } } }
+@export("p_bool") fn boolean() -> u8 { match !false { true => { return 1u8; }, false => { return 2u8; } } }

@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -184,8 +185,13 @@ func matchIntegerKey(e syntax.Expr) string {
 	return ""
 }
 
+// matchLiteralKey is the one key of a literal pattern or subject, by its
+// value (S16, Y24): an integer's value whatever its base, separators and
+// suffix; a char's scalar value whatever its escape; a Boolean's value.
+// Selection (matchKey, matchShadowed, ArmUnselected) and coverage share it.
 func matchLiteralKey(l *syntax.Lit, neg bool) string {
-	if l.Kind == "int" {
+	switch l.Kind {
+	case "int":
 		n, _ := lit.Int(l.Text)
 		if n == nil {
 			return ""
@@ -194,8 +200,12 @@ func matchLiteralKey(l *syntax.Lit, neg bool) string {
 			n.Neg(n)
 		}
 		return n.String()
+	case "char":
+		return fmt.Sprintf("'%d", lit.Char(l.Text))
+	case "bool":
+		return strconv.FormatBool(l.Text == "true")
 	}
-	return l.Text
+	return ""
 }
 
 func matchPatternKey(p syntax.Pattern, key string) bool {
