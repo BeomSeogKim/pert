@@ -1,0 +1,27 @@
+// G30, G31, S11, S16, Y24: named and computed constant subjects select by
+// value, and a constant if completes only through its selected branch.
+enum K { A, B }
+const N: u8 = 10;
+const M: u16 = convert<u16>(N) + 1u16;
+const C: char = 'a';
+const V: K = K::B;
+const D: bool = true;
+
+@export("p_int") fn by_int() -> u8 { match N { 0xa => { return 1u8; }, _ => {} } }
+@export("p_computed") fn by_computed() -> u8 { match M { 11 => { return 2u8; }, _ => {} } }
+@export("p_char") fn by_char() -> u8 { match C { '\u{61}' => { return 3u8; }, _ => {} } }
+@export("p_variant") fn by_variant() -> u8 { match V { K::B => { return 4u8; }, K::A => {} } }
+@export("p_value") fn by_value() -> u8 { return match N { 0xb => 9u8, 0b1010 => 5u8, _ => 9u8 }; }
+@export("p_if") fn by_if() -> u8 { if true { return 6u8; } }
+@export("p_compare") fn by_compare() -> u8 { if 1u8 < 2u8 { return 7u8; } }
+@export("p_named") fn by_named() -> u8 { if D { return 8u8; } }
+@export("p_else") fn by_else() -> u8 { if false {} else { return 9u8; } }
+
+struct P { x: u8 }
+fn take(p: P) -> u8 { return p.x; }
+@export("p_moves") fn moves() -> u8 {
+	let p = P(x: 10u8);
+	var n = 0u8;
+	match N { 0xb => { n = take(move(p)); }, _ => {} }
+	return n + p.x;
+}

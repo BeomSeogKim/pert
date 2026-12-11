@@ -22,6 +22,7 @@ func Bodies(prog *Program, ptrBits int) []diag.Occurrence {
 	c := bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: ptrBits}
 	c.info.Types = make(map[syntax.Expr]types.Type)
 	c.info.ConstantBools = make(map[syntax.Expr]bool)
+	c.info.ConstantKeys = make(map[syntax.Expr]string)
 	c.info.deferredCompletion = nil
 	var diagnostics []diag.Occurrence
 	for _, pkg := range prog.Packages {
@@ -241,6 +242,14 @@ func (c *bodyChecker) stmt(s syntax.Stmt) bool {
 		cond := c.expect(s.Cond, bodyBool, "TYPE.0001")
 		c.noteConstantBool(s.Cond)
 		then, otherwise := c.block(s.Then), c.stmt(s.Else)
+		if value, known := c.constantBool(s.Cond); known {
+			// S11, I2, G30: only the selected branch, or the missing else,
+			// is a path that can complete normally.
+			if value {
+				return cond == bodyNever || then
+			}
+			return cond == bodyNever || s.Else != nil && otherwise
+		}
 		return cond == bodyNever || then && otherwise
 	case *syntax.MatchStmt:
 		return c.matchStmt(s)

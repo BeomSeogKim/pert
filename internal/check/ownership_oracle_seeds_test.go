@@ -431,5 +431,41 @@ func oracleSeeds() []oracleRow {
 	}
 	add("T124-temporary-iteration-view-escapes", "fresh-temporary", "iteration", "break", view, ordinary, "S14,O21",
 		tempCells+"fn f() -> u8 { let other = [9u8, 9u8]; var v = other[..]; for item in mk() { v = item.a[..]; break; } return v[0usize]; }", "LOAN.0007")
+	// T126, G30, I19, S16, Y24: a named or computed integer, char or
+	// variant constant subject selects by value, as a literal does.
+	const pc = "struct P { x: u8 } fn sink(p: P) { _ = p.x; } fn see(p: read P) { _ = p.x; } enum K { A, B } "
+	for _, tc := range []struct{ name, consts, subject, pattern, other, rest, otherRest string }{
+		{"int", "const N: u8 = 10; ", "N", "0xa", "0xb", "_", "_"},
+		{"computed-int", "const N: u8 = 10; const M: u16 = convert<u16>(N) + 1u16; ", "M", "11", "10", "_", "_"},
+		{"char", "const C: char = 'a'; ", "C", "'\\u{61}'", "'b'", "_", "_"},
+		// S17: an enum match lists its variants, no wildcard.
+		{"variant", "const V: K = K::B; ", "V", "K::B", "K::A", "K::A", "K::B"},
+	} {
+		src := func(pattern, rest string) string {
+			return pc + tc.consts + "fn f() { let p = P(x: 1u8); match " + tc.subject + " { " + pattern + " => { sink(move(p)); }, " + rest + " => {} } see(p); }"
+		}
+		add("T126-named-"+tc.name+"-selected", "binding", "match", next, flow, "constant-pruned", "G30,I19,S16,Y24,O4", src(tc.pattern, tc.rest), "OWN.0002")
+		add("T126-named-"+tc.name+"-unselected", "binding", "match", next, flow, "constant-pruned", "G30,I19,S16,Y24,O4", src(tc.other, tc.otherRest))
+		add("T126-named-"+tc.name+"-completion", "binding", "match", "return", plain, "constant-pruned", "G30,G31,S11",
+			pc+tc.consts+"fn f() -> u8 { match "+tc.subject+" { "+tc.pattern+" => { return 1u8; }, "+tc.rest+" => {} } }")
+	}
+	add("T126-named-int-buffers", "binding", "match", next, flow, "constant-pruned", "G30,I19,O4,O7",
+		"fn consume(b: Buffer) { drop(move(b)); } const N: u8 = 10; fn f(b: Buffer, c: Buffer) -> usize { match N { 0xa => { consume(move(b)); }, _ => { consume(move(c)); } } return len(c.bytes); }")
+	// T126, S11, I2, G30: a constant if statement completes only through
+	// the branch its condition selects.
+	for _, tc := range []struct {
+		name, src string
+		codes     []string
+	}{
+		{"true", "fn f() -> u8 { if true { return 1u8; } }", nil},
+		{"comparison", "fn f() -> u8 { if 1u8 < 2u8 { return 1u8; } }", nil},
+		{"named", "const D: bool = true; fn f() -> u8 { if D { return 1u8; } }", nil},
+		{"false-else", "fn f() -> u8 { if false {} else { return 1u8; } }", nil},
+		{"false-then", "fn f() -> u8 { if false { return 1u8; } }", []string{"FLOW.0001"}},
+		{"true-empty", "fn f() -> u8 { if true {} else { return 1u8; } }", []string{"FLOW.0001"}},
+		{"unknown", "fn f(c: bool) -> u8 { if c { return 1u8; } }", []string{"FLOW.0001"}},
+	} {
+		add("T126-if-"+tc.name, "binding", "if", "return", plain, "constant-pruned", "S11,I2,G30", tc.src, tc.codes...)
+	}
 	return rows
 }

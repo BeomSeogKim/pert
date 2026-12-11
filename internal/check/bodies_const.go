@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"math/big"
 
 	"pert/internal/lit"
@@ -666,6 +667,33 @@ func (c *bodyChecker) constantBool(e syntax.Expr) (value, known bool) {
 	}
 	v, fail := c.evalLength(e, bodyBool, make(map[*Const]bool))
 	return v.boolean, fail == nil && v.typ == bodyBool
+}
+
+// noteConstantKey records the value key of a match subject that constant
+// evaluation, not a literal, establishes, for every selection user
+// (matchKey; G30, S16, Y24). A target-dependent subject is left to G10.
+func (c *bodyChecker) noteConstantKey(e syntax.Expr) {
+	if c.info.ConstantKeys == nil || matchKey(c.info, e) != "" || c.targetDependent(e, make(map[*Const]bool)) {
+		return
+	}
+	v, fail := c.evalLength(e, c.info.Types[e], make(map[*Const]bool))
+	if fail != nil || !types.Identical(v.typ, c.info.Types[e]) {
+		return
+	}
+	var key string
+	switch {
+	case v.variant != nil:
+		key = v.variant.Name()
+	case v.typ == bodyUnit:
+		key = "()"
+	case v.typ == types.Typ[types.Char] && v.number != nil:
+		key = fmt.Sprintf("'%d", v.number)
+	case types.IsInteger(v.typ) && v.number != nil:
+		key = v.number.String()
+	default:
+		return
+	}
+	c.info.ConstantKeys[ungroupOwnership(e)] = key
 }
 
 // noteConstantBool records a Boolean that constant evaluation, not a

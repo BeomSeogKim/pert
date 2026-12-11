@@ -163,6 +163,9 @@ func matchKey(info *Info, e syntax.Expr) string {
 	if v := matchKnownVariant(info, e); v != nil {
 		return v.Name()
 	}
+	if key, known := info.ConstantKeys[ungroupOwnership(e)]; known {
+		return key // G30, I19: a subject established by constant evaluation
+	}
 	switch e := ungroupOwnership(e).(type) {
 	case *syntax.UnitExpr:
 		return "()" // S16: the unit pattern

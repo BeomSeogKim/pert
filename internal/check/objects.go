@@ -230,6 +230,10 @@ type Info struct {
 	// establishes in Bodies, beyond a literal (G30). Target constants are
 	// left to G10.
 	ConstantBools map[syntax.Expr]bool
+	// ConstantKeys gives the value key (matchLiteralKey's) of each match
+	// subject that I19 constant evaluation establishes beyond a literal:
+	// a named or computed integer, char, unit or fieldless variant (G30).
+	ConstantKeys map[syntax.Expr]string
 	// deferredCompletion holds each function whose normal completion
 	// depends on target data; each declared target decides it (G31).
 	deferredCompletion []deferredCompletion
