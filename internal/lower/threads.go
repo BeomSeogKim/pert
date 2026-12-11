@@ -87,6 +87,7 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 		args := b.lentArguments(s.Args, worker.Type)
 		if b.live() {
 			b.emit(ir.Op{Kind: ir.ThreadStart, Callee: callee, Args: append([]*ir.Value{context}, args...)}, nil, s.Sp)
+			b.cleanups(check.FullExpression{Node: check.SpawnArguments{Spawn: s}}) // O37 (T153)
 			b.tasks[depth].binding = b.info.Defs[s.Handle]
 			b.stmts(s.Body)
 		}

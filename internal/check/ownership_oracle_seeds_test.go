@@ -666,7 +666,7 @@ func oracleSeeds() []oracleRow {
 		{"range-start-result", "fn f(a: read Allocator) { for i in mt(a).n..3u8 { _ = i; } }", []string{"RESULT.0001"}},
 		// H2, O37: a spawn argument is evaluated after the reservation, on
 		// one path only; reading a temporary in place there is fenced.
-		{"spawn-argument", "fn work(n: u8) { _ = n; } fn f(t: read Threads, a: read Allocator) { thread::spawn(t, work(mu(a).n)) as _ {} else (_) {} }", []string{"TOOL.0015"}},
+		{"spawn-argument", "fn work(n: u8) { _ = n; } fn f(t: read Threads, a: read Allocator) { thread::spawn(t, work(mu(a).n)) as _ {} else (_) {} }", nil}, // lead (T153): H2, O37 accept,
 		{"spawn-argument-plain", "fn work(n: u8) { _ = n; } fn f(t: read Threads) { thread::spawn(t, work(1u8)) as _ {} else (_) {} }", nil},
 		{"split-index-result", "fn f(a: read Allocator) { var g = [1u8, 2u8, 3u8, 4u8]; split_write(write g[..], convert<usize>(mt(a).n)) as l, r { _ = len(l); _ = len(r); } else {} }", []string{"RESULT.0001"}},
 	} {
@@ -691,7 +691,7 @@ func oracleSeeds() []oracleRow {
 		{"assign-while-lent", "binding", "assignment-target", next, view, bump + "fn f(t: read Threads) { var c = atomic_u32(0u32); thread::spawn(t, bump(c)) as task { c = atomic_u32(1u32); thread::join(move(task)); } else (_) {} }", []string{"THREAD.0008", "LOAN.0007"}},
 		{"write-loan-to-worker", "binding", "spawn", next, view, "fn w(c: write AtomicU32) { _ = c; } fn f(t: read Threads) { var c = atomic_u32(0u32); thread::spawn(t, w(write c)) as task { thread::join(move(task)); } else (_) {} }", []string{"THREAD.0008"}},
 		{"field-cell-shared", "field", "argument", next, view, bump + "struct S { c: AtomicU32, n: u8 } fn f(t: read Threads) -> u32 { let s = S(c: atomic_u32(0u32), n: 1u8); thread::spawn(t, bump(s.c)) as task { bump(s.c); thread::join(move(task)); } else (_) {} return atomic_load(s.c, AtomicOrdering::SeqCst); }", nil},
-		{"borrowed-match-payload", "binding", "match", next, view, "fn f() -> u32 { let o = Some(atomic_u32(5u32)); match o { Some(c) => { return atomic_load(c, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }", []string{"TOOL.0015"}},
+		{"borrowed-match-payload", "binding", "match", next, view, "fn f() -> u32 { let o = Some(atomic_u32(5u32)); match o { Some(c) => { return atomic_load(c, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }", nil}, // lead (T153): F1, K17 accept,
 		{"owned-match-payload", "binding", "match", next, flow, "fn f() -> u32 { match Some(atomic_u32(5u32)) { Some(c) => { return atomic_load(c, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }", nil},
 		{"element-cell-shared", "element", "argument", next, view, bump + "fn f(t: read Threads) -> u32 { let cs = [atomic_u32(0u32), atomic_u32(0u32)]; thread::spawn(t, bump(cs[1usize])) as task { bump(cs[0usize]); thread::join(move(task)); } else (_) {} return atomic_load(cs[1usize], AtomicOrdering::SeqCst); }", nil},
 	} {
@@ -716,7 +716,7 @@ func oracleSeeds() []oracleRow {
 		{"half-passed", "half passed", "var t = 0u8; split_write(write vs[..], 1usize) as l, r { t = total(r) + total(l); } else {} return t;", nil},
 		{"half-returned-view-dangling", "half passed", "var keepv = keep[..]; if flag { let short = [3u8]; split_write(write vs[..], 1usize) as l, r { r[0usize] = short[..]; keepv = first(r); _ = len(l); } else {} } return keepv[0usize];", []string{"LOAN.0007"}},
 		{"array-returned-view-dangling", "element", "var keepv = keep[..]; if flag { let short = [3u8]; vs[0usize] = short[..]; keepv = first(vs[..]); } return keepv[0usize];", []string{"LOAN.0007"}},
-		{"half-rebound", "half", "split_write(write vs[..], 1usize) as l, r { let m = r; _ = len(m); _ = len(l); } else {} return vs[0usize][0usize];", []string{"TOOL.0015"}},
+		{"half-rebound", "half", "split_write(write vs[..], 1usize) as l, r { let m = r; _ = len(m); _ = len(l); } else {} return vs[0usize][0usize];", []string{"OWN.0008"}}, // lead (T153): O5, O8,
 		{"half-returned-view-sound", "half passed", "var keepv = keep[..]; let other = [2u8]; split_write(write vs[..], 1usize) as l, r { r[0usize] = other[..]; keepv = first(r); _ = len(l); } else {} return keepv[0usize];", nil},
 	} {
 		add("T142-split-"+tc.name, tc.carrier, "split", next, view, ordinary, "O15,O19,O20,O21,K9", strings.Replace(halves, "$body", tc.src, 1), tc.codes...)
@@ -740,10 +740,10 @@ func oracleSeeds() []oracleRow {
 		{"discard", "discard", next, "fn f(a: read Allocator, flag: bool) { let p = make(a); _ = if flag { p } else { make(a) }; }", nil},
 		{"place-used-after", "argument", next, "fn f(a: read Allocator, flag: bool) -> u8 { let p = make(a); let n = first(if flag { p } else { make(a) }); return n + first(p); }", nil},
 		{"owned-pending-result", "argument", next, "struct H { b: Buffer, r: Result<u8, u8> } fn mkh(a: read Allocator) -> H { return H(b: make(a), r: Ok(1u8)); } fn hb(h: read H) -> u8 { return h.b.bytes[0usize]; } fn f(a: read Allocator, flag: bool, h: read H) -> u8 { return hb(if flag { h } else { mkh(a) }); }", []string{"RESULT.0001"}},
-		{"match-subject-fenced", "match", next, "fn mko(a: read Allocator) -> Option<Buffer> { return Some(make(a)); } fn f(a: read Allocator, flag: bool) -> u8 { let o = mko(a); return match (if flag { o } else { mko(a) }) { Some(b) => first(b), None => 0u8 }; }", []string{"TOOL.0015"}},
-		{"projection-fenced", "projection", next, "fn f(a: read Allocator, flag: bool) -> u8 { let s = mks(a); return (if flag { s } else { mks(a) }).n; }", []string{"TOOL.0015"}},
-		{"iteration-fenced", "iteration", next, "fn f(a: read Allocator, flag: bool) -> u8 { let arr = [make(a), make(a)]; var t = 0u8; for b in (if flag { arr } else { [make(a), make(a)] }) { t += first(b); } return t; }", []string{"TOOL.0015"}},
-		{"spawn-fenced", "spawn", next, "fn f(t: read Threads, a: read Allocator, flag: bool) { let p = make(a); thread::spawn(t, worker(if flag { p } else { make(a) })) as task { thread::join(move(task)); } else (_) {} }", []string{"THREAD.0006", "TOOL.0015"}},
+		{"match-subject-fenced", "match", next, "fn mko(a: read Allocator) -> Option<Buffer> { return Some(make(a)); } fn f(a: read Allocator, flag: bool) -> u8 { let o = mko(a); return match (if flag { o } else { mko(a) }) { Some(b) => first(b), None => 0u8 }; }", nil}, // lead (T153): O36, F1, O37 accept,
+		{"projection-fenced", "projection", next, "fn f(a: read Allocator, flag: bool) -> u8 { let s = mks(a); return (if flag { s } else { mks(a) }).n; }", nil},                                                                                                              // lead (T153): O36, F1, O37 accept,
+		{"iteration-fenced", "iteration", next, "fn f(a: read Allocator, flag: bool) -> u8 { let arr = [make(a), make(a)]; var t = 0u8; for b in (if flag { arr } else { [make(a), make(a)] }) { t += first(b); } return t; }", nil},                                           // lead (T153): O36, F1, O37 accept,
+		{"spawn-fenced", "spawn", next, "fn f(t: read Threads, a: read Allocator, flag: bool) { let p = make(a); thread::spawn(t, worker(if flag { p } else { make(a) })) as task { thread::join(move(task)); } else (_) {} }", []string{"THREAD.0006"}},                       // lead (T153): H9,
 	} {
 		add("T142-mixed-arm-"+tc.name, "arm place/owned", tc.operand, tc.edge, "cleanup", ordinary, "O36,F1,O37,E4", mixed+tc.src, tc.codes...)
 	}

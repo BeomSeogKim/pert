@@ -125,6 +125,11 @@ func (b *builder) scan(node any) {
 			// array place.
 			b.addressRoot(n.Iter)
 		}
+		if n.End == nil && check.IterBorrows(b.info, n.Iter) && b.object(n.Iter) != nil {
+			// S14 (T153): a traversed binding lends its own storage, never
+			// a copy spilled for each evaluation of the loop.
+			b.address(n.Iter)
+		}
 		b.scan(n.Iter)
 		b.scan(n.End)
 		b.scan(n.Body)

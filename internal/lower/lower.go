@@ -130,6 +130,7 @@ func module(prog *check.Program, m *check.Module, target string, tests map[*synt
 			for _, site := range b.cleanup.Sites {
 				if site.Value != nil {
 					b.temporaries[site.Value] = nil
+					b.temporaries[ungroup(site.Value)] = nil // T153: a parenthesized conditional
 				}
 			}
 			b.scan(body)

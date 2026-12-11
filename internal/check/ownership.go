@@ -401,9 +401,25 @@ func (c *ownershipChecker) match(subject syntax.Expr, count int, arm func(int, b
 		return
 	}
 	depth := len(c.fullTemps)
+	c.allowMixed(subject) // T153: a mixed subject lives through the arms
 	c.expr(subject, ownershipRead)
 	if subject == c.fullCond {
 		c.endFull(subject, depth) // O37: a statement subject is a full expression
+	}
+	mixedDepth := len(c.fullTemps)
+	if c.mixed(subject) != nil {
+		// O36, F1, O37 (T153): its owned value, which payload bindings
+		// borrow, ends after the arms (MatchEnd), or on an exit from one.
+		c.fullTemps = append(c.fullTemps, subject)
+		if subject == c.fullCond {
+			defer func() {
+				if c.state != nil {
+					c.endFull(MatchEnd{Subject: subject}, mixedDepth)
+				} else {
+					c.fullTemps = c.fullTemps[:min(mixedDepth, len(c.fullTemps))]
+				}
+			}()
+		}
 	}
 	c.conditional++
 	defer func() { c.conditional-- }()
@@ -469,18 +485,6 @@ func matchShadowed(key string, i int, pats func(int) []syntax.Pattern) bool {
 }
 
 func (c *ownershipChecker) matchArm(subject syntax.Expr, pats []syntax.Pattern, borrowed bool, armEnd source.Span, body func()) {
-	if borrowed {
-		// F1, K17: a payload bound from a named place is that place. Since
-		// T152 lowering binds it there, so an atomic cell is not copied;
-		// the fence stays until its oracle row (T139) is lifted by the lead.
-		if pat, ok := pats[0].(*syntax.VariantPat); ok {
-			for _, id := range pat.Bindings {
-				if local, ok := c.info.Defs[id].(*Local); ok && HoldsAtomic(local.Type) {
-					c.report(UnsupportedCode, id.Sp, "binding an atomic cell from a borrowed match subject not supported in stage 0")
-				}
-			}
-		}
-	}
 	if borrowed && c.projectsFreshCleanup(subject) {
 		// F1, O36 (R12-1): matching a projection of a fresh temporary owns
 		// the subject; a non-copy payload binding moves a component out of
@@ -620,6 +624,9 @@ func alwaysContainsResult(t types.Type, active map[*types.TypeName]bool) bool {
 // the loop head reaches its fixed point.
 func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	fullDepth := len(c.fullTemps)
+	if s.End == nil {
+		c.allowMixed(s.Iter) // T153: the owned value ends with the loop
+	}
 	c.expr(s.Iter, ownershipRead)
 	if s.End != nil {
 		c.expr(s.End, ownershipRead)
@@ -635,8 +642,11 @@ func (c *ownershipChecker) forStmt(s *syntax.ForStmt) {
 	// for statement: break and continue leave it to the statement's end,
 	// return and ? release it with the other owners.
 	depth := len(c.owners)
+	// O36 (T153): a conditional of places is borrowed, and a mixed one's
+	// owned value is released on its own path (CleanupPlan.Mixed).
 	if t, ok := c.info.Types[s.Iter].(*types.Array); ok && s.End == nil && !IterBorrows(c.info, s.Iter) &&
-		t.Len > 0 && (HasCleanup(t) || ownsResult(t)) && !projectedTemporary(c.info, s.Iter) {
+		t.Len > 0 && (HasCleanup(t) || ownsResult(t)) && !projectedTemporary(c.info, s.Iter) &&
+		(!c.matchBorrows(s.Iter) || c.mixed(s.Iter) != nil) {
 		c.owners = append(c.owners, cleanupOwner{typ: t, value: s.Iter})
 	}
 	// O37, S14: a temporary that the traversed projection is part of ends

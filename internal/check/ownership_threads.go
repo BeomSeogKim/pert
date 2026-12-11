@@ -75,16 +75,28 @@ func (c *ownershipChecker) spawn(s *syntax.SpawnStmt) {
 	// dispatched, the same cleanup joins the worker if still outstanding.
 	c.owners = append(c.owners, cleanupOwner{id: s.Handle, typ: taskType, task: s})
 	if worker != nil && worker.Type != nil && len(worker.Type.Params) == len(s.Args) {
-		depth := len(c.arguments)
-		// H2, O37 (T137): the arguments are evaluated only after a
-		// successful reservation; a temporary read in place there exists
-		// on that path only and is fenced (endProjectedTemporary).
-		c.conditional++
+		depth, full := len(c.arguments), len(c.fullTemps)
+		// H2, O37 (T153): the arguments are evaluated only after a
+		// successful reservation, so a temporary read in place there
+		// exists on that path only; it ends there, after dispatch.
+		var mixed []syntax.Expr
 		for i, arg := range s.Args {
+			read := worker.Type.Params[i].Mode == syntax.Read && !arg.Write
+			if read {
+				c.allowMixed(arg.X) // T153: it ends after dispatch
+			}
 			c.argument(arg, worker.Type.Params[i].Mode)
+			if read && c.mixed(arg.X) != nil {
+				mixed = append(mixed, arg.X)
+			}
 		}
-		c.conditional--
+		// The argument list held each mixed value through the later
+		// arguments; after the list, it ends with the other temporaries.
 		c.arguments = c.arguments[:depth]
+		if c.state != nil {
+			c.fullTemps = append(c.fullTemps, mixed...)
+		}
+		c.endFull(SpawnArguments{Spawn: s}, full)
 	}
 	if c.state != nil {
 		depth := len(c.tasks)

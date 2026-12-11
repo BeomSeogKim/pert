@@ -379,7 +379,9 @@ func (b *builder) match(expr syntax.Expr, t types.Type, site source.Span, n int,
 		}
 		join = b.join(join, t, value)
 	}
-	return b.enterJoin(join)
+	v := b.enterJoin(join)
+	b.cleanups(check.FullExpression{Node: check.MatchEnd{Subject: expr}}) // O37 (T153)
+	return v
 }
 
 func (b *builder) singleArm(subject *ir.Value, dispatch *ir.Switch, pat syntax.Pattern, site source.Span) {

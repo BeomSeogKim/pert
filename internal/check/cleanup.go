@@ -426,6 +426,15 @@ func (c *ownershipChecker) endValue(node any, v syntax.Expr, at source.Span, che
 // component in place; the whole temporary, every other component
 // included, ends with the full expression.
 func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
+	if c.mixedOwned(ungroupOwnership(base)) != nil && c.conditional == 0 {
+		// O36, O37 (T153): a mixed base's owned value ends with the full
+		// expression, on the path that made it.
+		c.allowMixed(base)
+		if !slices.Contains(c.fullTemps, base) {
+			c.fullTemps = append(c.fullTemps, base)
+		}
+		return
+	}
 	if c.matchBorrows(base) {
 		return
 	}
@@ -437,7 +446,7 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 		if c.conditional > 0 {
 			// The temporary exists on some paths of its full expression
 			// only; ending it there needs a per-path cleanup.
-			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand or spawn operand not supported in stage 0")
+			c.report(UnsupportedCode, bodySpan(base), "projecting storage of a cleanup-bearing temporary in a conditional operand not supported in stage 0")
 			return
 		}
 		if !slices.Contains(c.fullTemps, base) {
@@ -447,6 +456,15 @@ func (c *ownershipChecker) endProjectedTemporary(base syntax.Expr) {
 	}
 	c.checkCleanupResult(c.argumentResult(base), bodySpan(base))
 }
+
+// MatchEnd keys the edge after a match statement's arms, where the owned
+// value of a mixed subject ends (O36, O37, T153).
+type MatchEnd struct{ Subject syntax.Expr }
+
+// SpawnArguments stands for a spawn's argument list, evaluated only after
+// a successful reservation; FullExpression{SpawnArguments{s}} keys the edge
+// after dispatch on that path (H2, O37, T153).
+type SpawnArguments struct{ Spawn *syntax.SpawnStmt }
 
 // FullExpression keys the cleanup edge at the end of a full expression:
 // a statement's expression, or a statement's condition or subject.

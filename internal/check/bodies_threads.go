@@ -347,7 +347,11 @@ func splitViewsTracked(info *Info, s *syntax.SplitStmt) bool {
 		case *syntax.Block:
 			block(st)
 		case *syntax.LetStmt:
-			expr(st.Value)
+			if !isName(st.Value) {
+				expr(st.Value)
+			}
+			// T153: rebinding a half takes ownership from a borrowed
+			// binding, which Ownership rejects (OWN.0008, O5, O8).
 		case *syntax.DiscardStmt:
 			expr(st.Value)
 		case *syntax.ExprStmt:

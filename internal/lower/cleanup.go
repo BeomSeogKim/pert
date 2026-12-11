@@ -90,6 +90,9 @@ func (b *builder) setFlag(slot *ir.Slot, value bool, e syntax.Expr) {
 // by address is read through that address (T145).
 func (b *builder) lentValue(site check.Cleanup) *ir.Value {
 	value := b.temporaries[site.Value]
+	if value == nil {
+		value = b.temporaries[ungroup(site.Value)]
+	}
 	if value == nil || !b.addrArms[ungroup(site.Value)] {
 		return value
 	}

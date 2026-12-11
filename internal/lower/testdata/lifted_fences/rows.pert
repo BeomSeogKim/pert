@@ -1,0 +1,108 @@
+// H2, O37, F1, K17, O36 (T153): the forms T152 left fenced. The allocator
+// prints each released Buffer's byte and mark() prints '!'.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, byte: u8) -> Buffer {
+	return match alloc_bytes(a, 1usize, byte) { Ok(b) => move(b), Err(_) => unreachable() };
+}
+fn first(b: read Buffer) -> u8 { return b.bytes[0usize]; }
+struct S { b: Buffer, n: u8 }
+fn mks(a: read Allocator, byte: u8) -> S { return S(b: make(a, byte), n: byte); }
+fn mko(a: read Allocator, byte: u8) -> Option<Buffer> { return Some(make(a, byte)); }
+
+// 1, H2, O37: a temporary read in place in a spawn argument ends after
+// dispatch, on the success path only.
+fn work(n: u8) { _ = n; }
+fn spawned(t: read Threads, a: read Allocator) {
+	thread::spawn(t, work(mks(a, 65u8).n)) as task { thread::join(move(task)); } else (_) {}
+	mark();
+}
+
+// 2, F1, K17: a cell bound from a borrowed subject is the subject's cell.
+fn bump(c: read AtomicU32) { _ = atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }
+fn cell() {
+	let o = Some(atomic_u32(10u32));
+	match o { Some(c) => { bump(c); bump(c); }, None => {} }
+	let n = match o { Some(c) => atomic_load(c, AtomicOrdering::SeqCst), None => 0u32 };
+	if n == 12u32 { mark(); }
+}
+
+// R13 c29 a20-a24: cells bound from a read parameter, a loop variable, a
+// field of a read struct, an enum parameter and an array element.
+struct SC { c: AtomicU32, n: u8 }
+fn via_param(o: read Option<SC>) -> u32 { match o { Some(s) => { return atomic_fetch_add(s.c, 1u32, AtomicOrdering::Relaxed); }, None => { return 0u32; } } }
+struct W { o: Option<AtomicU32> }
+fn via_field(w: read W) -> u32 { return match w.o { Some(c) => atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed), None => 0u32 }; }
+enum EC { A(AtomicU32), B(u8) }
+fn via_enum(e: read EC) -> u32 { match e { EC::A(c) => { return atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }, EC::B(_) => { return 0u32; } } }
+fn cells() {
+	let o = Some(SC(c: atomic_u32(1u32), n: 0u8));
+	let w = W(o: Some(atomic_u32(5u32)));
+	let e = EC::A(atomic_u32(9u32));
+	if via_param(o) == 1u32 && via_param(o) == 2u32 { mark(); }
+	if via_field(w) == 5u32 && via_field(w) == 6u32 { mark(); }
+	if via_enum(e) == 9u32 && via_enum(e) == 10u32 { mark(); }
+	let os = [Some(atomic_u32(1u32)), None];
+	var t = 0u32;
+	for round in 0u8..2u8 {
+		_ = round;
+		for x in os { match x { Some(c) => { t += atomic_fetch_add(c, 1u32, AtomicOrdering::Relaxed); }, None => {} } }
+	}
+	let arrs = [Some([atomic_u32(1u32), atomic_u32(2u32)]), None];
+	let first_add = match arrs[0usize] { Some(cs) => atomic_fetch_add(cs[0usize], 1u32, AtomicOrdering::Relaxed), None => 0u32 };
+	let second_add = match arrs[0usize] { Some(cs) => atomic_fetch_add(cs[0usize], 1u32, AtomicOrdering::Relaxed), None => 0u32 };
+	if t == 3u32 { mark(); }
+	if first_add == 1u32 && second_add == 2u32 { mark(); }
+}
+
+// 3, O36, F1, O37: a conditional of a place and an owned value as a match
+// subject, a projection base and an iteration source releases the owned
+// value once, on its own path, after its use.
+fn subject(a: read Allocator, k: bool) {
+	let o = mko(a, 66u8);
+	match (if k { o } else { mko(a, 67u8) }) { Some(b) => { if first(b) > 0u8 { mark(); } }, None => {} }
+	mark();
+}
+fn subject_expr(a: read Allocator, k: bool) {
+	let o = mko(a, 76u8);
+	let n = match (if k { o } else { mko(a, 77u8) }) { Some(b) => first(b), None => 0u8 };
+	if n > 0u8 { mark(); }
+}
+fn projection(a: read Allocator, k: bool) {
+	let s = mks(a, 68u8);
+	let n = (if k { s } else { mks(a, 69u8) }).n;
+	if n > 0u8 { mark(); }
+}
+fn iteration(a: read Allocator, k: bool) {
+	let arr = [make(a, 70u8), make(a, 71u8)];
+	for b in (if k { arr } else { [make(a, 72u8), make(a, 73u8)] }) { if first(b) > 0u8 { mark(); } }
+	mark();
+}
+// All arms places: the loop borrows; the arrays are released once, by
+// their owners.
+fn places(a: read Allocator, k: bool) {
+	let x = [make(a, 74u8)];
+	let y = [make(a, 75u8)];
+	for b in if k { x } else { y } { if first(b) > 0u8 { mark(); } }
+	mark();
+}
+
+fn lifted(a: read Allocator, t: read Threads) {
+	spawned(t, a);
+	cell();
+	cells();
+	subject(a, true);
+	subject(a, false);
+	subject_expr(a, true);
+	subject_expr(a, false);
+	projection(a, true);
+	projection(a, false);
+	iteration(a, true);
+	iteration(a, false);
+	places(a, true);
+}
