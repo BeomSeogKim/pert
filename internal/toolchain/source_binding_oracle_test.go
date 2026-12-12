@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"pert/internal/diag"
+	"pert/internal/inputfs"
 	"pert/internal/plan"
 	"pert/internal/source"
 )
@@ -121,6 +123,7 @@ func runSourceBindingCell(t *testing.T, cell sourceBindingCell) {
 	for _, path := range []string{sourceBindingPlan, sourceBindingRoot + "/nested/a.pert", sourceBindingOther, sourceBindingSys} {
 		files["leaf/"+path] = sourceBindingHash(readSourceBindingBytes(t, filepath.Join(leafDir, path)))
 	}
+	bindingPin := files["leaf/"+sourceBindingSys]
 	for _, path := range []string{"leaf/" + sourceBindingSys, "leaf/" + sourceBindingOther} {
 		if got := lock.Bindings[path]; got != files[path] {
 			t.Fatalf("binding pin %s = %s, want %s", path, got, files[path])
@@ -151,16 +154,8 @@ func runSourceBindingCell(t *testing.T, cell sourceBindingCell) {
 		}
 	}
 
-	var want []diag.Occurrence
-	owner := fmt.Sprintf(`the dependency "leaf" at %q`, sourceBindingLeaf)
 	if cell.directory != sourceBindingPresent {
 		setSourceBindingFault(t, f.dir, sourceBindingLeaf, cell.directory, true)
-		cause := sourceBindingError(cell.directory)
-		if cell.directory == sourceBindingMissing {
-			cause = "open .: " + cause
-		}
-		want = append(want, sourceBindingFailure(sourceBindingCode(cell.directory),
-			owner+" cannot be digested: "+cause+" (J38, J45)"))
 	}
 	for _, input := range []struct {
 		path  string
@@ -174,7 +169,6 @@ func runSourceBindingCell(t *testing.T, cell sourceBindingCell) {
 		switch input.state {
 		case sourceBindingMissing, sourceBindingWrong:
 			setSourceBindingFault(t, leafDir, input.path, input.state, input.path == sourceBindingRoot)
-			want = append(want, sourceBindingAcquisition(owner, input.path, input.state))
 		case sourceBindingStale:
 			path := filepath.Join(leafDir, input.path)
 			write(t, path, pinBinding("source_binding_changed_call"))
@@ -183,40 +177,79 @@ func runSourceBindingCell(t *testing.T, cell sourceBindingCell) {
 			if actual == files[logical] {
 				t.Fatalf("stale binding %s still matches its pin", logical)
 			}
-			want = append(want, sourceBindingMismatch(fmt.Sprintf("the binding file %q", logical), actual, files[logical]))
 			files[logical] = actual
 		}
 	}
-	// J19/J20: only the control with all tree members can compare the tree.
-	if cell.sys == sourceBindingStale && cell.source == sourceBindingPresent &&
-		cell.other == sourceBindingPresent && cell.plan == sourceBindingPresent {
-		want = append(want, sourceBindingMismatch(owner, sourceBindingTreeHash(files), treePin))
-	}
-
 	if cell.source != sourceBindingPresent && cell.plan == sourceBindingPresent {
-		fresh := plan.ResolveGraphEvidence(f.root, f.dir, plan.GraphPins)
-		freshAgain := plan.ResolveGraphEvidence(f.root, f.dir, plan.GraphPins)
-		if !reflect.DeepEqual(fresh.Diagnostics, freshAgain.Diagnostics) || fresh.Outcome != freshAgain.Outcome {
-			t.Errorf("fresh graph findings changed on repeat: %#v, %#v", fresh.Diagnostics, freshAgain.Diagnostics)
+		rootDir, err := filepath.EvalSymlinks(f.dir)
+		if err != nil {
+			t.Fatal(err)
 		}
-		graphFinding := sourceBindingFailure(sourceBindingCode(cell.source),
-			`Cannot resolve source root "code/src" for dependency "leaf" (J45).`)
-		compareSourceBindingFindings(t, "fresh graph", fresh.Diagnostics, []diag.Occurrence{graphFinding})
-		t.Logf("fresh graph findings: %#v", fresh.Diagnostics)
-		packages, gaps := fresh.PinPackages()
-		if fresh.Outcome != "missing_prerequisite" || packages != nil || len(gaps) != 0 ||
-			fresh.Identity("leaf") == nil || !os.SameFile(leafInfo, fresh.Identity("leaf")) ||
-			fresh.Declaration("leaf") == nil {
-			t.Errorf("fresh J45 gate: outcome=%q packages=%v gaps=%v", fresh.Outcome, packages, gaps)
+		// J45: the lib edge reads from the parent of app. Its logical
+		// reader route and request precede the later pin route selection.
+		want := []sourceBindingGraphFailure{{
+			edge: plan.GraphEdge{From: "lib", Name: "leaf", Path: "../app/vendor/leaf"},
+			base: filepath.Dir(rootDir), route: "app/vendor/leaf", request: "app/vendor/leaf/code/src",
+			state: cell.source,
+		}}
+		observe := func() (graphFindings, pinFindings []diag.Occurrence) {
+			fresh := plan.ResolveGraphEvidence(f.root, f.dir, plan.GraphPins)
+			if err := checkSourceBindingGraphFailures(fresh, want); err != nil {
+				t.Fatal(err)
+			}
+			graphFindings = slices.Clone(fresh.Diagnostics)
+			packages, gaps := fresh.PinPackages()
+			if fresh.Outcome != "missing_prerequisite" || packages != nil || len(gaps) != 0 ||
+				fresh.Identity("leaf") == nil || !os.SameFile(leafInfo, fresh.Identity("leaf")) ||
+				fresh.Declaration("leaf") == nil {
+				t.Fatalf("fresh J45 gate: outcome=%q packages=%v gaps=%v", fresh.Outcome, packages, gaps)
+			}
+			checkSourceBindingGraphLock(t, graphLock, fresh)
+			outcome, rows, inputs, gaps := plan.CheckDependencyPinInputs(graphLock, fresh)
+			if outcome != "" || len(rows) != 0 || len(gaps) != 0 || len(inputs) != 2 {
+				t.Fatalf("fresh row gate: outcome=%q findings=%v inputs=%v gaps=%v", outcome, rows, inputs, gaps)
+			}
+			leaf, lib := inputs[0], inputs[1]
+			if lib.Plan.Package != "lib" || leaf.Plan.Package != "leaf" ||
+				leaf.Path != comparisonFreshRoute || leaf.SourceRootAvailable || !leaf.TreeRowVerified ||
+				leaf.PlanDigest != files["leaf/"+sourceBindingPlan] ||
+				leaf.Identity == nil || !os.SameFile(leafInfo, leaf.Identity) {
+				t.Fatalf("unexpected fresh pin inputs: lib=%+v leaf=%+v", lib, leaf)
+			}
+			pins, gaps := verifyDependencyPinInputs(graphLock, fresh.RootDir, inputs)
+			if len(gaps) != 0 {
+				t.Fatalf("later pin gaps: %v", gaps)
+			}
+			pinFindings = observeSourceBindingPins(t, "later", comparisonFreshRoute, cell, pins, files, treePin, bindingPin)
+			return graphFindings, pinFindings
 		}
-		checkSourceBindingGraphLock(t, graphLock, fresh)
-		// T247r exercises the fresh diagnostic path. Only the independently
-		// acquired, complete lexical fixture below enters full verification.
+		firstGraph, firstPins := observe()
+		againGraph, againPins := observe()
+		if !reflect.DeepEqual(firstGraph, againGraph) {
+			t.Errorf("fresh graph findings changed on repeat: %#v, %#v", firstGraph, againGraph)
+		}
+		if !reflect.DeepEqual(firstPins, againPins) {
+			t.Errorf("later pin findings changed on repeat: %#v, %#v", firstPins, againPins)
+		}
+		t.Logf("fresh graph findings: %#v", firstGraph)
+		t.Logf("later pin findings: %#v", firstPins)
 	}
 
-	inputs, findings := f.verify(lock)
+	observe := func() (TargetInputs, []diag.Occurrence) {
+		inputs, result := verifyTargetWithDependencies(f.root, lock, f.tc, f.dir, f.deps)
+		findings := observeSourceBindingPins(t, "full", sourceBindingLeaf, cell, result, files, treePin, bindingPin)
+		checkSourceBindingTarget(t, inputs, len(findings) != 0)
+		// The descriptor is a value and the fixture has no binding error.
+		inputs.Signatures = maps.Clone(inputs.Signatures)
+		for key, signature := range inputs.Signatures {
+			signature.Params = slices.Clone(signature.Params)
+			inputs.Signatures[key] = signature
+		}
+		return inputs, findings
+	}
+	inputs, findings := observe()
 	for range 2 {
-		againInputs, againFindings := f.verify(lock)
+		againInputs, againFindings := observe()
 		if !reflect.DeepEqual(findings, againFindings) || !reflect.DeepEqual(inputs, againInputs) {
 			t.Errorf("raw verification changed on repeat: findings=%#v then %#v, inputs=%+v then %+v",
 				findings, againFindings, inputs, againInputs)
@@ -224,35 +257,173 @@ func runSourceBindingCell(t *testing.T, cell sourceBindingCell) {
 	}
 	t.Logf("full findings: %#v", findings)
 	if cell.directory != sourceBindingPresent {
-		// The legacy lazy open attaches the proved directory failure to its
-		// first requested read. Its suffix is not another established input.
-		findings = slices.Clone(findings)
-		legacy := sourceBindingAcquisition(owner, sourceBindingPlan, cell.directory)
-		for i, finding := range findings {
-			if reflect.DeepEqual(finding, legacy) {
-				findings[i] = want[0]
-			}
-		}
-	}
-	compareSourceBindingFindings(t, "full", findings, want)
-	if len(want) != 0 {
-		if !reflect.DeepEqual(inputs, TargetInputs{}) {
-			t.Errorf("pin failure returned target inputs: %+v", inputs)
-		}
-	} else {
-		symbols := []string{"app_call", "lib_call", "leaf_call", "other_call", "platform_call"}
-		if inputs.Descriptor.ID != pinTarget || inputs.BindingError != nil || len(inputs.Signatures) != len(symbols) {
-			t.Errorf("clean verification did not decode complete target inputs: %+v", inputs)
-		}
-		for _, symbol := range symbols {
-			if inputs.Signatures[symbol].Symbol != symbol {
-				t.Errorf("clean verification lacks signature %q: %+v", symbol, inputs)
-			}
+		// J45: the writer's first read through the failed directory
+		// establishes its request without establishing the suffix's state.
+		candidate, err := WriteLockWithDependencies(f.root, f.tc, f.dir, f.deps)
+		want := acquisitionCause{op: "open", path: sourceBindingPlan, kind: sourceBindingCause(cell.directory)}
+		if candidate != nil || !matchesSourceBindingCause(err, want) {
+			t.Errorf("writer candidate=%q first error=%v, want nil candidate and %+v", candidate, err, want)
 		}
 	}
 	if data := readSourceBindingBytes(t, lockFile); !bytes.Equal(data, original) {
 		t.Error("verification changed the original lock")
 	}
+}
+
+func checkSourceBindingTarget(t *testing.T, inputs TargetInputs, failed bool) {
+	t.Helper()
+	if failed {
+		if !reflect.DeepEqual(inputs, TargetInputs{}) {
+			t.Fatalf("pin failure returned target inputs: %+v", inputs)
+		}
+		return
+	}
+	symbols := []string{"app_call", "lib_call", "leaf_call", "other_call", "platform_call"}
+	if inputs.Descriptor.ID != pinTarget || inputs.BindingError != nil || len(inputs.Signatures) != len(symbols) {
+		t.Fatalf("clean verification did not decode complete target inputs: %+v", inputs)
+	}
+	for _, symbol := range symbols {
+		if inputs.Signatures[symbol].Symbol != symbol {
+			t.Errorf("clean verification lacks signature %q: %+v", symbol, inputs)
+		}
+	}
+}
+
+type sourceBindingGraphFailure struct {
+	edge                 plan.GraphEdge
+	base, route, request string
+	state                sourceBindingState
+}
+
+// D2, J45: associate the reader's actual source-root failure with the
+// diagnostic at its index. The normalized request proves no component.
+func checkSourceBindingGraphFailures(graph plan.GraphEvidence, want []sourceBindingGraphFailure) error {
+	if len(graph.Diagnostics) != len(want) {
+		return fmt.Errorf("fresh graph findings = %v, want %d", graph.Diagnostics, len(want))
+	}
+	for i, expected := range want {
+		finding := graph.Diagnostics[i]
+		finding.Msg = ""
+		if !reflect.DeepEqual(finding, sourceBindingFailure(sourceBindingCode(expected.state), "")) {
+			return fmt.Errorf("fresh graph occurrence %d = %#v", i, finding)
+		}
+		edge, base, route, request, err := graph.SourceRootFailure(i)
+		if edge != expected.edge || base != expected.base || route != expected.route || request != expected.request {
+			return fmt.Errorf("fresh graph acquisition %d = %v %q %q %q (%v), want %+v",
+				i, edge, base, route, request, err, expected)
+		}
+		wantCause := acquisitionCause{op: "open", path: expected.request, kind: sourceBindingCause(expected.state)}
+		if _, ok := err.(*fs.PathError); !ok || !matchesSourceBindingCause(err, wantCause) {
+			return fmt.Errorf("fresh graph acquisition %d cause = %v, want %+v", i, err, wantCause)
+		}
+	}
+	return nil
+}
+
+// D6, J17, J19–J20, J38, J45: compare fixture predictions with the
+// indexed acquisitions and pin comparisons from this verification.
+func observeSourceBindingPins(t *testing.T, phase, route string, cell sourceBindingCell, got dependencyPinResult, files map[string]string, treePin, bindingPin string) []diag.Occurrence {
+	t.Helper()
+	var codes []string
+	var acquisitions []acquisitionFact
+	var comparisons []comparisonFact
+	addAcquisition := func(role dependencyInputRole, request, entry, path string, state sourceBindingState) {
+		if state == sourceBindingPresent || state == sourceBindingStale {
+			return
+		}
+		cause := acquisitionCause{path: path, kind: sourceBindingCause(state)}
+		if path != "" {
+			cause.op = "open"
+		}
+		acquisitions = append(acquisitions, acquisitionFact{
+			occurrence: len(codes), owner: "leaf", route: route, role: role,
+			request: request, entry: entry, cause: cause,
+		})
+		codes = append(codes, sourceBindingCode(state))
+	}
+	addComparison := func(binding, computed, pinned string) {
+		comparisons = append(comparisons, comparisonFact{len(codes), "leaf", route, binding, computed, pinned})
+		codes = append(codes, "PLAN.0021")
+	}
+	if cell.directory != sourceBindingPresent {
+		entry, path := "", "."
+		if cell.directory == sourceBindingWrong {
+			entry, path = route, ""
+		}
+		addAcquisition(dependencyDirectory, route, entry, path, cell.directory)
+	} else {
+		if phase == "full" {
+			addAcquisition(dependencyPlan, "leaf/"+sourceBindingPlan, "", sourceBindingPlan, cell.plan)
+		}
+		addAcquisition(dependencyBinding, "leaf/"+sourceBindingSys, "", sourceBindingSys, cell.sys)
+		addAcquisition(dependencyBinding, "leaf/"+sourceBindingOther, "", sourceBindingOther, cell.other)
+		if phase == "full" {
+			entry, path := "", sourceBindingRoot
+			if cell.source == sourceBindingWrong {
+				entry, path = "leaf/"+sourceBindingRoot, ""
+			}
+			addAcquisition(dependencySource, "leaf/"+sourceBindingRoot, entry, path, cell.source)
+			// J19: a tree comparison requires all members.
+			if cell.sys == sourceBindingStale && len(codes) == 0 {
+				addComparison("", sourceBindingTreeHash(files), treePin)
+			}
+		}
+		if cell.sys == sourceBindingStale {
+			binding := "leaf/" + sourceBindingSys
+			addComparison(binding, files[binding], bindingPin)
+		}
+	}
+	if err := checkSourceBindingPins(got, strings.Join(codes, " "), acquisitions, comparisons); err != nil {
+		t.Fatalf("%s pins: %v", phase, err)
+	}
+	// The full-field check established value spans and nil nested fields.
+	// Own the ordered raw occurrences, including wording, before another call.
+	return slices.Clone(got.occurrences)
+}
+
+func checkSourceBindingPins(got dependencyPinResult, codes string, acquisitions []acquisitionFact, comparisons []comparisonFact) error {
+	for i, record := range got.acquisitions {
+		if i >= len(acquisitions) || !matchesSourceBindingCause(record.err, acquisitions[i].cause) {
+			return fmt.Errorf("acquisition %d unexpected cause: %v", i, record.err)
+		}
+	}
+	// The two expected record lists assign every finding exactly one
+	// index. Each check retains multiplicity even for equal occurrences.
+	if err := checkAcquisitionResult(got, codes, acquisitions); err != nil {
+		return err
+	}
+	return checkComparisonResult(got, codes, comparisons)
+}
+
+func sourceBindingCause(state sourceBindingState) error {
+	if state == sourceBindingWrong {
+		return inputfs.ErrPath
+	}
+	return fs.ErrNotExist
+}
+
+// Check the whole chain, including wrappers outside a typed path error.
+func matchesSourceBindingCause(err error, want acquisitionCause) bool {
+	var op, path string
+	var hasPath bool
+	for cause := err; cause != nil; {
+		switch typed := cause.(type) {
+		case interface{ Unwrap() []error }:
+			return false
+		case *fs.PathError:
+			if hasPath || typed == nil || typed.Err == nil {
+				return false
+			}
+			hasPath, op, path = true, typed.Op, typed.Path
+		}
+		next := errors.Unwrap(cause)
+		if next == nil {
+			return hasPath == (want.op != "" || want.path != "") && op == want.op &&
+				path == want.path && errors.Is(cause, want.kind)
+		}
+		cause = next
+	}
+	return false
 }
 
 func checkSourceBindingGraphLock(t *testing.T, lock *plan.Lock, g plan.GraphEvidence) {
