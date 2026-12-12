@@ -1,3 +1,9 @@
 # Exact WP0 deltas at 5aab614: cell, expected reasons, observed reasons.
 # Both fields must match the recorded delta. A stale entry fails the oracle.
 # R27-1 at 5932574: reason deltas and surplus diagnostics are independent.
+r28_1/const_sizeof/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
+r28_1/const_sizeof/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
+r28_1/direct_sizeof/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
+r28_1/direct_sizeof/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
+r28_2/g30_repeat/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
+r28_2/g30_repeat/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable

@@ -156,6 +156,7 @@ func TestCLITrapOracle(t *testing.T) {
 	})
 
 	trapOracleRequiredTypes(t, known, missing, importRoot)
+	trapOracleRequiredLengths(t, known, missing, importRoot)
 
 	for cell, mismatch := range known {
 		t.Errorf("stale known mismatch: %s %s", cell, mismatch)
@@ -207,6 +208,32 @@ func trapOracleRequiredTypes(t *testing.T, known map[string]string, missing stri
 	trapOracleFixture(t, known, "r27_1/target_arm", missing+missingLength+
 		"fn selected() -> usize { if target::os == target::Os::Linux { return len(f()); } return 0usize; }\n"+
 		sibling, nil, importRoot, linux, mac)
+}
+
+// R28-1 (T9, T17, T29, I19): a layout operand can be a required type premise.
+// R28-2 (G9, G10, G30, T9): a checked repeat needs its length even in an unselected arm.
+func trapOracleRequiredLengths(t *testing.T, known map[string]string, missing string, importRoot trapOracleRoot) {
+	t.Helper()
+	const sibling = "fn sibling() {}\n"
+	const caller = "fn selected() -> usize { return len(f()); }\n"
+	const failedLength = "const N: usize = missing::VALUE;\n"
+	const g30Repeat = "fn selected() { if false { let a = [1u8; N]; _ = a; } }\n"
+	const activeRepeat = "fn selected() { let a = [1u8; N]; _ = a; }\n"
+	for _, fixture := range []struct{ name, body string }{
+		{"r28_1/direct_sizeof", "fn f() -> [u8; sizeof(missing::T)] { return [1u8]; }\n" + caller},
+		{"r28_1/const_sizeof", "const N: usize = sizeof(missing::T);\n" +
+			"fn f() -> [u8; N] { return [1u8]; }\n" + caller},
+		{"r28_2/g30_repeat", failedLength + g30Repeat},
+		{"r28_2/active_repeat", failedLength + activeRepeat},
+	} {
+		trapOracleFixture(t, known, fixture.name, missing+fixture.body+sibling, nil, importRoot,
+			trapOracleUnavailable("selected", trapOracleBlocked), trapOracleUnavailable("sibling", trapOracleReady))
+	}
+
+	trapOracleFixture(t, known, "r28_1/healthy_sizeof", "fn f() -> [u8; sizeof(u8)] { return [1u8]; }\n"+caller+sibling,
+		nil, trapOracleRoot{}, trapOracleUnavailable("selected", trapOracleReady))
+	trapOracleFixture(t, known, "r28_2/healthy_repeat", "const N: usize = 1usize;\n"+g30Repeat+sibling,
+		nil, trapOracleRoot{}, trapOracleUnavailable("selected", trapOracleReady))
 }
 
 func trapOracleFixture(t *testing.T, known map[string]string, name, source string, files map[string]string,
