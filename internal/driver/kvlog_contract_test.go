@@ -81,7 +81,7 @@ func TestKvlogContracts(t *testing.T) {
 				t.Errorf("check: got %s (%d), want %s (%d)", r.Outcome, exit, tc.outcome, tc.exit)
 			}
 			checkKvlogSubjects(t, r, tc.subjects)
-			want := slices.Clone(tc.errors)
+			want := kvlogRuleErrors(t, dir, tc.errors)
 			if tc.name == "allocating_helper" {
 				want = append(want, kvlogAllocationErrors(t, dir)...)
 			}
@@ -178,6 +178,40 @@ func kvlogCostError(code, target, function string, decl any, terminal diag.Relat
 	return fmt.Sprintf("%s %s %s at %+v terminal=%+v", code, target, function, decl, terminal)
 }
 
+func kvlogRuleErrors(t *testing.T, dir string, errors []string) []string {
+	t.Helper()
+	var want []string
+	for _, errorText := range errors {
+		path, start, end := kvlogAPI, "@noalloc\npub fn lookup_byte(", "\n}"
+		switch {
+		case strings.Contains(errorText, "decl "+kvlogExtra):
+			start, end = "pub fn extra() {}", ""
+		case strings.Contains(errorText, "decl "+kvlogQuery):
+			source := kvlogRead(t, dir, path)
+			if !strings.Contains(source, start) {
+				start = "pub fn lookup_byte("
+			}
+		case strings.Contains(errorText, "trusted_fn"):
+			path, start = kvlogRows, "@trusted(\"The host supplies the observer under its declared contract.\")\nfn slot_for_key("
+		case strings.Contains(errorText, "foreign_call"):
+			path, start, end = kvlogRows, "observe_lookup(1u8)", ""
+		default:
+			t.Fatalf("no primary span for %s", errorText)
+		}
+		source := kvlogRead(t, dir, path)
+		span := kvlogSpan(t, path, source, start)
+		if end != "" {
+			offset := strings.Index(source[span.End:], end)
+			if offset < 0 {
+				t.Fatalf("%s: no declaration end for %s", path, start)
+			}
+			span.End += offset + len(end)
+		}
+		want = append(want, fmt.Sprintf("%s at %+v", errorText, span))
+	}
+	return want
+}
+
 func checkKvlogErrors(t *testing.T, r *result.Result, want []string) {
 	t.Helper()
 	var got []string
@@ -195,7 +229,7 @@ func checkKvlogErrors(t *testing.T, r *result.Result, want []string) {
 			}
 			got = append(got, kvlogCostError(d.Code, d.Target, function, d.Span, terminal))
 		default:
-			got = append(got, fmt.Sprintf("%s %s %s %s witness=%q", d.Code, d.Target, d.Rule, d.Subject, d.Witness))
+			got = append(got, fmt.Sprintf("%s %s %s %s witness=%q at %+v", d.Code, d.Target, d.Rule, d.Subject, d.Witness, d.Span))
 		}
 	}
 	slices.Sort(got)
@@ -231,16 +265,17 @@ func kvlogAllocationErrors(t *testing.T, dir string) []string {
 			diag.Related{Role: cost.kind, Span: terminal}))
 
 		witness := kvlogWitness(t, dir, cost.id, cost.status)
-		if cost.kind == "unavailable" && len(witness) != 1 {
-			t.Errorf("%s witness: got %d steps, want 1 for a direct unavailable call: %+v",
-				cost.id, len(witness), witness)
-		}
-		want := map[string]any{"kind": cost.kind, "span": terminal, "owner": cost.owner}
+		step := map[string]any{"kind": cost.kind, "span": terminal, "owner": cost.owner}
 		if cost.callee != "" {
-			want["callee"] = cost.callee
+			step["callee"] = cost.callee
 		}
-		if len(witness) == 0 || !reflect.DeepEqual(witness[len(witness)-1], want) {
-			t.Errorf("%s witness: got %+v, want terminal %+v", cost.id, witness, want)
+		want := []map[string]any{step}
+		if cost.id == kvlogLatest {
+			call := kvlogSpan(t, kvlogRows, source, "(find)(table, a, key)")
+			want = append([]map[string]any{{"kind": "call", "span": call, "owner": kvlogLatest, "callee": kvlogHelper}}, want...)
+		}
+		if !reflect.DeepEqual(witness, want) {
+			t.Errorf("%s witness: got %+v, want %+v", cost.id, witness, want)
 		}
 	}
 	return errors
