@@ -1,6 +1,5 @@
-// Package plan reads build.plan.json and checks its form (G4, G5, J1-J14).
-// What needs the file system or another file (J3 existence, J4-J6, J8-J11,
-// J13 digest) is not checked here.
+// Package plan reads build.plan.json and resolves local package graphs
+// (G4, G5, G7, J1–J5).
 package plan
 
 import (
@@ -69,6 +68,10 @@ type Benchmark struct {
 // version or the top level is unusable) and the diagnostics in increasing
 // offset order.
 func Parse(f *source.File) (*Plan, []diag.Occurrence) {
+	return parsePlan(f, false)
+}
+
+func parsePlan(f *source.File, dependency bool) (*Plan, []diag.Occurrence) {
 	b := f.Bytes
 	whole := func(msg string) (*Plan, []diag.Occurrence) {
 		return nil, []diag.Occurrence{diag.At("PLAN.0001", diag.Error,
@@ -117,14 +120,14 @@ func Parse(f *source.File) (*Plan, []diag.Occurrence) {
 		"tests", "benchmarks"}, []string{"schema", "package", "targets", "toolchain"})
 	if v := f2["package"]; v != nil {
 		p.Package, _ = c.form(v, lex.IsIdent, "an identifier")
+		if reservedPackage(p.Package) {
+			c.at("PLAN.0005", v, quote(p.Package)+" is reserved as a package name (J47)")
+		}
 	}
 	if v := f2["source_root"]; v != nil {
 		if s, ok := c.path(v, false); ok {
 			p.SourceRoot = s
 		}
-	}
-	if v := f2["products"]; v != nil {
-		p.Products = c.products(v)
 	}
 	if v := f2["targets"]; v != nil {
 		p.Targets = c.targets(v)
@@ -132,14 +135,25 @@ func Parse(f *source.File) (*Plan, []diag.Occurrence) {
 	if v := f2["dependencies"]; v != nil {
 		p.Dependencies = c.dependencies(v)
 	}
-	if v := f2["toolchain"]; v != nil {
-		p.Toolchain, _ = c.form(v, isName, "a name")
-	}
 	if v := f2["bindings"]; v != nil {
 		p.Bindings = c.paths(v)
 	}
+
+	// J5, J42: validate the shape of unused fields without applying their
+	// value constraints. Only the declared fixture paths are used (J44).
+	c.schemaOnly = dependency
+	unused := p
+	if dependency {
+		unused = &Plan{}
+	}
+	if v := f2["products"]; v != nil {
+		unused.Products = c.products(v)
+	}
+	if v := f2["toolchain"]; v != nil {
+		unused.Toolchain, _ = c.form(v, isName, "a name")
+	}
 	if v := f2["policy"]; v != nil {
-		p.Policy = c.paths(v)
+		unused.Policy = c.paths(v)
 	}
 	if v := f2["fixtures"]; v != nil {
 		p.Fixtures = c.fixtures(v)
@@ -148,10 +162,10 @@ func Parse(f *source.File) (*Plan, []diag.Occurrence) {
 		p.CompileFixtures = c.compileFixtures(v)
 	}
 	if v := f2["tests"]; v != nil {
-		c.tests(v, &p.Tests)
+		c.tests(v, &unused.Tests)
 	}
 	if v := f2["benchmarks"]; v != nil {
-		p.Benchmarks = c.benchmarks(v)
+		unused.Benchmarks = c.benchmarks(v)
 	}
 
 	sort.SliceStable(c.ds, func(i, j int) bool {
@@ -161,6 +175,11 @@ func Parse(f *source.File) (*Plan, []diag.Occurrence) {
 		return nil, c.ds
 	}
 	return p, c.ds
+}
+
+// J47
+func reservedPackage(s string) bool {
+	return s == "target" || s == "thread"
 }
 
 func cutDot(s string) (string, string, bool) {
@@ -174,8 +193,9 @@ func cutDot(s string) (string, string, bool) {
 
 // checker collects diagnostics while the tree is walked.
 type checker struct {
-	f  *source.File
-	ds []diag.Occurrence
+	f          *source.File
+	ds         []diag.Occurrence
+	schemaOnly bool
 }
 
 func (c *checker) report(code string, start, end int, msg string) {
@@ -235,7 +255,7 @@ func (c *checker) form(n *node, ok func(string) bool, what string) (string, bool
 	if !good {
 		return "", false
 	}
-	if !ok(s) {
+	if !c.schemaOnly && !ok(s) {
 		c.at("PLAN.0005", n, quote(s)+" is not "+what)
 		return "", false
 	}
@@ -256,6 +276,14 @@ func (c *checker) path(n *node, dep bool) (string, bool) {
 	return s, true
 }
 
+// J42: an unused path is validated as a JSON string only.
+func (c *checker) unusedPath(n *node) (string, bool) {
+	if c.schemaOnly {
+		return c.str(n)
+	}
+	return c.path(n, false)
+}
+
 // list returns the elements of an array (PLAN.0005 otherwise).
 func (c *checker) list(n *node) ([]*node, bool) {
 	if n.kind != kArr {
@@ -267,7 +295,7 @@ func (c *checker) list(n *node) ([]*node, bool) {
 
 // unique reports PLAN.0007 at n when s is already in seen.
 func (c *checker) unique(seen map[string]bool, s string, n *node, what string) {
-	if seen[s] {
+	if !c.schemaOnly && seen[s] {
 		c.at("PLAN.0007", n, what+" "+quote(s)+" is listed twice")
 	}
 	seen[s] = true
@@ -282,7 +310,7 @@ func (c *checker) paths(n *node) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, e := range els {
-		if s, ok := c.path(e, false); ok {
+		if s, ok := c.unusedPath(e); ok {
 			c.unique(seen, s, e, "the path")
 			out = append(out, s)
 		}
@@ -294,6 +322,9 @@ func (c *checker) paths(n *node) []string {
 func (c *checker) integer(n *node) (int, bool) {
 	if n.kind != kNum {
 		c.mismatch(n, "expected an integer, found "+n.kind.String())
+		return 0, false
+	}
+	if c.schemaOnly {
 		return 0, false
 	}
 	v, ok := parseInt(n.s)
@@ -426,6 +457,9 @@ func (c *checker) dependencies(n *node) map[string]Dependency {
 			c.report("PLAN.0005", m.ks, m.ke, quote(m.key)+" is not an identifier")
 			continue
 		}
+		if reservedPackage(m.key) {
+			c.report("PLAN.0005", m.ks, m.ke, quote(m.key)+" is reserved as a package name (J47)")
+		}
 		v := c.object(m.val, []string{"path"}, []string{"path"})
 		if v == nil {
 			continue
@@ -446,7 +480,7 @@ func (c *checker) fixtures(n *node) map[string]RuleFixture {
 	}
 	out := map[string]RuleFixture{}
 	for _, m := range n.mems {
-		if !lex.IsIdent(m.key) {
+		if !c.schemaOnly && !lex.IsIdent(m.key) {
 			c.report("PLAN.0005", m.ks, m.ke, quote(m.key)+" is not an identifier")
 			continue
 		}
@@ -566,7 +600,7 @@ func (c *checker) benchmarks(n *node) []Benchmark {
 			b.Function, _ = c.form(v, isDPath, "a declaration path")
 		}
 		if v := m["fixture"]; v != nil {
-			b.Fixture, _ = c.path(v, false)
+			b.Fixture, _ = c.unusedPath(v)
 		}
 		if v := m["fixture_digest"]; v != nil {
 			b.FixtureDigest, _ = c.form(v, isDigest, "a digest of the form sha256:<64 hex digits>")
@@ -590,10 +624,12 @@ func (c *checker) benchmarks(n *node) []Benchmark {
 		if v := m["margin"]; v != nil {
 			if v.kind != kNum {
 				c.mismatch(v, "expected a number, found "+v.kind.String())
-			} else if x, ok := lit.DecimalFloat(v.s, 64); !ok || x <= 0 {
-				c.at("PLAN.0005", v, v.s+" is not a number greater than zero (J14)")
-			} else {
-				b.Margin = &x
+			} else if !c.schemaOnly {
+				if x, ok := lit.DecimalFloat(v.s, 64); !ok || x <= 0 {
+					c.at("PLAN.0005", v, v.s+" is not a number greater than zero (J14)")
+				} else {
+					b.Margin = &x
+				}
 			}
 		}
 		out = append(out, b)

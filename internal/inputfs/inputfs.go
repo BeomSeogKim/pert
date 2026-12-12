@@ -40,11 +40,16 @@ func listDirectory(root *os.Root) ([]fs.DirEntry, error) {
 }
 
 func (d *Reader) Open(name string) (fs.File, error) {
-	return d.open(name, false)
+	return d.open(name, fileOrDirectory)
+}
+
+// OpenDir opens an exact directory entry (J3, J45).
+func (d *Reader) OpenDir(name string) (fs.File, error) {
+	return d.open(name, directory)
 }
 
 func (d *Reader) ReadFile(name string) ([]byte, error) {
-	f, err := d.open(name, true)
+	f, err := d.open(name, regularFile)
 	if err != nil {
 		return nil, err
 	}
@@ -52,8 +57,16 @@ func (d *Reader) ReadFile(name string) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-func (d *Reader) open(name string, regular bool) (fs.File, error) {
-	f, err := d.openPath(name, regular)
+type entryKind int
+
+const (
+	fileOrDirectory entryKind = iota
+	directory
+	regularFile
+)
+
+func (d *Reader) open(name string, kind entryKind) (fs.File, error) {
+	f, err := d.openPath(name, kind)
 	if err != nil {
 		// Only the logical input path belongs in diagnostics.
 		if pathErr, ok := err.(*fs.PathError); ok {
@@ -64,7 +77,7 @@ func (d *Reader) open(name string, regular bool) (fs.File, error) {
 	return f, nil
 }
 
-func (d *Reader) openPath(name string, regular bool) (*os.File, error) {
+func (d *Reader) openPath(name string, kind entryKind) (*os.File, error) {
 	if _, err := filepath.Localize(name); err != nil {
 		return nil, ErrPath
 	}
@@ -74,7 +87,7 @@ func (d *Reader) openPath(name string, regular bool) (*os.File, error) {
 	}
 	defer root.Close()
 	if name == "." {
-		if regular {
+		if kind == regularFile {
 			return nil, ErrPath
 		}
 		return root.Open(".")
@@ -104,8 +117,8 @@ func (d *Reader) openPath(name string, regular bool) (*os.File, error) {
 			return nil, err
 		}
 		if info.Mode().Type() != entries[i].Type() ||
-			!info.IsDir() && (more || !info.Mode().IsRegular()) ||
-			info.IsDir() && !more && regular {
+			!info.IsDir() && (more || kind == directory || !info.Mode().IsRegular()) ||
+			info.IsDir() && !more && kind == regularFile {
 			return nil, ErrPath
 		}
 		if !more {
