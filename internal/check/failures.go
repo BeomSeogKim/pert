@@ -53,6 +53,11 @@ func (prog *Program) FunctionHasBlockedPremise(target string, function source.Sp
 			return true
 		}
 	}
+	for _, length := range prog.Info.requiredRepeats[function] {
+		if prog.Info.failedRepeatImports[length] != nil && !insideArm(diag.FromSource(bodySpan(length)), excluded) {
+			return true
+		}
+	}
 	checked := make(map[*Const]bool)
 	for _, use := range prog.Info.namedPremiseUses[function] {
 		if insideArm(diag.FromSource(use.span), excluded) {
@@ -75,7 +80,7 @@ func (prog *Program) FunctionHasBlockedPremise(target string, function source.Sp
 			if prog.Info.requiredTypeImportFailure(object.Decl.Type) != nil {
 				return true
 			}
-			// T9, I2: elaboration evaluated the length's reached values.
+			// T9, I2: length evaluation records the reached value failure.
 			if use.arrayLength {
 				continue
 			}

@@ -248,7 +248,9 @@ type Info struct {
 	// D6, D27: suppressed import roots and the uses that need those premises.
 	failedImports       map[*syntax.Path]*Import
 	failedLengthImports map[*syntax.ArrayType]*Import
+	failedRepeatImports map[syntax.Expr]*Import
 	requiredArrays      map[source.Span][]*syntax.ArrayType
+	requiredRepeats     map[source.Span][]syntax.Expr
 	namedPremiseUses    map[source.Span][]namedPremiseUse
 	// Defs maps each declaring identifier to its object.
 	Defs map[*syntax.Ident]Object

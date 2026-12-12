@@ -13,6 +13,7 @@ import (
 func TestRequiredTypeImportFailure(t *testing.T) {
 	tests := []struct {
 		name, src string
+		target    string
 		blocked   bool
 		extra     []string
 	}{
@@ -51,19 +52,72 @@ const BAD: bool = missing::VALUE;
 fn selected() -> usize { return len(callee()); }`,
 			extra: []string{"TYPE.0001@BAD"},
 		},
+		{
+			name: "layout operand in a result length",
+			src: `fn callee() -> [u8; sizeof(missing::T)] { return [1u8]; }
+fn selected() -> usize { return len(callee()); }`,
+			blocked: true,
+		},
+		{
+			name: "layout operand through a reached constant",
+			src: `fn runtime() -> usize { return 1usize; }
+const N: usize = if true { sizeof(missing::T) } else { runtime() };
+fn callee() -> [u8; N] { return [1u8]; }
+fn selected() -> usize { return len(callee()); }`,
+			blocked: true,
+			extra:   []string{"CONST.0002@runtime()"},
+		},
+		{
+			name: "layout operand in an unevaluated initializer arm",
+			src: `const N: usize = if true { 1usize } else { sizeof(missing::T) };
+fn callee() -> [u8; N] { return [1u8]; }
+fn selected() -> usize { return len(callee()); }`,
+		},
+		{
+			name: "repeat length in a checked unselected arm",
+			src: `const N: usize = missing::VALUE;
+fn selected() { if false { let a = [1u8; N]; _ = a; } }`,
+			blocked: true,
+		},
+		{
+			name: "repeat length in a checked unselected arm on Linux",
+			src: `const N: usize = missing::VALUE;
+fn selected() { if target::os == target::Os::Linux {
+  if false { let a = [1u8; N]; _ = a; }
+} }`,
+			target:  linuxTarget,
+			blocked: true,
+		},
+		{
+			name: "repeat length in an excluded arm on Darwin",
+			src: `const N: usize = missing::VALUE;
+fn selected() { if target::os == target::Os::Linux {
+  if false { let a = [1u8; N]; _ = a; }
+} }`,
+		},
+		{
+			name: "repeat length with an unevaluated initializer dependency",
+			src: `const BAD: usize = missing::VALUE;
+const N: usize = if true { 1usize } else { BAD };
+fn selected() { if false { let a = [1u8; N]; _ = a; } }`,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			target := tc.target
+			if target == "" {
+				target = macTarget
+			}
 			src := "import app::missing;\n" + tc.src + "\nfn sibling() {}"
 			prog := program(t, map[string]string{"app::m": src})
 			findings := Collect(prog)
 			findings = append(findings, Resolve(prog)...)
-			findings = append(findings, DeclTypesTarget(prog, macTarget)...)
-			findings = append(findings, Bodies(prog, prog.TargetDescriptor(macTarget).PointerBits)...)
-			if reports := prog.SelectTargetArms([]string{macTarget}); len(reports) != 0 {
+			findings = append(findings, DeclTypesTarget(prog, target)...)
+			findings = append(findings, Bodies(prog, prog.TargetDescriptor(target).PointerBits)...)
+			if reports := prog.SelectTargetArms([]string{macTarget, linuxTarget}); len(reports) != 0 {
 				t.Fatalf("unchecked target arms: %v", reports)
 			}
-			findings = Cascades(prog.TargetFindings(findings, macTarget))
+			findings = Cascades(prog.TargetFindings(findings, target))
 
 			var got []string
 			for _, finding := range findings {
@@ -82,7 +136,7 @@ fn selected() -> usize { return len(callee()); }`,
 					continue
 				}
 				want := fn.Name.Name == "selected" && tc.blocked
-				if got := prog.FunctionHasBlockedPremise(macTarget, fn.Sp); got != want {
+				if got := prog.FunctionHasBlockedPremise(target, fn.Sp); got != want {
 					t.Errorf("%s blocked premise: got %v, want %v", fn.Name.Name, got, want)
 				}
 			}

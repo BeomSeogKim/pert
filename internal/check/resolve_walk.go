@@ -217,7 +217,16 @@ func (r *resolver) expr(expr syntax.Expr, scope *Scope) {
 		for _, elem := range e.Elems {
 			r.expr(elem, scope)
 		}
-		r.expr(e.Repeat, scope)
+		if e.Repeat != nil {
+			if r.function != nil {
+				fn := r.function.Sp
+				r.info.requiredRepeats[fn] = append(r.info.requiredRepeats[fn], e.Repeat)
+			}
+			arrayLength := r.arrayLength
+			r.arrayLength = true
+			r.expr(e.Repeat, scope)
+			r.arrayLength = arrayLength
+		}
 	case *syntax.TypedCallExpr:
 		r.ident(scope, e.Head)
 		for _, arg := range e.TArgs {

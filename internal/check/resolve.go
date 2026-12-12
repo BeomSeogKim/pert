@@ -19,7 +19,9 @@ func Resolve(prog *Program) []diag.Occurrence {
 	prog.Info.failedImportUses = make(map[source.Span][]source.Span)
 	prog.Info.failedImports = make(map[*syntax.Path]*Import)
 	prog.Info.failedLengthImports = make(map[*syntax.ArrayType]*Import)
+	prog.Info.failedRepeatImports = make(map[syntax.Expr]*Import)
 	prog.Info.requiredArrays = make(map[source.Span][]*syntax.ArrayType)
+	prog.Info.requiredRepeats = make(map[source.Span][]syntax.Expr)
 	prog.Info.namedPremiseUses = make(map[source.Span][]namedPremiseUse)
 	r := resolver{
 		info:     prog.Info,

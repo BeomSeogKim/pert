@@ -107,6 +107,10 @@ func (c *typeChecker) declConst(e syntax.Expr, want types.Type, target targetfil
 // its length. Only evaluate the selected paths of constant expressions.
 func (c *bodyChecker) repeatLength(e syntax.Expr) (uint64, bool) {
 	value, fail := c.evalLength(e, bodySize, make(map[*Const]bool))
+	// D27, T9: the reached length is a typing premise even under G30.
+	if fail != nil && fail.importRoot != nil {
+		c.info.failedRepeatImports[e] = fail.importRoot
+	}
 	c.reportConstForms(e, "array length uses a form outside constant expressions", fail)
 	if fail == nil && value.typ == bodySize {
 		return value.number.Uint64(), true
@@ -453,7 +457,11 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 		}
 		_, _, state := Layout(t, c.ptrBits)
 		if state == Unknown {
-			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, dependent: true}
+			// D6, D27, T17: retain the failed import of this reached type operand.
+			return lengthValue{}, &lengthFailure{
+				code: "CONST.0002", expr: e, dependent: true,
+				importRoot: c.info.requiredTypeImportFailure(e.Type),
+			}
 		}
 		if state == Sized {
 			if e.Op == "offsetof" {
