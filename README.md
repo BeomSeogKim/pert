@@ -397,6 +397,16 @@ are the evidence for each item.
   function definition by exact ID (D25, D26). Stage 0 returns
   `unavailable` with `not_observable` for a checked definition because
   trap analysis (C33 to C45, C49, V32, V33) is pending.
+  The R29-1 (T240) call-length case misclassifies the unavailable reason
+  for a caller `selected` using `len(f())` when `f` has a result array
+  length `missing::n()` and the imported module `probe::missing` is absent.
+  In both text and JSON, `id` and `span` report
+  `not_observable` instead of `stage_not_reached`. The outcome remains
+  `unavailable` (exit 2). On `aarch64-apple-darwin` in debug, an
+  independent sibling correctly reports `not_observable` in both fields
+  in both formats. WP6 replaces the stub. The
+  [walkthrough](docs/stage0.md#trap-witness-limitation) gives the input,
+  configuration and independent sibling control.
   `noalloc-witness` rows carry no `assumptions` (V34, V35), and an indirect
   call through a contracted function type is not yet limited to the
   functions of that exact type (C48). The dependency rules (S41, S42, J42

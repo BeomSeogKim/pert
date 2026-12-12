@@ -218,6 +218,40 @@ data={"unique_sites":5,"unknown_foreign_bodies":0}
 How a site ID stays stable across edits is in
 [site-identity.md](site-identity.md).
 
+## Trap-witness limitation
+
+R29-1 (T240) records a stage-0 reason-classification failure for the following
+`probe/src/m.pert` input. The module `probe::missing` is absent.
+
+```pert
+import probe::missing;
+fn f() -> [u8; missing::n()] { return [1u8]; }
+fn selected() -> usize { return len(f()); }
+fn sibling() {}
+```
+
+The required constant length cannot be established, so `f` has an invalid
+result type. Checking `selected` needs that result signature to type
+`len(f())`. For `probe::m::selected`, D27 and V36 require
+`stage_not_reached` in both the `id` and `span` unavailable fields. Stage 0
+instead reports `not_observable` in both fields, in compact text and JSON.
+For the independent `probe::m::sibling`, `not_observable` in both fields is
+correct. Its body does not depend on the invalid signature, but stage 0 does
+not provide trap analysis. Both queries return `unavailable`, exit 2, with
+one row with empty data and `end.complete=false`. This is a failure of the
+reason classification. WP6 replaces the trap-analysis stub.
+
+From the locked package directory, select each function with
+`pert query trap-witness --target aarch64-apple-darwin probe::m::selected`
+or `pert query trap-witness --target aarch64-apple-darwin probe::m::sibling`.
+Add `--json` before `query` for JSON output.
+
+The checked fixture used a generated lock on `aarch64-apple-darwin` with
+the debug configuration. Both formats reported `NAME.0001` for the missing
+import and `CONST.0002` for the required length. Whether the second
+diagnostic is independently required or a cascade remains open. This example
+does not describe every missing-import case.
+
 ## Formatting
 
 ```console
