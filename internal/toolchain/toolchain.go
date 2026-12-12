@@ -362,21 +362,36 @@ func WriteLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, error) {
 	return writeLock(p, tc, pkgDir, nil)
 }
 
+// WriteRootLock builds the same root-only lock as WriteLock, retaining each
+// binding acquisition error separately (D6, J36, J38). As in WriteLock, p uses
+// logical binding paths. A failure returns no candidate.
+func WriteRootLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, []error) {
+	return buildLock(p, tc, pkgDir, nil, true)
+}
+
 func writeLock(p *plan.Plan, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency) ([]byte, error) {
+	b, failures := buildLock(p, tc, pkgDir, deps, false)
+	if len(failures) != 0 {
+		return nil, failures[0]
+	}
+	return b, nil
+}
+
+func buildLock(p *plan.Plan, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency, collectBindingErrors bool) ([]byte, []error) {
 	version := "0"
 	if b, err := os.ReadFile(filepath.Join(tc.Root, "VERSION")); err == nil {
 		if v := strings.TrimSpace(string(b)); v != "" {
 			version = v
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		return nil, []error{err}
 	}
 
 	comps := map[string]string{}
 	for _, name := range sortedKeys(tc.Components) {
 		d, err := tc.ComponentDigest(name)
 		if err != nil {
-			return nil, fmt.Errorf("component %q: %w", name, err)
+			return nil, []error{fmt.Errorf("component %q: %w", name, err)}
 		}
 		comps[name] = d
 	}
@@ -384,25 +399,33 @@ func writeLock(p *plan.Plan, tc *Toolchain, pkgDir string, deps map[string]Resol
 	for _, t := range p.Targets {
 		d, err := tc.DescriptorDigest(t.ID)
 		if err != nil {
-			return nil, fmt.Errorf("descriptor of %q: %w", t.ID, err)
+			return nil, []error{fmt.Errorf("descriptor of %q: %w", t.ID, err)}
 		}
 		targets[t.ID] = d
 	}
 	bindings := map[string]string{}
 	fsys := inputfs.Dir(pkgDir)
+	var failures []error
 	for _, path := range p.Bindings {
 		d, err := bindingDigest(p, fsys, path)
 		if err != nil {
-			return nil, fmt.Errorf("binding %q: %w", path, err)
+			failures = append(failures, fmt.Errorf("binding %q: %w", path, err))
+			if !collectBindingErrors {
+				break
+			}
+			continue
 		}
 		bindings[path] = d
+	}
+	if len(failures) != 0 {
+		return nil, failures
 	}
 	dependencies := make(map[string]plan.LockDependency, len(deps))
 	for _, name := range sortedKeys(deps) {
 		dep := deps[name]
 		digest, files, err := dependencyDigests(pkgDir, dep, nil)
 		if err != nil {
-			return nil, fmt.Errorf("dependency %q: %w", name, err)
+			return nil, []error{fmt.Errorf("dependency %q: %w", name, err)}
 		}
 		dependencies[name] = plan.LockDependency{Path: dep.Path, Digest: digest}
 		for path, digest := range files {

@@ -245,19 +245,23 @@ func (c *checkRun) prepareLock() ([]byte, []diag.Occurrence) {
 	}
 	p := *c.plan
 	p.Bindings = logicalBindings(c.plan)
-	b, err := toolchain.WriteLock(&p, tc, c.dir)
-	if err != nil {
+	b, failures := toolchain.WriteRootLock(&p, tc, c.dir)
+	if len(failures) == 0 {
+		return b, nil
+	}
+	findings := make([]diag.Occurrence, 0, len(failures))
+	for _, err := range failures {
 		// J38: absence differs from a symlink or an entry of the wrong kind.
 		code := "PLAN.0020"
 		if errors.Is(err, inputfs.ErrPath) {
 			code = "PLAN.0008"
 		}
-		return nil, localPinDiagnostics([]diag.Occurrence{{
+		findings = append(findings, diag.Occurrence{
 			Code: code, Sev: diag.Error, Span: unavailable("missing_prerequisite"),
 			Msg: "cannot write the lock: " + err.Error() + " (J36)",
-		}}, c.dir, root, "")
+		})
 	}
-	return b, nil
+	return nil, localPinDiagnostics(findings, c.dir, root, "")
 }
 
 // J36: publish the validated candidate only after its inputs resolve.
