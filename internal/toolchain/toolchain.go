@@ -234,8 +234,8 @@ func (t *Toolchain) readTree(rel string, keep map[string][]byte) (string, error)
 	return plan.TreeDigest(files), nil
 }
 
-func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
-	data, err := readBinding(p, pkgDir, logical)
+func bindingDigest(p *plan.Plan, fsys fs.FS, logical string) (string, error) {
+	data, err := readBinding(p, fsys, logical)
 	if err != nil {
 		return "", err
 	}
@@ -244,12 +244,12 @@ func bindingDigest(p *plan.Plan, pkgDir, logical string) (string, error) {
 
 // J3, G25, J38: the binding's logical path has the package prefix, followed by
 // a regular file path spelled exactly as it appears under the package root.
-func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
+func readBinding(p *plan.Plan, fsys fs.FS, logical string) ([]byte, error) {
 	rest, ok := strings.CutPrefix(logical, p.Package+"/")
 	if !ok || !isPath(rest) {
 		return nil, fmt.Errorf("%q is not a logical path of package %q: %w", logical, p.Package, inputfs.ErrPath)
 	}
-	return inputfs.Dir(pkgDir).ReadFile(rest)
+	return fs.ReadFile(fsys, rest)
 }
 
 // Verify recomputes every pinned digest of lock against tc and the
@@ -261,10 +261,10 @@ func readBinding(p *plan.Plan, pkgDir, logical string) ([]byte, error) {
 // Dependencies are not supported yet: a lock with dependencies is
 // PLAN.0019 with a message saying so.
 func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.Occurrence {
-	return verify(p, lock, tc, pkgDir, nil, nil)
+	return verify(p, lock, tc, pkgDir, nil, nil, nil)
 }
 
-func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetFiles, bindingFiles map[string][]byte) []diag.Occurrence {
+func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency, targetFiles, bindingFiles map[string][]byte) []diag.Occurrence {
 	var ds []diag.Occurrence
 	add := func(code, msg string) { ds = append(ds, occ(code, msg)) }
 
@@ -281,7 +281,7 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetF
 		}
 	}
 
-	if len(lock.Dependencies) > 0 {
+	if deps == nil && len(lock.Dependencies) > 0 {
 		add("PLAN.0019", "the lock has dependencies; dependencies are not supported yet (J19)")
 	}
 
@@ -318,13 +318,14 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetF
 
 	bindings := append([]string(nil), p.Bindings...)
 	sort.Strings(bindings)
+	fsys := inputfs.Dir(pkgDir)
 	for _, path := range bindings {
 		lb, ok := lock.Bindings[path]
 		if !ok {
 			add("PLAN.0018", "the lock has no binding entry "+quote(path)+" (J16)")
 			continue
 		}
-		data, err := readBinding(p, pkgDir, path)
+		data, err := readBinding(p, fsys, path)
 		if errors.Is(err, inputfs.ErrPath) {
 			add("PLAN.0008", "the binding file "+quote(path)+" "+err.Error()+" (J3, G25)")
 			continue
@@ -339,7 +340,7 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, targetF
 			return plan.FileDigest(data), nil
 		})
 	}
-	return ds
+	return append(ds, verifyDependencyPins(lock, pkgDir, deps, bindingFiles)...)
 }
 
 func quote(s string) string { return fmt.Sprintf("%q", s) }
@@ -358,6 +359,10 @@ func sortedKeys[V any](m map[string]V) []string {
 // Root/VERSION (trimmed; "0" when absent), one descriptor per declared
 // target, the bindings' file digests, no dependencies.
 func WriteLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, error) {
+	return writeLock(p, tc, pkgDir, nil)
+}
+
+func writeLock(p *plan.Plan, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency) ([]byte, error) {
 	version := "0"
 	if b, err := os.ReadFile(filepath.Join(tc.Root, "VERSION")); err == nil {
 		if v := strings.TrimSpace(string(b)); v != "" {
@@ -384,12 +389,25 @@ func WriteLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, error) {
 		targets[t.ID] = d
 	}
 	bindings := map[string]string{}
+	fsys := inputfs.Dir(pkgDir)
 	for _, path := range p.Bindings {
-		d, err := bindingDigest(p, pkgDir, path)
+		d, err := bindingDigest(p, fsys, path)
 		if err != nil {
 			return nil, fmt.Errorf("binding %q: %w", path, err)
 		}
 		bindings[path] = d
+	}
+	dependencies := make(map[string]plan.LockDependency, len(deps))
+	for _, name := range sortedKeys(deps) {
+		dep := deps[name]
+		digest, files, err := dependencyDigests(pkgDir, dep, nil)
+		if err != nil {
+			return nil, fmt.Errorf("dependency %q: %w", name, err)
+		}
+		dependencies[name] = plan.LockDependency{Path: dep.Path, Digest: digest}
+		for path, digest := range files {
+			bindings[path] = digest
+		}
 	}
 
 	var w bytes.Buffer
@@ -400,20 +418,20 @@ func WriteLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, error) {
 		enc.Encode(s)
 		return strings.TrimSuffix(b.String(), "\n")
 	}
-	// object writes a map as an object whose entries sit at depth; val
-	// renders one value.
-	object := func(m map[string]string, depth int, val func(string) string) {
-		if len(m) == 0 {
+	// object writes sorted keys with entries at depth; val renders a value
+	// for the given key.
+	object := func(keys []string, depth int, val func(string) string) {
+		if len(keys) == 0 {
 			w.WriteString("{}")
 			return
 		}
 		in := strings.Repeat("  ", depth+1)
 		w.WriteString("{\n")
-		for i, k := range sortedKeys(m) {
+		for i, k := range keys {
 			if i > 0 {
 				w.WriteString(",\n")
 			}
-			w.WriteString(in + str(k) + ": " + val(m[k]))
+			w.WriteString(in + str(k) + ": " + val(k))
 		}
 		w.WriteString("\n" + strings.Repeat("  ", depth) + "}")
 	}
@@ -421,11 +439,18 @@ func WriteLock(p *plan.Plan, tc *Toolchain, pkgDir string) ([]byte, error) {
 	w.WriteString("    " + str(p.Toolchain) + ": {\n")
 	w.WriteString("      \"version\": " + str(version) + ",\n")
 	w.WriteString("      \"components\": ")
-	object(comps, 3, str)
+	object(sortedKeys(comps), 3, func(name string) string { return str(comps[name]) })
 	w.WriteString("\n    }\n  },\n  \"targets\": ")
-	object(targets, 1, func(d string) string { return "{\n      \"descriptor\": " + str(d) + "\n    }" })
-	w.WriteString(",\n  \"dependencies\": {},\n  \"bindings\": ")
-	object(bindings, 1, str)
+	object(sortedKeys(targets), 1, func(id string) string {
+		return "{\n      \"descriptor\": " + str(targets[id]) + "\n    }"
+	})
+	w.WriteString(",\n  \"dependencies\": ")
+	object(sortedKeys(dependencies), 1, func(name string) string {
+		dep := dependencies[name]
+		return "{\n      \"path\": " + str(dep.Path) + ",\n      \"digest\": " + str(dep.Digest) + "\n    }"
+	})
+	w.WriteString(",\n  \"bindings\": ")
+	object(sortedKeys(bindings), 1, func(path string) string { return str(bindings[path]) })
 	w.WriteString("\n}\n")
 	return w.Bytes(), nil
 }

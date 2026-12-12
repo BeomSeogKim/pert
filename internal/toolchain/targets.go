@@ -19,10 +19,24 @@ type TargetInputs struct {
 // VerifyTarget verifies the shared pins and the one target in p, then
 // decodes the target tree and merges its platform and package signatures.
 func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (TargetInputs, []diag.Occurrence) {
+	return verifyTarget(p, lock, tc, dir, nil)
+}
+
+// VerifyTargetWithDependencies verifies the pins and decodes the signatures
+// for the one target in p (G13, J17, J19). Check the parsed lock against the
+// full root plan first using CheckLockWithDependencies. The plans' Bindings
+// contain the package-relative paths returned by plan.Parse.
+func VerifyTargetWithDependencies(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, []diag.Occurrence) {
+	root := *p
+	root.Bindings = logicalBindingPaths(p)
+	return verifyTarget(&root, lock, tc, dir, deps)
+}
+
+func verifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, []diag.Occurrence) {
 	id := p.Targets[0].ID
 	targetFiles := map[string][]byte{"descriptor.json": nil, "bindings.json": nil}
 	packageFiles := make(map[string][]byte)
-	if ds := verify(p, lock, tc, dir, targetFiles, packageFiles); len(ds) != 0 {
+	if ds := verify(p, lock, tc, dir, deps, targetFiles, packageFiles); len(ds) != 0 {
 		return TargetInputs{}, ds
 	}
 	d, err := targetfile.DecodeDescriptor(targetFiles["descriptor.json"], id)
