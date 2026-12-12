@@ -51,6 +51,16 @@ type GraphConflict struct {
 	Found     fs.FileInfo
 }
 
+// A graph source-root failure belongs to the dependency acquisition at index.
+// The reader reports the whole request and need not identify a failed component.
+type graphSourceRootFailure struct {
+	index   int
+	edge    GraphEdge
+	route   graphPath
+	request string
+	err     error
+}
+
 // GraphEvidence separates declarations and directory observations from complete
 // resolution. Unresolved contains reachable acquisition failures that can
 // still supply declarations. Diagnostics retains findings even for closed edges.
@@ -61,11 +71,12 @@ type GraphEvidence struct {
 	Unresolved  []GraphEdge
 	Conflicts   []GraphConflict
 
-	root        *Plan
-	mode        GraphMode
-	byName      map[string]*graphNode
-	established map[string]*graphNode
-	open        bool
+	root               *Plan
+	mode               GraphMode
+	byName             map[string]*graphNode
+	established        map[string]*graphNode
+	open               bool
+	sourceRootFailures []graphSourceRootFailure
 }
 
 // ResolveGraphEvidence resolves a successfully parsed root plan. RootDir is
@@ -74,6 +85,19 @@ type GraphEvidence struct {
 func ResolveGraphEvidence(root *Plan, dir string, mode GraphMode) GraphEvidence {
 	g := resolveGraph(root, dir, mode, false)
 	return g.GraphEvidence
+}
+
+// SourceRootFailure returns the original GraphPins source-root lookup for the
+// given index in Diagnostics. Base and route are the reader base and its
+// relative dependency directory. A nil error means no source-root lookup
+// failed at that index.
+func (g GraphEvidence) SourceRootFailure(index int) (edge GraphEdge, base, route, request string, err error) {
+	for _, failure := range g.sourceRootFailures {
+		if failure.index == index {
+			return failure.edge, failure.route.base, failure.route.name, failure.request, failure.err
+		}
+	}
+	return GraphEdge{}, "", "", "", nil
 }
 
 // Declaration returns the validated root or a matching plan observed by the
@@ -402,13 +426,20 @@ func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
 		node.RelativePath = relative
 	}
 	g.recordRoutes(node, loc, dir)
-	_, err = directoryInfo(inputs, path.Join(loc.name, p.SourceRoot))
+	request := path.Join(loc.name, p.SourceRoot)
+	_, err = directoryInfo(inputs, request)
 	if !g.legacy && g.mode == GraphPins {
 		node.planDigest = FileDigest(data)
 		node.sourceRootAvailable = err == nil
 	}
 	if err != nil {
+		index := len(g.Diagnostics)
 		g.missingInput(err, name, "source root "+quote(p.SourceRoot))
+		if !g.legacy && g.mode == GraphPins {
+			g.sourceRootFailures = append(g.sourceRootFailures, graphSourceRootFailure{
+				index: index, edge: edge, route: loc, request: request, err: err,
+			})
+		}
 	}
 	g.checkTargets(p)
 	g.walk(node, loc)
