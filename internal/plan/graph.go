@@ -61,6 +61,15 @@ type graphSourceRootFailure struct {
 	err     error
 }
 
+// A graph plan read failure records the original J45 read at its diagnostic index.
+type graphPlanReadFailure struct {
+	index   int
+	edge    GraphEdge
+	route   graphPath
+	request string
+	err     error
+}
+
 // GraphEvidence separates declarations and directory observations from complete
 // resolution. Unresolved contains reachable acquisition failures that can
 // still supply declarations. Diagnostics retains findings even for closed edges.
@@ -77,6 +86,7 @@ type GraphEvidence struct {
 	established        map[string]*graphNode
 	open               bool
 	sourceRootFailures []graphSourceRootFailure
+	planReadFailures   []graphPlanReadFailure
 }
 
 // ResolveGraphEvidence resolves a successfully parsed root plan. RootDir is
@@ -93,6 +103,19 @@ func ResolveGraphEvidence(root *Plan, dir string, mode GraphMode) GraphEvidence 
 // failed at that index.
 func (g GraphEvidence) SourceRootFailure(index int) (edge GraphEdge, base, route, request string, err error) {
 	for _, failure := range g.sourceRootFailures {
+		if failure.index == index {
+			return failure.edge, failure.route.base, failure.route.name, failure.request, failure.err
+		}
+	}
+	return GraphEdge{}, "", "", "", nil
+}
+
+// PlanReadFailure returns the original GraphPins dependency plan read failure
+// for the given index in Diagnostics. Base and route are the reader base and
+// its relative dependency directory. A nil error means no plan read failed
+// at that index.
+func (g GraphEvidence) PlanReadFailure(index int) (edge GraphEdge, base, route, request string, err error) {
+	for _, failure := range g.planReadFailures {
 		if failure.index == index {
 			return failure.edge, failure.route.base, failure.route.name, failure.request, failure.err
 		}
@@ -400,9 +423,16 @@ func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
 	}
 
 	const planFile = "build.plan.json"
-	data, err := inputs.ReadFile(path.Join(loc.name, planFile))
+	planRequest := path.Join(loc.name, planFile)
+	data, err := inputs.ReadFile(planRequest)
 	if err != nil {
+		index := len(g.Diagnostics)
 		g.unread(edge, err, planFile)
+		if !g.legacy && g.mode == GraphPins {
+			g.planReadFailures = append(g.planReadFailures, graphPlanReadFailure{
+				index: index, edge: edge, route: loc, request: planRequest, err: err,
+			})
+		}
 		return false
 	}
 	p, ds := parsePlan(&source.File{Path: name + "/" + planFile, Bytes: data}, true)
