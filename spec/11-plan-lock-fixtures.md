@@ -168,12 +168,49 @@ lock := {
 
 - **J15.** Only the `build.lock.json` beside the root plan is read; the lock of
   a dependency or of a fixture is never read.
-- **J16.** The lock holds exactly one `toolchains` entry, the one the plan
-  names; one `targets` entry per declared target; one `dependencies` entry per
-  package of the resolved plan other than the root, transitive ones included,
-  with `path` relative to the root plan; and one `bindings` entry per binding
-  file of every package, keyed by logical path (G25); a missing or an extra
-  entry is an error.
+
+  Ordinary `pert plan` acquires the exact `build.lock.json` entry
+  beside the root plan as a regular file, reporting `PLAN.0022`
+  for no exact entry and `PLAN.0008` for an exact symbolic link or
+  other non-regular entry, both with `missing_prerequisite` (V4).
+
+  Pin verification (J17, J41) reports `PLAN.0020` and
+  `missing_prerequisite` for an absent root lock.
+
+  Ordinary `plan` validates the root lock document under J1–J2,
+  checks its established entry inventory under J9, J16 and J46 and
+  the required `compiler` component key under J18, checks the
+  written forms in J16, and uses the acquired lock bytes for V6
+  and V23 without looking up dependency paths from the lock,
+  comparing installed component names with locked names, or
+  recomputing and comparing pins under J17.
+
+- **J16.** A reachable non-root package supplies a dependency key when its
+  exact directory and validated `build.plan.json` establish its
+  matching name and directory under J4, even if acquisition of its
+  source root, sources or binding files later fails.
+
+  Each lock key is required when a legal supplier in the table below
+  establishes it and is surplus when every possible legal supplier
+  of that kind and key has been ruled out.
+
+  | Kind and key | Legal supplier |
+  |---|---|
+  | `toolchains[NAME]` | The validated root plan, solely for its selected toolchain name (J9). |
+  | `targets[ID]` | The validated root plan, solely for its declared target IDs. |
+  | `dependencies[NAME]` | A resolved reachable non-root package with that name. An unread reachable plan can hide a declaration for a name other than the root's. An unresolved named edge can still become a supplier once its package identity is known. |
+  | `bindings[PKG/PATH]` | The validated root or the resolved reachable package named `PKG`, solely for a binding it declares at the exact logical path (J9, G25). |
+
+  A lock row provides no plan edge or package identity. A dependency row's
+  `path` is relative to the root plan directory.
+
+  On reading a lock, validate dependency row paths against `dep-path`
+  and binding keys against the G25 logical path form, reporting
+  `PLAN.0008` and `invalid_invocation` for invalid written paths.
+
+  A successful lock-path lookup that identifies a different directory
+  from the J4 package is inconsistent under J46, irrespective of
+  file contents or path spelling.
 - **J17.** Before any other stage `check`, `build`, `run`, `test` and `bench`
   recompute every pinned digest from local inputs; a digest that differs or an
   input that is absent is a missing prerequisite: it prevents every stage that
@@ -197,24 +234,49 @@ lock := {
   `PLAN.0020` for an absent exact entry, `PLAN.0008` for a symbolic link or an
   entry of the wrong kind, and `missing_prerequisite` for either resolution
   failure.
-- **J46.** A missing, extra or inconsistent lock entry gives `PLAN.0018` and
-  `invalid_invocation` under J16, while a changed set of `.pert` files in a
-  readable source tree with a matching lock entry is checked by recomputing the
-  J19 digest (`PLAN.0021` on mismatch).
-- **J18.** `components` names every component in the manifest of the pinned
-  toolchain, `compiler` among them, each with the tree digest (J20) of that
-  component; `version` is informational and never selects or accepts a
-  component (B12).
+
+  For pin verification only (J17, J41), resolve the valid written
+  path of each established required dependency row from the root
+  plan directory, taking each leading `../` as one actual parent
+  step and looking up each remaining directory component by exact
+  entry spelling without following symbolic links.
+
+  In this lookup a required parent that cannot be reached, including
+  a parent step beyond the filesystem root, or an absent exact entry
+  gives `PLAN.0020`, while a symbolic link or exact wrong-kind entry
+  gives `PLAN.0008`, with `missing_prerequisite` for either failure
+  (J45, V4).
+- **J46.** An established missing, extra or inconsistent lock entry under
+  J16, or the absence of `compiler` from the selected toolchain
+  entry's present `components` object under J18, gives `PLAN.0018`
+  and `invalid_invocation`.
+
+  A changed set of `.pert` files in a readable source tree with a matching
+  lock entry is checked by recomputing the J19 digest (`PLAN.0021` on mismatch).
+- **J18.** The selected toolchain entry's `components` object maps component
+  names to their tree digests (J20) and contains a `compiler` entry,
+  and its `version` is informational and never selects or accepts
+  a component (B12).
 - **J37.** The locally selected toolchain root is `$PERT_TOOLCHAIN_ROOT` when
   set to a nonempty value, otherwise `$HOME/.pert/toolchains/<name>`, where
-  `<name>` is the plan's toolchain name; at that root, `components.json` is
-  a UTF-8 JSON object mapping each component name of the lock schema, including
-  `compiler`, to its root directory relative to that toolchain root in the
-  chapter 11 `path` form, with unique keys and exactly the component names in
-  the lock, and J17 verifies each named tree against its locked J20 digest; J36
-  obtains the component names and tree digests for a new lock from the
-  installed manifest, and J17 compares the installed inventory and trees with
-  the lock on commands that consume it.
+  `<name>` is the plan's toolchain name.
+
+  At that root, `components.json` is a UTF-8 JSON object mapping
+  unique component names of the lock schema to their directories
+  in the chapter 11 `path` form relative to that root.
+
+  When an installed manifest is needed, failure to decode its
+  contents as that object gives `PLAN.0025`, and absence of
+  `compiler` from a successfully decoded object gives
+  `PLAN.0019`, both with `missing_prerequisite` (V4).
+
+  Only pin verification (J17, J41) compares the component-name set
+  of a valid installed manifest with that of a structurally valid
+  lock, reporting `PLAN.0019` and `missing_prerequisite` if they differ.
+
+  J17 compares local tree digests with their locked counterparts,
+  and J36 uses the installed manifest's names and directories to
+  compute the tree digests and write the new lock.
 - **J19.** `descriptor` is the tree digest of `targets/<id>/` in the pinned
   toolchain (G12); a dependency's `digest` is the tree digest over its
   `build.plan.json`, every `.pert` file under its source root and its binding
@@ -380,6 +442,18 @@ J34, a further identical site is covered by it and appears among its spans
   `compile_fixtures` do not enter the identity.
 - **J36.** `pert plan --write-lock` writes `build.lock.json` from the resolved
   inputs, and no other command writes it.
+
+  For each resolved dependency, derive candidate root-relative
+  spellings from all successful lookups of reachable plan edges to
+  that dependency by removing the longest common prefix of the exact
+  root and dependency directory entry chains that leaves a nonempty
+  dependency suffix, then emitting one `../` for each remaining root
+  component followed by that exact dependency suffix, and write the
+  bytewise first of the valid candidates.
+
+  Creation derives a fresh lock from the resolved inputs and J37
+  manifest without reading or validating previous lock contents,
+  and the resulting view uses the bytes just written (V6, V23).
 
 ## Example (informative)
 

@@ -70,8 +70,8 @@ result := {
 | Command | Outcome | Exit | When |
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
-| every | `invalid_invocation` | 2 | invalid arguments, a malformed or ambiguous selector, a malformed plan or lock, or an invalid bench protocol (C25) |
-| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38, J41, J45), a computed digest differs from its pin (J17, J41, J46), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| every | `invalid_invocation` | 2 | invalid arguments, a malformed or ambiguous selector, a malformed plan or lock, an established missing, extra or inconsistent lock entry, including a missing `compiler` in a present `components` object (J16, J18, J46), or an invalid bench protocol (C25) |
+| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, ordinary plan cannot acquire its required root lock (J15), source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38, J41, J45), a computed digest differs from its pin (J17, J41, J46), a requested stage lacks its required signature set, SDK or sysroot (G13), a required installed manifest is malformed or its decoded object lacks `compiler`, or a valid installed inventory differs from the lock during pin verification (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
 | check, build, run, test, bench | `unsupported` | 2 | the checked source uses a construct that this specification defines and this toolchain does not support (TOOL.0015) |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |
@@ -116,9 +116,10 @@ result := {
   MIN_OS MIN_LIBC FEATURES DESCRIPTOR` per declared target in bytewise order,
   where an absent `min_libc` is `-` and `FEATURES` is the sorted names joined
   by `,` or `-`.
-- **V8.** `toolchain` is `sha256:` and the SHA-256 of the lines `component
-  DIGEST NAME`, each ended by LF and sorted bytewise, one per component of the
-  pinned toolchain (J18).
+- **V8.** `toolchain` is `sha256:` and the SHA-256 of the lines
+  `component DIGEST NAME`, each ended by LF and sorted bytewise,
+  one per entry in the selected toolchain's `components` object
+  in the root lock used for the result (J18, J36).
 - **V9.** A build identity (C17) is `sha256:` and the SHA-256 of the lines
   `pert-build 1`, `plan DIGEST`, `target ID`, `configuration NAME`,
   `instrumentation NAME` (`none` without one), `profile DIGEST` (`none` without

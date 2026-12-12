@@ -47,7 +47,7 @@ contracts of the other chapters.
 | PLAN.0005 | error | J | A field has the wrong JSON type, spelling, range or permitted value. | G4, J1, J7, J11, J14, X28, J47 |
 | PLAN.0006 | error | N | The plan or lock schema version is unsupported. | J2 |
 | PLAN.0007 | error | J | A list repeats a target, path, product name, feature or benchmark ID that must be unique. | G4, J3, J6, J8, J13 |
-| PLAN.0008 | error | J | An input path violates its written form, allowed root, component or kind constraints. | G5, G7, G25, J3, J38, J44, J45 |
+| PLAN.0008 | error | J | An input path violates its written form, allowed root, component or kind constraints. | G5, G7, G25, J3, J15, J16, J38, J44, J45 |
 | PLAN.0009 | error | J | A dependency name differs from its package name or one resolved name and directory do not identify each other uniquely. | S20, G7, J4 |
 | PLAN.0010 | error | J | Package dependencies contain a cycle. | G7, J4 |
 | PLAN.0011 | error | J | A dependency does not support a requested root target. | G1, J5 |
@@ -57,14 +57,14 @@ contracts of the other chapters.
 | PLAN.0015 | error | J | The fixture mapping and the policy rule ID set differ. | P1, P16, J10 |
 | PLAN.0016 | error | J | A deadline override names no discovered test or fixture. | X2, J11, J21 |
 | PLAN.0017 | error | J | A benchmark names no qualifying benchmark function of the root package. | C18, J13 |
-| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16, J41, J46 |
-| PLAN.0019 | error | J | A pinned toolchain manifest or dependency tree enumerates incompatible components. | G7, J18, J19 |
-| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38, J41, J45 |
+| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry, or its selected toolchain entry has a present `components` object without `compiler`. | B12, G6, J9, J15, J16, J18, J41, J46 |
+| PLAN.0019 | error | J | A pinned toolchain manifest or dependency tree enumerates incompatible components, or a decoded installed toolchain manifest has no `compiler` entry. | G7, J18, J19, J37 |
+| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38 or when a required parent step cannot be taken or an exact entry is absent under J45. | G6, J17, J36, J38, J41, J45 |
 | PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17, J41, J46 |
-| PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained. | G5, J3, P1 |
+| PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained, or the exact root lock entry is absent during ordinary `plan`. | G5, J3, P1, J15, J40 |
 | PLAN.0023 | error | J | A fixture plan uses a prohibited key, incompatible package, target, grant of inputs or toolchain. | G5, J22, J23 |
 | PLAN.0024 | error | J | Fixture location, identity, isolation or uniqueness requirements fail. | J21 |
-| PLAN.0025 | error | N | The installed toolchain's `components.json` cannot be decoded as the UTF-8 object with unique component names and directory-path values that J37 requires. | J17, J37 |
+| PLAN.0025 | error | N | The installed toolchain's `components.json` cannot be decoded as the J37 UTF-8 object with unique component names and directory-path values. | J17, J37 |
 | LEX.0001 | error | J | Source contains an invalid UTF-8 byte sequence. | S1, Y1 |
 | LEX.0002 | error | J | Source begins with a UTF-8 BOM. | S1, Y1 |
 | LEX.0003 | error | J | Source contains a raw NUL byte. | S1, Y1 |
