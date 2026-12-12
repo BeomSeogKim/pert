@@ -45,8 +45,8 @@ func PrimitiveObligations(name string) []PrimitiveObligation {
 	return trustedIntrinsics[name]
 }
 
-// Facts returns the fact rows of the root package (prog.Packages[0]) for
-// target, after Collect and Resolve (P11-P14, P26).
+// Facts returns the root package's fact rows and the dependencies' Contract
+// rows for target, after Collect and Resolve (P11-P14, P26, P28).
 func Facts(prog *Program, target string) *facts.Set {
 	set := &facts.Set{Target: target, Incomplete: map[facts.EdgeKey]bool{}}
 	if len(prog.Packages) == 0 {
@@ -62,8 +62,13 @@ func Facts(prog *Program, target string) *facts.Set {
 		if fn, ok := result.Func.Decl.(*syntax.FnDecl); ok && hasAttr(fn.Attrs, "test") {
 			continue
 		}
+		owner := noallocID(result.Func)
+		// P24, P30: the module walk only marks failed declarations in the root.
+		if result.Func.Module.Package != prog.Packages[0] && prog.declFailed(target, result.Func.Decl) {
+			set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: owner}] = true
+		}
 		set.Contracts = append(set.Contracts, facts.Contract{
-			Owner: noallocID(result.Func), Declared: result.Declared, Status: result.Status,
+			Owner: owner, Declared: result.Declared, Status: result.Status,
 		})
 	}
 	sort.SliceStable(set.Params, func(i, j int) bool {

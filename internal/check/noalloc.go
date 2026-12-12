@@ -63,14 +63,14 @@ type noallocCall struct {
 	span source.Span
 }
 
-// Noalloc computes every root-package function's status after Collect and
-// Resolve. It reports COST.0001 and COST.0002 for failed @noalloc promises.
+// Noalloc computes every program function's status after Collect and Resolve
+// (C4, C9, P28). It reports COST.0001 and COST.0002 for failed @noalloc promises.
 func Noalloc(prog *Program) ([]NoallocResult, []diag.Occurrence) { return noallocFor(prog, "") }
 
 func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrence) {
-	var nodes, roots []*noallocNode
+	var nodes []*noallocNode
 	byFunc := map[*Func]*noallocNode{}
-	for i, pkg := range prog.Packages {
+	for _, pkg := range prog.Packages {
 		for _, mod := range pkg.Modules {
 			for _, decl := range mod.File.Decls {
 				var name *syntax.Ident
@@ -88,9 +88,6 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 				node := &noallocNode{fn: fn, id: noallocID(fn), span: span, declared: hasAttr(attrs, "noalloc")}
 				nodes = append(nodes, node)
 				byFunc[fn] = node
-				if i == 0 {
-					roots = append(roots, node)
-				}
 			}
 		}
 	}
@@ -144,7 +141,7 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 	chooseNoallocWitnesses(all)
 
 	var results []NoallocResult
-	for _, node := range roots {
+	for _, node := range nodes {
 		result := NoallocResult{Func: node.fn, Declared: node.declared, Status: noallocNames[node.status]}
 		for step := node; step != nil && step.distance != 0; step = step.next {
 			result.Witness = append(result.Witness, step.first)

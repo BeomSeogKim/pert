@@ -1,7 +1,8 @@
 package check
 
 import (
-	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"pert/internal/diag"
@@ -56,22 +57,50 @@ fn z() -> u8 { _ = root(); return foreign(); }
 }
 
 func TestNoallocDependencyContracts(t *testing.T) {
-	prog := program(t, map[string]string{"app::a": `
-import dep::lib;
-@noalloc
-fn promised() -> u8 { return lib::broken(1); }
-fn run() -> u8 { return lib::assumed(); }
-`})
-	dep := program(t, map[string]string{"dep::lib": `
-@noalloc
-pub fn broken(x: u8) -> u8 { drop(x); return 1; }
-@assume_noalloc("foreign summary")
+	const assumed = `@assume_noalloc("foreign summary")
 @unsafe_call("foreign")
 @authority(none)
-pub extern(C, "lib") fn assumed() -> u8;
-`}).Packages[0]
+pub extern(C, "lib") fn assumed() -> u8;`
+	const promised = `@noalloc
+fn promised() -> u8 { return lib::broken(1); }`
+	const broken = `@noalloc
+pub fn broken(x: u8) -> u8 { drop(x); return 1; }`
+	prog, app, dep := noallocDependencyProgram(t, `
+import dep::lib;
+`+promised+`
+fn run() -> u8 { return lib::assumed(); }
+`, broken+"\n"+assumed)
+
+	callerStep := WitnessStep{noallocSpan(t, app, "lib::broken(1)"), "unavailable", "app::a::promised", "dep::lib::broken"}
+	brokenStep := WitnessStep{noallocSpan(t, dep, "drop(x)"), "unavailable", "dep::lib::broken", ""}
+	foreignCall := WitnessStep{noallocSpan(t, app, "lib::assumed()"), "call", "app::a::run", "dep::lib::assumed"}
+	foreignStep := WitnessStep{noallocSpan(t, dep, assumed), "unavailable", "dep::lib::assumed", ""}
+	rs, ds := NoallocTarget(prog, macTarget)
+	checkDependencyResults(t, prog, rs, []facts.Contract{
+		{Owner: "app::a::promised", Declared: true, Status: "unknown"},
+		{Owner: "app::a::run", Status: "trust_dependent"},
+		{Owner: "dep::lib::broken", Declared: true, Status: "unknown"},
+		{Owner: "dep::lib::assumed", Status: "trust_dependent"},
+	}, map[string][]WitnessStep{
+		"app::a::promised":  {callerStep},
+		"app::a::run":       {foreignCall, foreignStep},
+		"dep::lib::broken":  {brokenStep},
+		"dep::lib::assumed": {foreignStep},
+	})
+	if len(ds) != 2 {
+		t.Fatalf("diagnostics: %+v, want a caller and a dependency COST.0002", ds)
+	}
+	checkDependencyCost(t, ds[0], "COST.0002", "app::a::promised", noallocSpan(t, app, promised), callerStep)
+	checkDependencyCost(t, ds[1], "COST.0002", "dep::lib::broken", noallocSpan(t, dep, broken), brokenStep)
+}
+
+func noallocDependencyProgram(t *testing.T, appSource, depSource string) (*Program, *source.File, *source.File) {
+	t.Helper()
+	prog := program(t, map[string]string{"app::a": appSource})
+	dep := program(t, map[string]string{"dep::lib": depSource}).Packages[0]
 	dep.Name = "dep"
-	dep.Modules[0].Src.Path = "dep/src/lib.pert"
+	depFile := dep.Modules[0].Src
+	depFile.Path = "dep/src/lib.pert"
 	prog.Packages = append(prog.Packages, dep)
 	if ds := Collect(prog); len(ds) != 0 {
 		t.Fatalf("collect: %v", ds)
@@ -79,22 +108,59 @@ pub extern(C, "lib") fn assumed() -> u8;
 	if ds := Resolve(prog); len(ds) != 0 {
 		t.Fatalf("resolve: %v", ds)
 	}
-	rs, ds := Noalloc(prog)
-	if len(rs) != 2 || len(ds) != 1 || ds[0].Code != "COST.0002" {
-		t.Fatalf("results: %+v, diagnostics: %+v", rs, ds)
+	return prog, prog.Packages[0].Modules[0].Src, depFile
+}
+
+func noallocSpan(t *testing.T, file *source.File, snippet string) source.Span {
+	t.Helper()
+	start := strings.Index(string(file.Bytes), snippet)
+	if start < 0 {
+		t.Fatalf("missing %q in %s", snippet, file.Path)
 	}
-	if r := rs[0]; r.Status != "unknown" || len(r.Witness) != 1 || r.Witness[0].Callee != "dep::lib::broken" || r.Witness[0].Kind != "unavailable" {
-		t.Errorf("broken promise: %+v", r)
+	return source.Span{File: file, Start: start, End: start + len(snippet)}
+}
+
+func checkDependencyResults(t *testing.T, prog *Program, results []NoallocResult, want []facts.Contract, witnesses map[string][]WitnessStep, incomplete ...string) {
+	t.Helper()
+	var got []facts.Contract
+	for _, r := range results {
+		owner := r.Func.Module.Path + "::" + r.Func.Name()
+		got = append(got, facts.Contract{Owner: owner, Declared: r.Declared, Status: r.Status})
+		if !slices.Equal(r.Witness, witnesses[owner]) {
+			t.Errorf("%s witness %+v, want %+v", owner, r.Witness, witnesses[owner])
+		}
 	}
-	if r := rs[1]; r.Status != "trust_dependent" || len(r.Witness) != 2 || r.Witness[1].Owner != "dep::lib::assumed" {
-		t.Errorf("foreign assumption: %+v", r)
+	if !slices.Equal(got, want) {
+		t.Errorf("results %+v, want %+v", got, want)
 	}
-	want := []facts.Contract{
-		{Owner: "app::a::promised", Declared: true, Status: "unknown"},
-		{Owner: "app::a::run", Status: "trust_dependent"},
+	set := Facts(prog, macTarget)
+	if !slices.Equal(set.Contracts, want) {
+		t.Errorf("contracts %+v, want %+v", set.Contracts, want)
 	}
-	if got := Facts(prog, "aarch64-apple-darwin").Contracts; !reflect.DeepEqual(got, want) {
-		t.Errorf("contracts %+v, want %+v", got, want)
+	var incompleteOwners []string
+	for edge, marked := range set.Incomplete {
+		if edge.Edge == "contract" && marked {
+			incompleteOwners = append(incompleteOwners, edge.Owner)
+		}
+	}
+	slices.Sort(incompleteOwners)
+	if !slices.Equal(incompleteOwners, incomplete) {
+		t.Errorf("incomplete contract owners %v, want %v", incompleteOwners, incomplete)
+	}
+}
+
+func checkDependencyCost(t *testing.T, d diag.Occurrence, code, owner string, primary source.Span, witness ...WitnessStep) {
+	t.Helper()
+	if d.Code != code || d.Sev != diag.Error || d.Target != macTarget || d.Span != diag.FromSource(primary) ||
+		!strings.HasPrefix(d.Msg, "@noalloc function "+owner+" ") {
+		t.Errorf("diagnostic %+v, want %s for %s at %v", d, code, owner, diag.FromSource(primary))
+	}
+	var related []diag.Related
+	for _, step := range witness {
+		related = append(related, diag.Related{Role: step.Kind, Span: diag.FromSource(step.Span)})
+	}
+	if !slices.Equal(d.Related, related) {
+		t.Errorf("%s diagnostic related spans %+v, want %+v", owner, d.Related, related)
 	}
 }
 
