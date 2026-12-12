@@ -1,21 +1,3 @@
 # Exact WP0 deltas at 5aab614: cell, expected reasons, observed reasons.
 # Both fields must match the recorded delta. A stale entry fails the oracle.
 # R27-1 at 5932574: reason deltas and surplus diagnostics are independent.
-r27_1/declared_const_type/broken/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/declared_const_type/broken/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/g30_local_array/broken/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/g30_local_array/broken/selected/json/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":"error","span":["probe/src/m.pert",42,56],"target":"aarch64-apple-darwin"}]
-r27_1/g30_local_array/broken/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/g30_local_array/broken/selected/text/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":null,"span":["probe/src/m.pert",42,56],"target":["aarch64-apple-darwin"]}]
-r27_1/g30_local_array/broken/sibling/json/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":"error","span":["probe/src/m.pert",42,56],"target":"aarch64-apple-darwin"}]
-r27_1/g30_local_array/broken/sibling/text/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":null,"span":["probe/src/m.pert",42,56],"target":["aarch64-apple-darwin"]}]
-r27_1/reached_alias_length/broken/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/reached_alias_length/broken/selected/json/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":"error","span":["probe/src/m.pert",42,56],"target":"aarch64-apple-darwin"}]
-r27_1/reached_alias_length/broken/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/reached_alias_length/broken/selected/text/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":null,"span":["probe/src/m.pert",42,56],"target":["aarch64-apple-darwin"]}]
-r27_1/reached_alias_length/broken/sibling/json/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":"error","span":["probe/src/m.pert",42,56],"target":"aarch64-apple-darwin"}]
-r27_1/reached_alias_length/broken/sibling/text/diagnostics want errors=1 records=1, got errors=2 records=2, extra=[{"code":"CONST.0002","severity":null,"span":["probe/src/m.pert",42,56],"target":["aarch64-apple-darwin"]}]
-r27_1/result_length/broken/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/result_length/broken/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/target_arm/linux_checked/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r27_1/target_arm/linux_checked/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable

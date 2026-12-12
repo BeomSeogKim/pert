@@ -18,7 +18,8 @@ func Resolve(prog *Program) []diag.Occurrence {
 	prog.Info.Uses = make(map[*syntax.Ident]Object)
 	prog.Info.failedImportUses = make(map[source.Span][]source.Span)
 	prog.Info.failedImports = make(map[*syntax.Path]*Import)
-	prog.Info.failedSignatures = make(map[*syntax.FnDecl]*Import)
+	prog.Info.failedLengthImports = make(map[*syntax.ArrayType]*Import)
+	prog.Info.requiredArrays = make(map[source.Span][]*syntax.ArrayType)
 	prog.Info.namedPremiseUses = make(map[source.Span][]namedPremiseUse)
 	r := resolver{
 		info:     prog.Info,
@@ -50,7 +51,7 @@ type resolver struct {
 	variants    map[*types.Variant]*VariantObj
 	mod         *Module
 	function    *syntax.FnDecl
-	signing     *syntax.FnDecl
+	arrayLength bool
 	valueGuards []func(*Info) bool
 	named       []Object
 	diagnostics []diag.Occurrence

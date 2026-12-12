@@ -10,9 +10,7 @@ import (
 func (r *resolver) decl(decl syntax.Decl, scope *Scope) {
 	switch d := decl.(type) {
 	case *syntax.FnDecl:
-		r.signing = d
 		params := r.signature(d.Params, d.Result, scope, true)
-		r.signing = nil
 		r.block(d.Body, params)
 	case *syntax.ExternDecl:
 		r.signature(d.Params, d.Result, scope, false)
@@ -50,10 +48,6 @@ func (r *resolver) typ(t syntax.Type, scope *Scope) {
 	switch t := t.(type) {
 	case *syntax.NamedType:
 		r.path(scope, t.Path)
-		if root := r.info.failedImports[t.Path]; root != nil && r.signing != nil {
-			// D6, D27: a missing type binding blocks the signature itself.
-			r.info.failedSignatures[r.signing] = root
-		}
 		for _, arg := range t.Args {
 			r.typ(arg, scope)
 		}
@@ -61,11 +55,15 @@ func (r *resolver) typ(t syntax.Type, scope *Scope) {
 	case *syntax.UnitType:
 		origin = t.From
 	case *syntax.ArrayType:
+		if r.function != nil {
+			fn := r.function.Sp
+			r.info.requiredArrays[fn] = append(r.info.requiredArrays[fn], t)
+		}
 		r.typ(t.Elem, scope)
-		signing := r.signing
-		r.signing = nil
+		arrayLength := r.arrayLength
+		r.arrayLength = true
 		r.expr(t.Len, scope)
-		r.signing = signing
+		r.arrayLength = arrayLength
 		origin = t.From
 	case *syntax.FnType:
 		params := NewScope(scope)
@@ -257,6 +255,7 @@ func (r *resolver) namedPremise(path *syntax.Path) {
 	switch use.object.(type) {
 	case *Func:
 	case *Const:
+		use.arrayLength = r.arrayLength
 		use.valueGuards = slices.Clone(r.valueGuards)
 	default:
 		return

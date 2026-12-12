@@ -70,11 +70,16 @@ type lengthFailure struct {
 	// dependent marks a query of a type or discriminant left unknown by
 	// another diagnostic (D6), still subject to required-expression typing.
 	dependent bool
+	// importRoot is an already reported failed import needed by evaluation
+	// (D6, D27). It follows only the dependencies reached under I2.
+	importRoot *Import
 }
 
 // elsewhere reports a failure that another diagnostic already covers: a
 // form outside constant expressions (T34) or a failed typing premise (D6).
-func (f *lengthFailure) elsewhere() bool { return f.outside || f.premise || f.dependent }
+func (f *lengthFailure) elsewhere() bool {
+	return f.outside || f.premise || f.dependent || f.importRoot != nil
+}
 
 // binaryTyping reports a failed operator premise under Q37.
 func (f *lengthFailure) binaryTyping() bool { return f.code == "TYPE.0001" || f.code == "TYPE.0004" }
@@ -330,6 +335,9 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 	case *syntax.ParenExpr:
 		return c.evalLength(e.X, want, active)
 	case *syntax.PathExpr:
+		if root := c.info.failedImports[e.Path]; root != nil {
+			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, importRoot: root}
+		}
 		if c.outsideForm(e) {
 			return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, outside: true}
 		}
@@ -342,6 +350,10 @@ func (c *bodyChecker) evalLength(e syntax.Expr, want types.Type, active map[*Con
 			}
 			active[o] = true
 			typ := c.constType(o)
+			if root := c.info.requiredTypeImportFailure(o.Decl.Type); root != nil {
+				delete(active, o)
+				return lengthValue{}, &lengthFailure{code: "CONST.0002", expr: e, importRoot: root}
+			}
 			if typ == invalid {
 				delete(active, o)
 				// D6: a reference depends on the constant's failed type.
@@ -1091,9 +1103,7 @@ func (prog *Program) requiredConstImportFailure(target string, k *Const) *Import
 	c.mod = k.Module
 	_, fail := c.evalLength(k.Decl.Value, k.Type, map[*Const]bool{k: true})
 	if fail != nil {
-		if path, ok := fail.expr.(*syntax.PathExpr); ok {
-			return prog.Info.failedImports[path.Path]
-		}
+		return fail.importRoot
 	}
 	return nil
 }

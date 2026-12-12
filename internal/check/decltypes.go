@@ -295,7 +295,11 @@ func (c *typeChecker) array(t *syntax.ArrayType) types.Type {
 // T9, T29, I19: the length is a constant usize evaluated by the stage-0
 // constant evaluator. A name that Resolve could not bind was reported there.
 func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
+	delete(c.info.failedLengthImports, t)
 	if path, ok := t.Len.(*syntax.PathExpr); ok && c.info.Uses[path.Path.Segs[len(path.Path.Segs)-1]] == nil {
+		if root := c.info.failedImports[path.Path]; root != nil {
+			c.info.failedLengthImports[t] = root
+		}
 		if c.builtinModule(path.Path) {
 			// Q35 (T152): an absent member of a built-in module has no
 			// value binding, as in any other value expression.
@@ -331,6 +335,9 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	if fail == nil {
 		return value.number.Uint64(), true
 	}
+	if fail.importRoot != nil {
+		c.info.failedLengthImports[t] = fail.importRoot
+	}
 	if fail.code == "CONST.0002" && !fail.outside || fail.binaryTyping() {
 		// D6: Bodies types the length first; a type error there is the
 		// cause, and this failure is reported only without one.
@@ -342,6 +349,40 @@ func (c *typeChecker) length(t *syntax.ArrayType) (uint64, bool) {
 	}
 	c.reportDeclConst(fail, t.Len, "cannot evaluate required array length as a constant usize")
 	return 0, false
+}
+
+// D6, D27, T9: a required type can depend on a missing binding in a
+// component type or on a failed evaluation of its array length.
+func (info *Info) requiredTypeImportFailure(t syntax.Type) *Import {
+	switch t := t.(type) {
+	case *syntax.NamedType:
+		if root := info.failedImports[t.Path]; root != nil {
+			return root
+		}
+		for _, arg := range t.Args {
+			if root := info.requiredTypeImportFailure(arg); root != nil {
+				return root
+			}
+		}
+	case *syntax.ArrayType:
+		if root := info.requiredTypeImportFailure(t.Elem); root != nil {
+			return root
+		}
+		// T37: a non-usize length can be established by typing after
+		// declaration elaboration, for example at a forward reference.
+		if typ := info.Types[t.Len]; typ != nil && typ != invalid && typ != types.Typ[types.Usize] {
+			return nil
+		}
+		return info.failedLengthImports[t]
+	case *syntax.FnType:
+		for _, param := range t.Params {
+			if root := info.requiredTypeImportFailure(param.Type); root != nil {
+				return root
+			}
+		}
+		return info.requiredTypeImportFailure(t.Result)
+	}
+	return nil
 }
 
 // reportDeclConst reports a failed declaration constant at the failing

@@ -245,11 +245,11 @@ type Info struct {
 	Uses map[*syntax.Ident]Object
 	// failedImportUses records paths with a failed import premise by function span (D6).
 	failedImportUses map[source.Span][]source.Span
-	// D6, D27: roots of suppressed import failures at their resolved paths
-	// and in named function signatures, and the uses that need those premises.
-	failedImports    map[*syntax.Path]*Import
-	failedSignatures map[*syntax.FnDecl]*Import
-	namedPremiseUses map[source.Span][]namedPremiseUse
+	// D6, D27: suppressed import roots and the uses that need those premises.
+	failedImports       map[*syntax.Path]*Import
+	failedLengthImports map[*syntax.ArrayType]*Import
+	requiredArrays      map[source.Span][]*syntax.ArrayType
+	namedPremiseUses    map[source.Span][]namedPremiseUse
 	// Defs maps each declaring identifier to its object.
 	Defs map[*syntax.Ident]Object
 	// Types gives the type of each checked expression.

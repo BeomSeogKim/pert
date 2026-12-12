@@ -35,6 +35,7 @@ func (prog *Program) declFailed(target string, decl syntax.Decl) bool {
 type namedPremiseUse struct {
 	span        source.Span
 	object      Object
+	arrayLength bool
 	valueGuards []func(*Info) bool
 }
 
@@ -47,6 +48,11 @@ func (prog *Program) FunctionHasBlockedPremise(target string, function source.Sp
 			return true
 		}
 	}
+	for _, array := range prog.Info.requiredArrays[function] {
+		if !insideArm(diag.FromSource(array.Sp), excluded) && prog.Info.requiredTypeImportFailure(array) != nil {
+			return true
+		}
+	}
 	checked := make(map[*Const]bool)
 	for _, use := range prog.Info.namedPremiseUses[function] {
 		if insideArm(diag.FromSource(use.span), excluded) {
@@ -54,10 +60,25 @@ func (prog *Program) FunctionHasBlockedPremise(target string, function source.Sp
 		}
 		switch object := use.object.(type) {
 		case *Func:
-			if prog.Info.failedSignatures[object.Fn] != nil {
+			if object.Fn == nil {
+				continue
+			}
+			if prog.Info.requiredTypeImportFailure(object.Fn.Result) != nil {
 				return true
 			}
+			for _, param := range object.Fn.Params {
+				if prog.Info.requiredTypeImportFailure(param.Type) != nil {
+					return true
+				}
+			}
 		case *Const:
+			if prog.Info.requiredTypeImportFailure(object.Decl.Type) != nil {
+				return true
+			}
+			// T9, I2: elaboration evaluated the length's reached values.
+			if use.arrayLength {
+				continue
+			}
 			// G30: leave the value-only question for unselected code open.
 			unselected := slices.ContainsFunc(use.valueGuards, func(skip func(*Info) bool) bool {
 				return skip(prog.Info)
