@@ -19,7 +19,8 @@ type TargetInputs struct {
 // VerifyTarget verifies the shared pins and the one target in p, then
 // decodes the target tree and merges its platform and package signatures.
 func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (TargetInputs, []diag.Occurrence) {
-	return verifyTarget(p, lock, tc, dir, nil)
+	inputs, result := verifyTarget(p, lock, tc, dir, nil)
+	return inputs, result.occurrences
 }
 
 // VerifyTargetWithDependencies verifies the pins and decodes the signatures
@@ -42,21 +43,28 @@ func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (Tar
 // p and the selected installed toolchain as tc. All plans retain the
 // package-relative binding paths returned by plan.Parse.
 func VerifyTargetWithDependencies(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, []diag.Occurrence) {
+	inputs, result := verifyTargetWithDependencies(p, lock, tc, dir, deps)
+	return inputs, result.occurrences
+}
+
+func verifyTargetWithDependencies(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, dependencyPinResult) {
 	root := *p
 	root.Bindings = logicalBindingPaths(p)
 	return verifyTarget(&root, lock, tc, dir, deps)
 }
 
-func verifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, []diag.Occurrence) {
+func verifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, dependencyPinResult) {
 	id := p.Targets[0].ID
 	targetFiles := map[string][]byte{"descriptor.json": nil, "bindings.json": nil}
 	packageFiles := make(map[string][]byte)
-	if ds := verify(p, lock, tc, dir, deps, targetFiles, packageFiles); len(ds) != 0 {
-		return TargetInputs{}, ds
+	result := verify(p, lock, tc, dir, deps, targetFiles, packageFiles)
+	if len(result.occurrences) != 0 {
+		return TargetInputs{}, result
 	}
 	d, err := targetfile.DecodeDescriptor(targetFiles["descriptor.json"], id)
 	if err != nil {
-		return TargetInputs{}, []diag.Occurrence{occ("TARGET.0003", "Cannot read descriptor.json for "+id+": "+err.Error())}
+		result.occurrences = []diag.Occurrence{occ("TARGET.0003", "Cannot read descriptor.json for "+id+": "+err.Error())}
+		return TargetInputs{}, result
 	}
 	platform, err := targetfile.DecodeBindings(targetFiles["bindings.json"])
 	if err == nil && (len(platform) != 1 || platform[id] == nil) {
@@ -67,7 +75,8 @@ func verifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps
 		own, err = platform.For(id)
 	}
 	if err != nil {
-		return TargetInputs{}, []diag.Occurrence{occ("TARGET.0003", "Cannot read platform bindings.json for "+id+": "+err.Error())}
+		result.occurrences = []diag.Occurrence{occ("TARGET.0003", "Cannot read platform bindings.json for "+id+": "+err.Error())}
+		return TargetInputs{}, result
 	}
 
 	in := TargetInputs{Descriptor: d, Signatures: make(map[string]targetfile.Signature)}
@@ -87,7 +96,7 @@ func verifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps
 			break
 		}
 	}
-	return in, nil
+	return in, result
 }
 
 func (in TargetInputs) add(entries []targetfile.Signature) error {

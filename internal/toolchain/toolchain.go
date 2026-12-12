@@ -261,12 +261,12 @@ func readBinding(p *plan.Plan, fsys fs.FS, logical string) ([]byte, error) {
 // Dependencies are not supported yet: a lock with dependencies is
 // PLAN.0019 with a message saying so.
 func Verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string) []diag.Occurrence {
-	return verify(p, lock, tc, pkgDir, nil, nil, nil)
+	return verify(p, lock, tc, pkgDir, nil, nil, nil).occurrences
 }
 
-func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency, targetFiles, bindingFiles map[string][]byte) []diag.Occurrence {
-	var ds []diag.Occurrence
-	add := func(code, msg string) { ds = append(ds, occ(code, msg)) }
+func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, deps map[string]ResolvedDependency, targetFiles, bindingFiles map[string][]byte) dependencyPinResult {
+	var result dependencyPinResult
+	add := func(code, msg string) { result.occurrences = append(result.occurrences, occ(code, msg)) }
 
 	// compare reports an absent input (PLAN.0020), an input that cannot be
 	// digested (PLAN.0020, the digest is not recomputable) or a digest that
@@ -340,7 +340,8 @@ func verify(p *plan.Plan, lock *plan.Lock, tc *Toolchain, pkgDir string, deps ma
 			return plan.FileDigest(data), nil
 		})
 	}
-	return append(ds, verifyDependencyPins(lock, pkgDir, deps, bindingFiles)...)
+	result.verifyDependencyPins(lock, pkgDir, deps, bindingFiles)
+	return result
 }
 
 func quote(s string) string { return fmt.Sprintf("%q", s) }

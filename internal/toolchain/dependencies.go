@@ -198,20 +198,34 @@ func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourc
 	return plan.TreeDigest(files), bindings, nil
 }
 
+type dependencyPinComparison struct {
+	owner, route     string
+	binding          string // Empty for the dependency tree keyed by owner.
+	computed, pinned string
+}
+
+type dependencyPinMismatch struct {
+	comparison dependencyPinComparison
+	occurrence int // Index in the same result's occurrences.
+}
+
+type dependencyPinResult struct {
+	occurrences []diag.Occurrence
+	mismatches  []dependencyPinMismatch
+}
+
 // J17, J46: the caller has already checked the lock's shape.
-func verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]ResolvedDependency, bindingFiles map[string][]byte) []diag.Occurrence {
-	var ds []diag.Occurrence
+func (result *dependencyPinResult) verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]ResolvedDependency, bindingFiles map[string][]byte) {
 	for _, name := range sortedKeys(deps) {
 		dep := deps[name]
 		fsys, _, err := openDependencyFS(pkgDir, dep.Path)
 		if err != nil {
-			ds = appendDependencyPinFindings(ds, lock, name, dep.Path, "", nil, []error{err})
+			result.addDependencyPinFindings(lock, name, dep.Path, "", nil, []error{err})
 			continue
 		}
 		digest, bindings, failures := acquireDependencyDigests(fsys, dep.Plan, "", verifyDependencySources, bindingFiles)
-		ds = appendDependencyPinFindings(ds, lock, name, dep.Path, digest, bindings, failures)
+		result.addDependencyPinFindings(lock, name, dep.Path, digest, bindings, failures)
 	}
-	return ds
 }
 
 // VerifyDependencyPinInputs checks independent dependency pins (J17, J38,
@@ -221,11 +235,16 @@ func verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]Resolv
 // verification. It supplies no target or publication inputs. A route that
 // now identifies a different directory is returned as a gap.
 func VerifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.DependencyPinInput) (ds []diag.Occurrence, gaps []string) {
+	result, gaps := verifyDependencyPinInputs(lock, pkgDir, inputs)
+	return result.occurrences, gaps
+}
+
+func verifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.DependencyPinInput) (result dependencyPinResult, gaps []string) {
 	for _, input := range inputs {
 		name := input.Plan.Package
 		fsys, info, err := openDependencyFS(pkgDir, input.Path)
 		if err != nil {
-			ds = appendDependencyPinFindings(ds, lock, name, input.Path, "", nil, []error{err})
+			result.addDependencyPinFindings(lock, name, input.Path, "", nil, []error{err})
 			continue
 		}
 		if !os.SameFile(info, input.Identity) {
@@ -237,31 +256,41 @@ func VerifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.Dep
 			sourceMode = readDependencySources
 		}
 		digest, bindings, failures := acquireDependencyDigests(fsys, input.Plan, input.PlanDigest, sourceMode, nil)
-		ds = appendDependencyPinFindings(ds, lock, name, input.Path, digest, bindings, failures)
+		result.addDependencyPinFindings(lock, name, input.Path, digest, bindings, failures)
 	}
-	return ds, gaps
+	return result, gaps
 }
 
-func appendDependencyPinFindings(ds []diag.Occurrence, lock *plan.Lock, name, path, digest string, bindings map[string]string, failures []error) []diag.Occurrence {
-	compare := func(what, got, pin string) {
-		if pin != "" && got != pin {
-			ds = append(ds, occ("PLAN.0021", what+" has digest "+got+", the lock pins "+pin+" (J17)"))
-		}
+// J17, D6: retain the operands of each mismatch beside its occurrence.
+func (result *dependencyPinResult) compare(c dependencyPinComparison) {
+	if c.pinned == "" || c.computed == c.pinned {
+		return
 	}
+	var what string
+	if c.binding == "" {
+		what = "the dependency " + quote(c.owner) + " at " + quote(c.route)
+	} else {
+		what = "the binding file " + quote(c.binding)
+	}
+	result.mismatches = append(result.mismatches, dependencyPinMismatch{comparison: c, occurrence: len(result.occurrences)})
+	result.occurrences = append(result.occurrences, occ("PLAN.0021", what+" has digest "+c.computed+", the lock pins "+c.pinned+" (J17)"))
+}
 
+func (result *dependencyPinResult) addDependencyPinFindings(lock *plan.Lock, name, path, digest string, bindings map[string]string, failures []error) {
 	what := "the dependency " + quote(name) + " at " + quote(path)
 	for _, err := range failures {
 		code := "PLAN.0020"
 		if errors.Is(err, inputfs.ErrPath) {
 			code = "PLAN.0008"
 		}
-		ds = append(ds, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
+		result.occurrences = append(result.occurrences, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
 	}
 	if digest != "" {
-		compare(what, digest, lock.Dependencies[name].Digest)
+		result.compare(dependencyPinComparison{owner: name, route: path, computed: digest, pinned: lock.Dependencies[name].Digest})
 	}
 	for _, logical := range sortedKeys(bindings) {
-		compare("the binding file "+quote(logical), bindings[logical], lock.Bindings[logical])
+		result.compare(dependencyPinComparison{
+			owner: name, route: path, binding: logical, computed: bindings[logical], pinned: lock.Bindings[logical],
+		})
 	}
-	return ds
 }
