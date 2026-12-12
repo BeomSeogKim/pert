@@ -87,6 +87,14 @@ benchmark := { "id": name, "function": dpath, "fixture": path,
   `dependencies` is the local name of the package whose plan lies at `path` and
   equals that plan's `package`; over the resolved plan one name denotes one
   directory and conversely, and a dependency cycle is an error (G7).
+
+  A dependency edge that reaches an exact directory with a validated
+  plan declaring the edge's name provides that package claim for the J4
+  identity diagnostic when the edge is reached from the root through
+  edges meeting the same conditions, including through a package whose
+  identity is disputed. When two such claims associate one name with
+  different directories, the diagnostic identifies the conflicting
+  claims. Diagnostic reach alone does not establish a J16 supplier.
 - **J44.** For any two distinct packages in the resolved dependency graph,
   neither package directory may equal or lie below the other's source root or a
   fixture directory listed by the other, and neither source root may overlap
@@ -190,6 +198,30 @@ lock := {
   matching name and directory under J4, even if acquisition of its
   source root, sources or binding files later fails.
 
+  For this rule, include the validated root's name and exact directory
+  among the established J4 identity claims. A route from the root is
+  independent of a disputed identity when the name and directory of
+  each package after the initial root and before the endpoint identify
+  each other uniquely among those claims.
+
+  For lock inventory under this rule, a non-root package establishes
+  the matching name and directory in the opening paragraph and is
+  resolved and reachable for the supplier table if and only if an
+  established J4 claim identifies its exact directory, the validated
+  `build.plan.json` in that directory declares the incoming dependency
+  key as its package name, that name differs from the root's, the claim
+  has a route independent of a disputed identity, and its name and
+  directory identify each other uniquely among the non-root claims
+  with such routes whose names differ from the root's. No package
+  supplies a dependency key under the root name. Only the validated
+  root plan can supply a binding key under that name.
+
+  Apply the required and surplus tests separately to each key. A route
+  with a conclusively barred prefix and an endpoint conclusively
+  excluded by the supplier conditions are ruled out for the key.
+  A key with no established supplier remains unresolved while a
+  route can still establish a legal supplier of that key.
+
   Each lock key is required when a legal supplier in the table below
   establishes it and is surplus when every possible legal supplier
   of that kind and key has been ruled out.
@@ -229,11 +261,27 @@ lock := {
   entry other than a directory, or a final entry other than a regular
   file, and treat either kind of filesystem resolution failure as a
   missing prerequisite (V4).
+
+  In a single pin verification for one target and configuration, report
+  separate acquisition occurrences for failed exact lookups under this
+  provision of established required binding paths that seek distinct
+  terminal entries, even when the lookups fail at the same component.
 - **J45.** For pin verification and lock creation (J17, J36, J41) a dependency
   directory, its `build.plan.json` and its source root are pin inputs, with
   `PLAN.0020` for an absent exact entry, `PLAN.0008` for a symbolic link or an
   entry of the wrong kind, and `missing_prerequisite` for either resolution
   failure.
+
+  In a single pin verification for a target and configuration, report
+  one occurrence for an acquisition failure shared by the dependency's
+  `build.plan.json` and a binding to that same exact terminal input
+  when both input roles have been established. The occurrence uses the
+  applicable acquisition code under J38 and J45. This rule adds no
+  acquisition or reread requirement.
+
+  Identify the failed input and both established roles in its
+  occurrence. Retain representable declaration or lock-entry evidence
+  for each role, with a role label on each related span (D2, D3, V14).
 
   For pin verification only (J17, J41), resolve the valid written
   path of each established required dependency row from the root
