@@ -71,7 +71,7 @@ result := {
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
 | every | `invalid_invocation` | 2 | invalid arguments, a malformed or ambiguous selector, a malformed plan or lock, or an invalid bench protocol (C25) |
-| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38), a computed digest differs from its pin (J17, J41), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38, J41, J45), a computed digest differs from its pin (J17, J41, J46), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
 | check, build, run, test, bench | `unsupported` | 2 | the checked source uses a construct that this specification defines and this toolchain does not support (TOOL.0015) |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |
@@ -351,10 +351,35 @@ explain := { "code": code, "status": "active" | "retired",
 - **V24.** A query row carries `kind`, the query kind of D19; `scope` names the
   plan, target and configuration it holds for; `end.complete` is false when the
   collection is not known to be whole (D20, D21).
-- **V32.** For `trap-witness` the row identifies the selected function and its
-  declaration span, and `data` holds `status` (C39), `witness` (C40) as an
-  ordered array of `[kind, span, owner ID, callee ID]` with an empty string
-  for an absent callee, and the C14 evidence.
+- **V32.** An answered `trap-witness` row has exactly `status` (C39), `witness`
+  (C40, C45) and `evidence_class` set to `"static_estimate"` in `data`, with
+  C14's pre-optimization IR identity given by I7, the row scope and ID, the
+  declaration and step spans as source evidence, and the inlining chain empty
+  at this stage.
+- **V33.** In both witness queries an answered row has the selected D23
+  declaration ID, the whole declaration span as delimited in J33, and `scope`
+  consisting of the V7 plan ID, target ID and configuration separated by single
+  spaces, with `witness` an ordered array of the step objects below.
+- **V34.** An answered `noalloc-witness` row has exactly `declared` (a Boolean
+  for the presence of `@noalloc`), `status` (C27), `witness` (C47) and
+  `assumptions` (V35) in `data`.
+- **V35.** The `assumptions` array contains one object per distinct C52 origin
+  with `owner` the D23 declaration ID, `span` the origin's D3 span and `basis`
+  the decoded allocation basis, callback assumption name or decoded trusted
+  obligation, ordered by logical path, start, end, owner and basis under C10
+  with an empty array for no assumptions.
+- **V36.** An `unavailable` result for either witness query has `end.complete`
+  false and one row with unavailable `id` and `span` and empty `data`, using
+  `source_does_not_parse` for an unparseable input, `stage_not_reached` for
+  checking or analysis blocked by errors, and `not_observable` for an analysis
+  the toolchain does not provide, while `absent` has no rows (D21, V4, X19).
+
+| Step member | Value |
+|---|---|
+| `kind` | For `trap-witness`, `call`, `unavailable` or a B10 identifier under C40 and C45. For `noalloc-witness`, `call`, `cleanup`, `allocation` or `unavailable` under C10 and C47. |
+| `span` | The D3 source span of this step. |
+| `owner` | The D23 ID of the declaration containing this step. |
+| `callee` | The D23 ID of the resolved callee for this step, present exactly when there is such a callee and otherwise omitted, sorting as the empty string under C10. |
 
 ## Compact text
 

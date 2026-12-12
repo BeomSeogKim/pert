@@ -129,6 +129,10 @@ names, modules, operators and the attributes of a declaration.
 - **S41.** A module import resolves only within the importing package or a
   package named directly in its own plan's `dependencies`, with any other
   package name unbound (NAME.0001).
+- **S42.** For a package name unbound under S41, as an exception to S27, report
+  one `NAME.0001` on the complete imported module path excluding `import`, the
+  alias and the semicolon, with no unused-import diagnosis under S27 or further
+  name errors due solely to the missing binding (D6).
 - **S22.** A declaration is private to its module by default, visible to its
   package with `pub(package)` and visible to every importer with `pub`; struct
   fields carry their own visibility with the same keywords, and constructing a

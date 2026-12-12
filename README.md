@@ -390,10 +390,12 @@ are the evidence for each item.
 - **Dependencies.** A package with dependencies fails with
   `internal_failure` and the message "Package dependencies are not
   supported yet." (`TOOL.0011`).
-- **Trap evidence and dependency rules.** `pert query trap-witness` (spec
-  C33 to C41, D25, V32) is not implemented and is rejected as an unknown
-  query kind. The import rule S41 and the query lock check J41 take effect
-  with package dependencies.
+- **New rules not implemented yet.** `pert query trap-witness` (spec C33
+  to C45, C49, D25 to D27, V32, V33) is rejected as an unknown query kind.
+  `noalloc-witness` rows carry no `assumptions` (V34, V35), and an indirect
+  call through a contracted function type is not yet limited to the
+  functions of that exact type (C48). The dependency rules (S41, S42, J42
+  to J47, P28, P29, P32) take effect with package dependencies.
 - **Specification.** The open questions of the draft, such as the terms that
   the rules leave unfixed and the unconfirmed minimum deployments, are listed
   under "Known gaps of this draft" in [`spec/README.md`](spec/README.md).

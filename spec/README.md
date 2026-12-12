@@ -140,9 +140,10 @@ toolchain also validates the source JSON and resolved inputs under
 - Neither X22 nor V9 says whether a separately supplied sysroot has an
   identity of its own or is covered by the identity of the SDK, and the lock
   file does not pin it.
-- V9 fixes the form of the identity record of an SDK, a linker and a driver,
-  not how each obtains its identity text; V24 fixes that the `data` of a
-  query row is an object, not its members for each query kind.
+- V9 fixes the form of the identity record of an SDK, a linker and a driver but
+  leaves how each obtains its identity text open. V24 defines the query row
+  envelope. V32–V36 specify the witness rows. Other query kinds still lack
+  complete definitions of the members of `data`.
 - The numeric defaults of J11 and J14 are binding as defaults; no rule claims
   that they are optimal, and nothing has been measured.
 - [Stage-0 target files](../docs/target-files.md) describe the implemented

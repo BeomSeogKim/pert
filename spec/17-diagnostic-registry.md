@@ -44,23 +44,23 @@ contracts of the other chapters.
 | PLAN.0002 | error | J | A JSON object repeats a key. | G4, J1 |
 | PLAN.0003 | error | J | An object contains a key outside its schema. | G4, J1 |
 | PLAN.0004 | error | J | A required key is missing. | G4, G5, J1 |
-| PLAN.0005 | error | J | A field has the wrong JSON type, spelling, range or permitted value. | G4, J1, J7, J11, J14, X28 |
+| PLAN.0005 | error | J | A field has the wrong JSON type, spelling, range or permitted value. | G4, J1, J7, J11, J14, X28, J47 |
 | PLAN.0006 | error | N | The plan or lock schema version is unsupported. | J2 |
 | PLAN.0007 | error | J | A list repeats a target, path, product name, feature or benchmark ID that must be unique. | G4, J3, J6, J8, J13 |
-| PLAN.0008 | error | J | An input path violates its written form, allowed root, component or kind constraints. | G5, G7, G25, J3, J38 |
+| PLAN.0008 | error | J | An input path violates its written form, allowed root, component or kind constraints. | G5, G7, G25, J3, J38, J44, J45 |
 | PLAN.0009 | error | J | A dependency name differs from its package name or one resolved name and directory do not identify each other uniquely. | S20, G7, J4 |
 | PLAN.0010 | error | J | Package dependencies contain a cycle. | G7, J4 |
 | PLAN.0011 | error | J | A dependency does not support a requested root target. | G1, J5 |
 | PLAN.0012 | error | J | A target floor or CPU feature set conflicts with the required root or dependency minimum. | G2, G24, J5, J7 |
 | PLAN.0013 | error | J | A requested CPU feature is absent from the pinned descriptor. | G24, J8 |
-| PLAN.0014 | error | J | An entry module is absent, belongs to a different package or lacks the required main declaration. | S32, J6 |
+| PLAN.0014 | error | J | An entry module is absent, belongs to a different package or lacks the required main declaration. | S32, J6, J43 |
 | PLAN.0015 | error | J | The fixture mapping and the policy rule ID set differ. | P1, P16, J10 |
 | PLAN.0016 | error | J | A deadline override names no discovered test or fixture. | X2, J11, J21 |
 | PLAN.0017 | error | J | A benchmark names no qualifying benchmark function of the root package. | C18, J13 |
-| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16, J41 |
+| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16, J41, J46 |
 | PLAN.0019 | error | J | A pinned toolchain manifest or dependency tree enumerates incompatible components. | G7, J18, J19 |
-| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38, J41 |
-| PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17, J41 |
+| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38, J41, J45 |
+| PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17, J41, J46 |
 | PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained. | G5, J3, P1 |
 | PLAN.0023 | error | J | A fixture plan uses a prohibited key, incompatible package, target, grant of inputs or toolchain. | G5, J22, J23 |
 | PLAN.0024 | error | J | Fixture location, identity, isolation or uniqueness requirements fail. | J21 |
@@ -83,14 +83,14 @@ contracts of the other chapters.
 | SYN.0007 | error | M | A comma is used in an empty list or to turn a parenthesized expression into a tuple. | S34 |
 | SYN.0008 | error | M | A scoped split or spawn lacks its prescribed bindings or blocks, or is used as a value. | S35, K18 |
 | SYN.0009 | error | M | The operand of explicit move lacks place syntax or fails the move storage requirement. | O4, O38, K11 |
-| NAME.0001 | error | M | A name or qualified member has no binding in this scope, or a path has no value binding in an ordinary value expression under A36 or Q35. | S21, S24, S26, S41, B3, A36, X30, Q35 |
+| NAME.0001 | error | M | A name or qualified member has no binding in this scope, or a path has no value binding in an ordinary value expression under A36 or Q35. | S21, S24, S26, S41, B3, A36, X30, Q35, S42 |
 | NAME.0002 | error | M | A cross-module use lacks a direct import required by S21 in the plan being checked, or uses a test-only import outside the functions that X26 permits. | S21, X26 |
 | NAME.0003 | error | M | A declaration, variant or struct field is inaccessible at this use. | S22 |
 | NAME.0004 | error | M | A name is declared twice in one scope. | S25 |
 | NAME.0005 | error | M | A declaration shadows a name in an overlapping scope. | S25 |
 | NAME.0006 | error | M | A declaration would shadow an unqualified prelude binding. | B3, K26 |
 | NAME.0007 | error | M | Direct module imports form a cycle. | S23 |
-| NAME.0008 | error | M | An import has no resolved use and coverage excludes a possible unchecked use. | S27, F11, S37 |
+| NAME.0008 | error | M | An import has no resolved use and coverage excludes a possible unchecked use. | S27, F11, S37, S42 |
 | NAME.0009 | report | N | A named local has no resolved use, with incomplete coverage recorded when applicable. | S27, F11, S37 |
 | NAME.0010 | report | N | An unresolved possible use leaves import-use coverage incomplete. | S27, S37, F11, X26 |
 | NAME.0011 | error | J | A module path is invalid or duplicates another after the required case folding. | S19, S20, G25 |
@@ -175,7 +175,7 @@ contracts of the other chapters.
 | ABI.0002 | error | M | A callback declaration or call confuses C callback, data pointer or Pert function conventions. | A23, Y11 |
 | ABI.0003 | error | M | An extern signature or calling convention disagrees with the pinned binding for a reachable target. | G11 |
 | ABI.0004 | error | M | A project-defined extern has no binding supplying its signature on a reachable target and lacks the required `@assume_abi` mark. | A15, G11 |
-| ABI.0005 | error | N | Two external definitions collide in the same link. | A18 |
+| ABI.0005 | error | N | Two external definitions collide in the same link. | A18, J43 |
 | THREAD.0001 | error | M | A spawn worker is not a named free function with compatible arguments. | H1, H2, S35 |
 | THREAD.0002 | error | M | A non-unit handle lacks an explicit join on a normal exit or is dropped or ignored instead. | H3, H4, F2, F8, H22 |
 | THREAD.0003 | error | M | A scope-bound handle would escape, enter an aggregate, be copied or cross threads. | H3, H8 |
@@ -192,8 +192,8 @@ contracts of the other chapters.
 | TARGET.0005 | error | N | The requested target execution has no usable compatible runner. | G14 |
 | TARGET.0006 | error | J | The requested product or linkage mode is unsupported on the specified target. | G22 |
 | TARGET.0007 | error | N | Object emission or linking fails after its prerequisites were resolved, with originating tool evidence. | G20, G22 |
-| COST.0001 | error | M | A declared noalloc contract reaches an allocation request, including covered cleanup or spawn. | C1, C3, C4, C8, C9, C10, C27, H18 |
-| COST.0002 | error | M | A declared noalloc contract reaches an operation with unknown allocation status. | C4, C7, C8, C9, C10, C27 |
+| COST.0001 | error | M | A declared noalloc contract reaches an allocation request, including covered cleanup or spawn. | C1, C3, C4, C8, C9, C10, C27, H18, C46, C48 |
+| COST.0002 | error | M | A declared noalloc contract reaches an operation with unknown allocation status. | C4, C7, C8, C9, C10, C27, C46, C48 |
 | COST.0003 | error | M | Conversion to a noalloc function type lacks a verified or explicitly trust-dependent guarantee. | T25, C5, C6 |
 | COST.0004 | report | N | Per-target struct layout padding is reported. | T19, C12, C14 |
 | COST.0005 | report | N | Static allocation site count or size estimate is reported. | C11, C14 |
@@ -203,14 +203,14 @@ contracts of the other chapters.
 | COST.0009 | report | N | A missed-vectorization item or its unknown attribution is reported. | C12, C13, C14 |
 | COST.0010 | report | N | Native frame size is reported with its attribution and precision. | C12, C14 |
 | COST.0011 | report | N | Native machine-code size is reported with its attribution and precision. | C12, C14 |
-| COST.0012 | report | N | A function's allocation proof status is reported with reachable assumptions as applicable. | C9, C14, C27 |
+| COST.0012 | report | N | A function's allocation proof status is reported with reachable assumptions as applicable. | C9, C14, C27, C47, C48, C52, C53 |
 | COST.0013 | report | N | Instrumentation reports allocation attempts, successes, requested/granted bytes or unknown measurement coverage. | C23, C24 |
-| RULE.0001 | error | M | A project rule is violated by a non-exempt witness, including the prohibited direct-import example. | P7, P9, P20, J31, J32 |
-| RULE.0002 | error | M | A required policy outcome is indeterminate because facts or selector membership are insufficient. | P8, P19, P22, P24, P25 |
+| RULE.0001 | error | M | A project rule is violated by a non-exempt witness, including the prohibited direct-import example. | P7, P9, P20, J31, J32, P29, P30, P31 |
+| RULE.0002 | error | M | A required policy outcome is indeterminate because facts or selector membership are insufficient. | P8, P19, P22, P24, P25, P30, P31 |
 | RULE.0003 | error | N | The effective policy digest differs from the externally supplied baseline. | P18, P19, P22 |
 | RULE.0004 | error | M | An exemption is stale because its site no longer identifies a violating witness. | P17, J34 |
 | RULE.0005 | error | M | An exemption site matches more than one witness. | P17, J32, J33 |
-| RULE.0006 | error | N | A rule's required passing or failing fixture was run and failed its contract. | P16, J24, J25, J30 |
+| RULE.0006 | error | N | A rule's required passing or failing fixture was run and failed its contract. | P16, J24, J25, J30, P32 |
 | RULE.0007 | error | M | A nonoptional selector is certainly empty for this rule. | P7, P25, J31 |
 | RULE.0008 | error | M | The named rule does not permit exemption. | P17, J34 |
 | RULE.0009 | error | M | Multiple exemptions of one rule resolve to the same witness. | P17, J34 |
@@ -225,7 +225,7 @@ contracts of the other chapters.
 | FIXTURE.0002 | error | N | A fixture locator has no marked line or identifies zero, several or an out-of-range occurrence. | J26, J27, J28 |
 | FIXTURE.0003 | error | N | A negative fixture has no expected error or its required failing witness label is missing, duplicated or points to the wrong rule. | J21, J25, J30 |
 | FIXTURE.0004 | error | N | A completed fixture check differs from the expected error multiset, marker constraints or designated witness. | X8, J25, J28, J30 |
-| FIXTURE.0005 | error | N | A passing rule fixture did not demonstrate satisfaction on a nonempty certain subject set without errors. | P16, J24 |
+| FIXTURE.0005 | error | N | A passing rule fixture did not demonstrate satisfaction on a nonempty certain subject set without errors. | P16, J24, P32 |
 | TEST.0001 | error | M | A test declaration has a wrong return type or other invalid test signature, absent a more specific grant or attribute error. | X1, A9 |
 | TEST.0002 | error | N | An explicit test or fixture selector matches no exact ID. | X9 |
 | TEST.0003 | error | N | Default test discovery yields an empty suite. | X9 |
@@ -247,9 +247,9 @@ contracts of the other chapters.
 | IR.0003 | error | N | A generated IR place operation is invalid. | I7, I8, D22 |
 | IR.0004 | error | N | Generated IR contains incompatible loans. | I7, I8, D22 |
 | IR.0005 | error | N | Generated IR control-flow edges have inconsistent cleanup state. | I7, I8, D22 |
-| TOOL.0001 | error | N | A command, option, selector form or required argument is invalid. | X12, X13, X14, X27, D18 |
+| TOOL.0001 | error | N | A command, option, selector form or required argument is invalid. | X12, X13, X14, X27, D18, D25 |
 | TOOL.0002 | error | N | A supplied source snapshot, fix preview or query selector is stale. | D9, D18 |
-| TOOL.0003 | error | N | The selector is ambiguous where an exact singleton is required. | D18 |
+| TOOL.0003 | error | N | The selector is ambiguous where an exact singleton is required. | D18, D25 |
 | TOOL.0004 | error | N | An explain request names no code or available occurrence under the selected identity. | D1, D14 |
 | TOOL.0005 | error | N | A launched program returns a nonzero normal exit value. | X24, E12 |
 | TOOL.0006 | error | N | A launched program terminates with an evidenced language trap. | X24, E9, E11, B10 |

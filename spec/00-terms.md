@@ -686,12 +686,29 @@ chapter, and assumed vocabulary.
   among equal-length cost witnesses (C10).
 - **Performance-claim limit** — A preregistered acceptance condition for the
   specified measured throughput or allocation quantity (C26).
-- **Trap evidence** — A per-function static estimate reporting a status and a
-  single witness when the status is `may_trap` or `unknown`. (C33–C41)
-- **Retained site** — A candidate trap site that C35 and C36 do not remove.
-  (C34, C35, C36)
-- **Unavailable edge** — A call for which the analysis has no trap summary of
-  the callee. (C38)
+- **Trap-site evidence** — A static estimate of the sites in a function and its
+  callees that may cause an E9 language trap, with one status and at most one
+  witness. (C33–C45, D25, V32)
+- **Analyzed definition** — An ordinary-view Pert function definition in a
+  resolved package for which checking on the selected target established the I7
+  body and which did not fail checking under P24 and P30. (C33, C38, D26, D27,
+  X29)
+- **Candidate site** — One source operation paired with one applicable B10 trap
+  kind before the removals of C35 and C36. (C34, C49)
+- **Retained site** — A candidate site remaining after C35 and C36.
+- **Unavailable edge** — For trap-site evidence, a reached call with no usable
+  Pert body under C38, including a foreign call and an indirect call not
+  resolved under C32.
+- **Function summary** — For trap-site evidence, the set of retained sites and
+  unavailable edges reachable from the definition by zero or more C38 and C44
+  call edges. (C37)
+- **Terminal** — The last step of a nonempty witness, identifying the site,
+  assumption or unavailable guarantee that explains the selected status. (C10,
+  C40, C45, C47)
+- **Compiler-generated adapter** — Code supplied by the implementation to
+  transfer control across an ABI, startup, platform-service or thread boundary,
+  excluding the body of a function defined in Pert source. (C8, G15, G21, H19,
+  C44)
 
 ## Tests, commands and results
 

@@ -94,6 +94,12 @@ qpath    = id { "::" id } ;
   allocation status is `unknown` if it is a function, and an unresolved
   import makes its module's `imports` incomplete; an arm that G10 excludes
   for a target contributes no row and no incompleteness for that target.
+- **P30.** For P24, `COST.0001`, `COST.0002` and errors from policy and fixture
+  evaluation do not themselves mark a declaration as failed or invalidate the
+  facts used to derive those errors.
+- **P31.** For P23 the P13 enum member `unknown` in a known `Contract.status`
+  field compares as a known value, separately from a missing field, an
+  unrecognized enum member under P15 or an incomplete edge set under P24.
 - **P25.** For a certain member a rule is satisfied, violated or indeterminate
   as its predicate is `true`, `false` or `unknown`; for an uncertain member it
   is satisfied if `true` and otherwise indeterminate; the zero-subject error of
@@ -117,6 +123,10 @@ qpath    = id { "::" id } ;
   listed kind in it and all their applicable rows including cross-package
   edges, subject to P9, P24 and X29, and each unfiltered selector covers its
   entire relation.
+- **P29.** A root policy may select and name any P28 subject, edge or exemption
+  witness by its package-qualified identity, including private dependency
+  declarations, independently of Pert import and visibility restrictions (P5,
+  P6, P17, J31–J34).
 - **P26.** For each P11 `Trust` row, `assumptions` is the compact JSON text of
   the ordered triple [foreign declaration ID, decoded `@assume_noalloc` basis,
   decoded `@assume_abi` basis], taken only from the declaration directly called
@@ -149,6 +159,10 @@ qpath    = id { "::" id } ;
   toolchain, target, configuration and effective checking options; a failing
   rule fixture is an error under its rule ID; `test` runs the selected compile
   fixtures under X8 to X10 ([chapter 11](11-plan-lock-fixtures.md)).
+- **P32.** A rule whose selected subjects can belong only to dependencies
+  cannot satisfy P16 in v0 because a J22–J24 passing fixture has only the
+  owner's package name and no dependencies, and the checker still requires a
+  certain member under J24 even for an optional selector.
 - **P17.** `exempt RULE at SITE because STRING;` is written in a policy file;
   `SITE` (J32 to J34) resolves to exactly one existing, otherwise violating
   witness of a rule marked `exemptible` on an applicable target; an ambiguous,

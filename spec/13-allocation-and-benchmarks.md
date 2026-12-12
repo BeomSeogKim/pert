@@ -1,7 +1,7 @@
 # 13. Allocation contracts, cost evidence and benchmarks
 
-This chapter specifies the `@noalloc` contract and its proof, trap evidence,
-cost evidence, build configurations and benchmarks.
+This chapter specifies the `@noalloc` contract and its proof, trap-site
+evidence, cost evidence, build configurations and benchmarks.
 
 ## The contract and its proof
 
@@ -35,6 +35,12 @@ cost evidence, build configurations and benchmarks.
   call to a function of another module uses only its declared contract, and a
   callee without `@noalloc` contributes `unknown`; an indirect call follows C4,
   a foreign call C8, and a built-in its specified summary (B8).
+- **C46.** For a C7 call across modules, including across packages, a passing
+  declared Pert contract propagates its status and reachable assumptions, a
+  missing `@noalloc` or a completed C9 failure (`COST.0001` or `COST.0002`)
+  independently establishes `unknown` under D6 with one `unavailable` terminal
+  at the call naming the callee, and a declared contract whose assessment was
+  blocked by a failed premise carries that premise under D6 (P30, Q28).
 - **C32.** For C4 and C6, a use of an immutable local binding
   initialized by a free function name, ignoring grouping parentheses
   around the initializer and the use, retains the allocation
@@ -42,6 +48,18 @@ cost evidence, build configurations and benchmarks.
   binding has an ordinary function type, and a call through that
   binding contributes the summary for a direct call to the
   declaration (C3, C27).
+- **C48.** For C4 a C32 binding uses only the named callee even at a contracted
+  type, while every other indirect call through a C5 type combines the
+  applicable C4 boundary assumptions and the summaries of all functions formed
+  as values of that exact Pert function type in the selected target and plan
+  view after admitted C6 conversions.
+- **C50.** For C48 match parameter types and modes by position, result type,
+  origin by position or `static`, and the presence of each of the A12 and C5
+  obligations, ignoring parameter names, preserving A12 preconditions at their
+  origins and excluding Y11 C pointers (T25, Y10).
+- **C51.** A C48 call to a possible callee has one `call` step from the calling
+  declaration to that callee at the indirect call expression, with no step for
+  a conversion or a synthetic node.
 - **C8.** `@noalloc` on an `@export` covers its ABI adapter through return or
   termination; an `extern` contributes unknown unless `@assume_noalloc` records
   its basis.
@@ -64,46 +82,89 @@ cost evidence, build configurations and benchmarks.
   guarantee; `trust_dependent` if a reached summary rests on a trust
   assumption; otherwise `verified`; the witness of C10 is the shortest one for
   the status reported.
+- **C47.** For C9 the witness is empty for `verified`, ends at the chosen C52
+  origin with a terminal labelled `unavailable` for `trust_dependent`, and
+  otherwise follows C10 and C27, minimizing step count including the terminal
+  and breaking ties by C10 within the selected status.
+- **C52.** The assumptions of C9 include every distinct reachable A15
+  allocation basis at the span of its foreign declaration, named C4 callback
+  assumption at its boundary call and A11 obligation relied on at each call of
+  a trusted raw primitive, independently of the status that selects the
+  witness.
+- **C53.** An A11 annotation alone or an ABI assumption alone contributes no
+  allocation assumption, and a separately supplied C callback without an
+  allocation guarantee contributes `unknown` even inside a trusted body (A15,
+  A23, C4, C8).
 
-## Trap evidence
+## Trap-site evidence
 
-- **C33.** For each target and configuration the checker starts at function
-  entry in the typed IR of I7 before optimization and follows every
-  control-flow successor except those excluded by G10 or left unselected by
-  successful I19 evaluation or by I2 short-circuiting under G30.
-- **C34.** Each reached operation contributes exactly the candidate sites for
-  its applicable B10 kinds under E9, E10, E16, E18, E20, T13 and X6, including
-  destination indices, compound operators and discarded computations (I3, I4,
-  I18).
-- **C35.** A candidate site is removed exactly when the condition under which
-  its kind traps evaluates to false using only operands successfully evaluated
-  under I19 and fixed array lengths, an `assert` or `assert_eq` being judged
-  on its argument values (E10, X6); a candidate site that is not removed is a
-  retained site.
-- **C36.** For a division or remainder of E18, a divisor evaluated under I19
-  to a nonzero value removes the `zero_divisor` candidate, and a dividend so
-  evaluated to a value other than `MIN`, or a divisor so evaluated to a value
-  other than `-1`, removes the `integer_overflow` candidate of a signed
-  division.
-- **C37.** Function summaries are the least fixed point obtained by combining
-  retained sites and unavailable edges with the inferred summaries of reached
-  Pert callees, spawned workers, adapters and cleanup across all modules and
-  packages of the resolved plan.
-- **C38.** The checker takes the direct effect of an intrinsic from the Trap
-  column of [chapter 09](09-intrinsics-and-attributes.md), uses the available
-  checked body of a Pert definition for a direct call or a call through a
-  binding matching C32, and counts every remaining call, including any foreign
-  call or call to an unavailable Pert body, as an unavailable edge regardless
-  of allocation evidence.
-- **C39.** The report takes the first applicable status from the function
-  summary: `may_trap` for any retained site, `unknown` for any unavailable
-  edge, otherwise `no_site`.
-- **C40.** The witness is empty for `no_site` and otherwise follows C10's
-  shortest path and tuple ordering to a terminal explaining the selected
-  status, using `call` for worker dispatch and adapter calls, and the B10
-  identifier in place of `allocation` in the tuple.
-- **C41.** Trap evidence is a static estimate under C14 and changes neither
-  acceptance nor execution.
+- **C33.** For each target and configuration the checker follows all paths from
+  the entry of each analyzed definition in the typed IR of I7 before
+  optimization, omitting exactly the successors excluded by G10 or left
+  unselected by successful I19 evaluation or I2 short-circuiting under G30.
+- **C34.** Each reached source operation contributes one candidate site per
+  applicable B10 kind in the table below, including discarded computations,
+  indices in destinations and the ordinary operator of a compound assignment
+  (I3, I4, I18).
+- **C35.** A candidate site is removed exactly as specified in the table and
+  C36, where a constant operand is a constant expression under I19 (including
+  T29, T35 and pinned target constants) whose evaluation succeeds on this
+  target.
+- **C36.** Integer division and remainder lose `zero_divisor` exactly for a
+  constant nonzero divisor, and signed division loses `integer_overflow`
+  exactly for a constant dividend unequal to the type's minimum or a constant
+  divisor unequal to `-1` (E18).
+
+| Source operation | Candidate kind | Removal |
+|---|---|---|
+| Integer `+`, binary `-`, `*` or signed negation (E16), excluding a minus applied directly to a literal under T2 | `integer_overflow` | All operands constant and exact result representable |
+| Integer `/` or `%` (E18) | `zero_divisor` | C36 |
+| Signed integer `/` only (E18) | `integer_overflow` | C36 |
+| Shift (E20) | `invalid_shift_count` | Constant count in `[0, width)` |
+| Index (T13) | `index_out_of_bounds` | Constant index below `N` and the immediately indexed operand has static type `[T; N]` |
+| `assert` (E10) | `assert_failed` | Constant true argument |
+| `assert_eq` (X6) | `assert_failed` | Two constant arguments equal under E25–E27 |
+| `unreachable` (E10) | `unreachable_executed` | Never |
+
+- **C37.** Function summaries are the least fixed point under union of each
+  definition's retained sites and unavailable edges with the summaries of its
+  callees under C38 and C44, across all modules and packages of the resolved
+  plan.
+- **C38.** The checker takes an intrinsic's direct effect from the Trap column
+  of [chapter 09](09-intrinsics-and-attributes.md), adds a `call` edge for a
+  call to an analyzed Pert definition made directly or through a C32 binding,
+  and treats every remaining call, including any foreign call or call to a
+  failed definition, as an unavailable edge regardless of allocation evidence.
+- **C39.** A function's trap-site evidence has the first applicable status in
+  this order, `may_trap` if the summary contains a retained site, `unknown` if
+  it contains an unavailable edge, otherwise `no_site`.
+- **C40.** The witness is empty for `no_site` and otherwise consists of zero or
+  more `call` steps followed by one terminal for the selected status,
+  minimizing the number of steps including the terminal and breaking ties by
+  the tuple sequence order of C10.
+- **C41.** Trap-site evidence is a static estimate under C14 returned by
+  `trap-witness` (D25, V32) and affects neither acceptance nor execution.
+- **C42.** The analysis follows source evaluation order including operands and
+  arguments, the one evaluation of a repeated value even at zero length (T9)
+  and both possible loop successors after evaluating the bounds or iterable of
+  S14 once even when no iteration would execute, with no site or edge for
+  generated stepping, element selection or other operations introduced solely
+  by lowering.
+- **C43.** C35 uses no local binding propagation, range reasoning, algebraic
+  identity, preceding guard or inferred slice extent, and a required constant
+  evaluation rejected under I19 contributes no run-time site.
+- **C44.** Only successful dispatch after argument evaluation (H1, H2)
+  contributes the worker's one `call` edge or unavailable edge at the worker
+  call expression, with no site or edge for intrinsic cleanup (O25), joining,
+  ABI marshalling, compiler-generated adapters or trap reporting.
+- **C45.** For C40 the terminal is the B10 kind at a retained site for
+  `may_trap` or `unavailable` at the call for `unknown`, with the callee ID
+  exactly when the call resolves to a named declaration.
+- **C49.** For C34, C40 and the corresponding E11 trap the D3 span is the whole
+  source expression for the operation excluding parentheses grouping that
+  expression, including the base and closing bracket for an index, the whole
+  call through its closing parenthesis for a call, and the entire assignment
+  through its semicolon for the operator of a compound assignment.
 
 ## Cost evidence
 

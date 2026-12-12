@@ -88,12 +88,21 @@ queries.
 
 ## Queries
 
-- **D18.** `query` takes a resolved plan, target and configuration and either
-  an exact declaration ID or a logical path with source digest and UTF-8 byte
-  offset; selectors are specific to the query kind (`test-ids` enumerates a
-  plan, `std` takes a qualified name without a position, and the
-  `trusted-sites` ID form is specified by D24); a stale or ambiguous
-  selector is rejected.
+- **D18.** Each `query` takes a resolved plan, target and configuration and
+  rejects stale or ambiguous selectors, using an exact ID under D23 or a
+  logical path with source digest and UTF-8 byte offset subject to the
+  kind-specific forms below.
+
+| Kind | Selector |
+|---|---|
+| `test-ids` | No selector, enumerates the plan (X29) |
+| `std` | Qualified name only (D16) |
+| `trusted-sites` | ID or position under D24 |
+| `symbol-at`, `callee-at`, `type-at` | Source position only |
+| `ir`, `asm` | Exact function ID (C15, D23) |
+| `trap-witness` | ID only (D25–D27) |
+| `noalloc-witness` | ID or position (D28) |
+
 - **D23.** A module ID is its S19 module path, a module-level declaration ID is
   that path followed by `::` and the declared name as in X2, the ID of a field
   or variant is its containing type's declaration ID followed by `.` and the
@@ -110,9 +119,28 @@ queries.
   matches both a declaration and a nonempty module subtree, while a
   source-position selector that resolves to one declaration selects that
   declaration directly (D18, V4).
-- **D25.** The singleton query `trap-witness` accepts only a D23 function
-  definition ID in the ordinary view (X29) and answers with one V24 row for an
-  analyzed definition even when C39 yields `unknown`, subject to D18 and D21.
+- **D25.** The singleton `trap-witness` takes exactly one ID of the form
+  `dpath` in chapter 11 and rejects a missing, malformed or position selector
+  with `TOOL.0001` and an ambiguous selection with `TOOL.0003`
+  (`invalid_invocation`, exit 2).
+- **D26.** Subject to the earlier outcomes of V4, `trap-witness` searches
+  ordinary-view Pert function definitions in every resolved package regardless
+  of visibility and gives `absent` (exit 1) on a complete lookup with no such
+  definition, including an ID naming only a module, non-function, `extern`
+  declaration or X1 test (D23, X29).
+- **D27.** With the same V4 precedence `trap-witness` gives `unavailable` (exit
+  2) if checking did not reach the selected target or cannot establish the
+  definition or its analyzed body, and otherwise gives `answered` (exit 0) with
+  one V32 row even for `unknown` or errors confined to other definitions.
+- **D28.** For a D18 ID or position the singleton `noalloc-witness` searches
+  the same ordinary view for a function definition or foreign declaration and
+  gives `absent` on complete lookup without one, `answered` with one V34 row
+  for a computed C9 status including `unknown`, and `unavailable` if lookup or
+  analysis cannot complete (D21, V4).
+- **D29.** For a function selected under D18 the collection
+  `parameter-authority` returns its P11 `Param` rows in index order with every
+  A5 authority in A1 order and the P14 flag, preserving incompleteness under
+  P24 and V24.
 - **F5.** The query kind `references` returns every reference to a declaration
   — function, type, variant, field or constant — and each row carries its role:
   call, construction, pattern, comparison, type use, `read`, `write` or

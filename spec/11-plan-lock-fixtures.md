@@ -87,16 +87,35 @@ benchmark := { "id": name, "function": dpath, "fixture": path,
   `dependencies` is the local name of the package whose plan lies at `path` and
   equals that plan's `package`; over the resolved plan one name denotes one
   directory and conversely, and a dependency cycle is an error (G7).
-- **J5.** A dependency's plan is validated whole under J1 and J2; of it only
+- **J44.** For any two distinct packages in the resolved dependency graph,
+  neither package directory may equal or lie below the other's source root or a
+  fixture directory listed by the other, and neither source root may overlap
+  the other's source root or any fixture directory listed by the other, with
+  `PLAN.0008` and `invalid_invocation` for a violation after resolving
+  directory identities and comparing listed fixture paths relative to their
+  declaring packages without opening their contents (J3, J4, J21).
+- **J47.** The exact names `target` and `thread` are forbidden as the `package`
+  value and as keys of `dependencies` (S21, B3), with `PLAN.0005` at the
+  offending value or key.
+- **J5.** Validate the whole dependency plan under J1 and J2 but use only
   `schema`, `package`, `source_root`, `dependencies`, `bindings` and its
-  targets are used; the root plan's targets, floors, features and toolchain
-  govern every package; a dependency that does not list a root target, declares
-  a higher floor for it or names a feature that the root target does not enable
-  is an error.
+  targets, plus declared fixture paths solely for J44, with the root targets,
+  floors, features and toolchain governing every package and an error for a
+  dependency missing a root target, requiring a higher floor or naming a
+  feature the root target does not enable.
+- **J42.** Fields ignored under J5 receive only J1 and J2 validation, with no
+  loading of dependency policy or fixture files, evaluation of their rules,
+  execution of their fixtures or enforcement of J10 on those fields.
 - **J6.** Product names are unique in a plan; the `entry` of an `executable` is
   a module of the plan's own package that declares `fn main` (S32); a
   `static_library` holds the `@export` functions of its entry module and
   everything they reach.
+- **J43.** A product entry must belong to the root package (`PLAN.0014`), and a
+  dependency's `@export` declaration has `exported` true under P11 and is
+  checked under C8 when annotated with `@noalloc` regardless of reachability
+  but contributes its A18 external symbol to that product only if reached from
+  the product's entries, with duplicate external definitions in one link
+  reported as `ABI.0005`.
 - **J7.** The default `min_os` is `13.0` on `aarch64-apple-darwin`, `5.15` on
   `x86_64-unknown-linux-gnu` and `10.0.19041` on `x86_64-pc-windows-msvc`;
   `min_libc` exists only on the Linux target and defaults to `2.35`; a value
@@ -161,8 +180,10 @@ lock := {
   depends on it and the command exits with status 2 (X14), while the checks of
   unaffected targets and the unavailable stages are recorded separately (G13,
   G14); none of these commands writes the lock (G6).
-- **J41.** A query using dependency evidence verifies the root lock under J16
-  and J17 before returning that evidence.
+- **J41.** After argument validation every `query` including `std` and
+  `test-ids` verifies the root lock as `check` does under J15–J17, even with no
+  dependencies, and applies the same V4 failure outcomes before selector lookup
+  without fetching inputs or rewriting the lock.
 - **J38.** For a package binding path with a valid written form (J3,
   G25), pin verification (J17) and lock creation (J36) resolve each
   component below the package directory by exact directory-entry
@@ -171,6 +192,15 @@ lock := {
   entry other than a directory, or a final entry other than a regular
   file, and treat either kind of filesystem resolution failure as a
   missing prerequisite (V4).
+- **J45.** For pin verification and lock creation (J17, J36, J41) a dependency
+  directory, its `build.plan.json` and its source root are pin inputs, with
+  `PLAN.0020` for an absent exact entry, `PLAN.0008` for a symbolic link or an
+  entry of the wrong kind, and `missing_prerequisite` for either resolution
+  failure.
+- **J46.** A missing, extra or inconsistent lock entry gives `PLAN.0018` and
+  `invalid_invocation` under J16, while a changed set of `.pert` files in a
+  readable source tree with a matching lock entry is checked by recomputing the
+  J19 digest (`PLAN.0021` on mismatch).
 - **J18.** `components` names every component in the manifest of the pinned
   toolchain, `compiler` among them, each with the tree digest (J20) of that
   component; `version` is informational and never selects or accepts a
