@@ -17,6 +17,8 @@ type Options struct {
 	// parse, check and format) of the owner package and of every rule
 	// fixture. Plan, lock, fixture discovery, policy parsing and
 	// evaluation, identities and the result envelope are unchanged.
+	// Product entries are validated against Module and Decl rows. Check
+	// facts cannot establish which functions are selectable test IDs (P9).
 	FactSource FactSource
 }
 
@@ -32,27 +34,63 @@ type FactSource func(pkgDir, target string) (*facts.Set, []diag.Occurrence, erro
 
 // P9: policy evaluation reads fact rows from the source instead of the
 // Pert checker; each target's own diagnostics stand for its check stage.
-func (c *checkRun) checkFacts(targets []string, policies []*policy.File) []diag.Occurrence {
-	c.failed = make(map[string]bool)
-	c.checked = make(map[string]bool)
+func (c *checkRun) checkFacts(targets []string, policies []*policy.File) ([]diag.Occurrence, bool) {
 	c.factSets = make(map[string]*facts.Set, len(targets))
 	done := c.measure("check")
 	var checked []string
 	var ds []diag.Occurrence
+	complete := false
 	for _, target := range targets {
 		set, findings, err := c.factSource(c.dir, target)
 		if err != nil {
 			findings = inputError("TOOL.0011", "internal_failure", "The fact source failed: "+err.Error())
 		} else {
 			c.factSets[target] = set
-			c.checked[target] = true
 			checked = append(checked, target)
+			complete = complete || !hasError(findings)
 		}
 		ds = append(ds, scopeDiagnostics(findings, []string{target})...)
 	}
 	done()
+	if invalid := c.factProductPlanDiagnostics(complete); len(invalid) != 0 {
+		return append(invalid, ds...), true
+	}
+	c.failed = make(map[string]bool)
+	c.checked = make(map[string]bool, len(checked))
+	for _, target := range checked {
+		c.checked[target] = true
+	}
 	ds = append(ds, c.evaluatePolicy(checked, policies, func(target string) *facts.Set { return c.factSets[target] })...)
-	return scopeDiagnostics(ds, targets)
+	return scopeDiagnostics(ds, targets), false
+}
+
+// J6, S32: Module and Decl rows identify package-level entries. An
+// error-free target provides absence evidence; other rows can still name
+// a possible entry or main (P8).
+func (c *checkRun) factProductPlanDiagnostics(complete bool) []diag.Occurrence {
+	if len(c.plan.Products) == 0 {
+		return nil
+	}
+	modules := make(map[string]bool)
+	mains := make(map[string]bool)
+	for _, set := range c.factSets {
+		for _, mod := range set.Modules {
+			modules[mod.ID] = modules[mod.ID] || !mod.Uncertain
+		}
+		for _, decl := range set.Decls {
+			if decl.Kind == "fn" && decl.ID == decl.Module+"::main" {
+				mains[decl.Module] = true
+			}
+		}
+	}
+	var findings []diag.Occurrence
+	for _, product := range c.plan.Products {
+		certain, present := modules[product.Entry]
+		missingEntry := !strings.HasPrefix(product.Entry, c.plan.Package+"::") || (complete && !present)
+		missingMain := complete && certain && product.Kind == "executable" && !mains[product.Entry]
+		findings = append(findings, productPlanDiagnostics(product, missingEntry, missingMain)...)
+	}
+	return findings
 }
 
 // J25: the module sources in which fixture markers are read, in bytewise

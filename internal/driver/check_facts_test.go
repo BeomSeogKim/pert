@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,83 @@ import (
 	"pert/internal/facts"
 	"pert/internal/source"
 )
+
+// J6, S32, J11, J17: the adapter supplies facts for Rust modules, which
+// the Pert loader cannot see, and is called only after pin verification.
+func TestFactSourcePlanValidation(t *testing.T) {
+	tc := fixtureToolchain(t)
+	const entry = "app::os::decoder_abi"
+	const target = "aarch64-apple-darwin"
+	for _, test := range []struct {
+		name, kind, planEntry, module, declKind, deadline string
+		missingLock, failedSource                         bool
+		outcome, code, message                            string
+	}{
+		{name: "library", kind: "static_library", module: entry, outcome: "satisfied"},
+		{name: "absent-entry", kind: "static_library", module: "app::other", outcome: "invalid_invocation", code: "PLAN.0014", message: "names absent entry module"},
+		{name: "foreign-entry", kind: "static_library", planEntry: "dep::abi", module: "dep::abi", outcome: "invalid_invocation", code: "PLAN.0014"},
+		{name: "executable", kind: "executable", module: entry, declKind: "fn", outcome: "satisfied"},
+		{name: "missing-main", kind: "executable", module: entry, declKind: "const", outcome: "invalid_invocation", code: "PLAN.0014", message: "has no main function"},
+		{name: "unknown-fixture-deadline", deadline: "app/fixtures/absent", outcome: "invalid_invocation", code: "PLAN.0016"},
+		{name: "function-test-deadline", deadline: entry + "::example", outcome: "satisfied"},
+		{name: "missing-lock", kind: "static_library", missingLock: true, outcome: "missing_prerequisite", code: "PLAN.0020"},
+		{name: "failed-fact-source", kind: "static_library", failedSource: true, outcome: "violated", code: "TOOL.0011"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "src", "os"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const rustPath = "src/os/decoder_abi.rs"
+			writeFile(t, filepath.Join(dir, rustPath), "fn main() {}\n")
+			p := strings.TrimSuffix(fixturePlan, "}")
+			if test.kind != "" {
+				entryID := test.planEntry
+				if entryID == "" {
+					entryID = entry
+				}
+				p += `,"products":[{"name":"record","kind":"` + test.kind + `","entry":"` + entryID + `"}]`
+			}
+			if test.deadline != "" {
+				p += `,"tests":{"deadlines":{"` + test.deadline + `":100}}`
+			}
+			writeFile(t, filepath.Join(dir, "build.plan.json"), p+"}")
+			if !test.missingLock {
+				writeFile(t, filepath.Join(dir, "build.lock.json"), string(fixtureLock(t, tc, dir)))
+			}
+			calls := 0
+			r := CheckWith(dir, Options{FactSource: func(gotDir, gotTarget string) (*facts.Set, []diag.Occurrence, error) {
+				calls++
+				if gotDir != dir || gotTarget != target {
+					t.Fatalf("unexpected fact request for %s, target %s", gotDir, gotTarget)
+				}
+				if test.failedSource {
+					return nil, nil, errors.New("failed to read facts")
+				}
+				set := &facts.Set{Target: target}
+				if test.module != "" {
+					set.Modules = []facts.Module{{ID: test.module, Path: "app/" + rustPath}}
+				}
+				if test.declKind != "" {
+					set.Decls = []facts.Decl{{ID: entry + "::main", Module: entry, Kind: test.declKind}}
+				}
+				return set, nil, nil
+			}})
+			if r.Outcome != test.outcome || (test.code == "" && len(r.Diagnostics) != 0) ||
+				(test.code != "" && (len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != test.code ||
+					!strings.Contains(r.Diagnostics[0].Msg, test.message))) {
+				t.Errorf("outcome %s, diagnostics %v; want %s, %q", r.Outcome, r.Diagnostics, test.outcome, test.code)
+			}
+			wantCalls := 1
+			if test.missingLock || test.code == "PLAN.0016" {
+				wantCalls = 0
+			}
+			if calls != wantCalls {
+				t.Errorf("fact source called %d times, want %d", calls, wantCalls)
+			}
+		})
+	}
+}
 
 // P9, J22–J25: hand-built fact rows for the milestone clean package and
 // its rule fixtures yield the same policy, rule and item records as the

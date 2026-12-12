@@ -320,7 +320,8 @@ func (c *checkRun) sourceStages(verified []string, policies []*policy.File) (loa
 		if ds := c.readSourcePlanDiagnostics(); len(ds) != 0 {
 			return false, ds, true
 		}
-		return true, c.checkFacts(verified, policies), false
+		ds, invalidPlan := c.checkFacts(verified, policies)
+		return !invalidPlan, ds, invalidPlan
 	}
 	prog, ds, invalidPlan := c.checkSources(verified, policies)
 	c.program = prog

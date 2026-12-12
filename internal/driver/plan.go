@@ -158,6 +158,11 @@ func (c *checkRun) readSourcePlanDiagnostics() []diag.Occurrence {
 	if len(c.plan.Products) == 0 && len(c.plan.Tests.Deadlines) == 0 {
 		return nil
 	}
+	if c.factSource != nil {
+		// J11, J21, P9: fixture IDs are independent of source discovery;
+		// ordinary check facts do not describe the test plan's declarations.
+		return c.sourcePlanDiagnostics(nil, nil)
+	}
 	prog, findings := c.parse()
 	return c.sourcePlanDiagnostics(prog, findings)
 }
@@ -169,20 +174,14 @@ func (c *checkRun) sourcePlanDiagnostics(prog *check.Program, sourceFindings []d
 	if prog != nil {
 		for _, product := range c.plan.Products {
 			entry := moduleByPath(prog, product.Entry)
-			switch {
-			case entry == nil:
-				findings = append(findings, inputError("PLAN.0014", "plan_error",
-					fmt.Sprintf("Product %q names absent entry module %q.", product.Name, product.Entry))...)
-			case product.Kind == "executable" && !slices.ContainsFunc(sourceFindings, func(d diag.Occurrence) bool {
+			missingMain := entry != nil && product.Kind == "executable" && !slices.ContainsFunc(sourceFindings, func(d diag.Occurrence) bool {
 				span, ok := d.Span.(diag.Span)
 				return d.Sev == diag.Error && (!ok || span.Path == entry.Src.Path)
 			}) && !slices.ContainsFunc(entry.File.Decls, func(decl syntax.Decl) bool {
 				fn, ok := decl.(*syntax.FnDecl)
 				return ok && fn.Name.Name == "main"
-			}):
-				findings = append(findings, inputError("PLAN.0014", "plan_error",
-					fmt.Sprintf("Executable product %q has no main function in %q.", product.Name, product.Entry))...)
-			}
+			})
+			findings = append(findings, productPlanDiagnostics(product, entry == nil, missingMain)...)
 		}
 	}
 	if len(c.plan.Tests.Deadlines) == 0 {
@@ -209,6 +208,19 @@ func (c *checkRun) sourcePlanDiagnostics(prog *check.Program, sourceFindings []d
 		}
 	}
 	return findings
+}
+
+// J6, S32: report only an entry or main established to be absent.
+func productPlanDiagnostics(product plan.Product, missingEntry, missingMain bool) []diag.Occurrence {
+	if missingEntry {
+		return inputError("PLAN.0014", "plan_error",
+			fmt.Sprintf("Product %q names absent entry module %q.", product.Name, product.Entry))
+	}
+	if missingMain {
+		return inputError("PLAN.0014", "plan_error",
+			fmt.Sprintf("Executable product %q has no main function in %q.", product.Name, product.Entry))
+	}
+	return nil
 }
 
 // J36–J38: compute all pins from the plan and the installed toolchain.
