@@ -404,16 +404,17 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 	if !c.contract.valid {
 		return
 	}
-	wrong, sliceTemp, otherOrigin := false, false, false
+	wrong := false
 	for ref := range refs {
 		if ref.kind != loanView || loanViewContents(ref.path) {
 			continue
 		}
 		if _, temp := ref.root.(loanSliceTemp); temp {
-			sliceTemp = true
+			// O19, D6 (VOTE10 2, 4): a returned view of a
+			// temporary fails the declared origin contract.
+			wrong = true
 			continue
 		}
-		otherOrigin = true
 		if ref.root == loanStatic {
 			continue
 		}
@@ -427,12 +428,7 @@ func (c *loanWalk) checkResult(at source.Span, refs loanRefs) {
 		}
 		wrong = wrong || c.contract.static || root != c.origin
 	}
-	// O19, O21, D6: report a definitely temporary return as an
-	// escape from the full expression. A mixed return still fails its
-	// single declared origin contract (including the temporary path).
-	if sliceTemp && !otherOrigin {
-		c.report("LOAN.0007", at, "returned view outlives its temporary source", at)
-	} else if wrong || sliceTemp {
+	if wrong {
 		c.report("LOAN.0006", at, "returned view does not derive from the declared origin", source.Span{})
 	}
 }

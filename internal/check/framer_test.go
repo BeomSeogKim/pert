@@ -34,8 +34,8 @@ func TestCheckedSliceFullExpression(t *testing.T) {
 		{"store view", `fn pick() { var saved: Option<View<Bytes>> = None; saved = ` + slice + `; }`, "LOAN.0007"},
 		{"store view in a field", `struct Cell { saved: Option<View<Bytes>> }
 			fn pick() { var c = Cell(saved: None); c.saved = ` + slice + `; }`, "LOAN.0007"},
-		{"return view", `fn pick() -> Option<View<Bytes>> from static { return ` + slice + `; }`, "LOAN.0007"},
-		{"return from arm", `fn pick() -> View<Bytes> from static { return match ` + slice + ` { Some(s) => return s, None => unreachable() }; }`, "LOAN.0007"},
+		{"return view", `fn pick() -> Option<View<Bytes>> from static { return ` + slice + `; }`, "LOAN.0006"},
+		{"return from arm", `fn pick() -> View<Bytes> from static { return match ` + slice + ` { Some(s) => return s, None => unreachable() }; }`, "LOAN.0006"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

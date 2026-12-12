@@ -666,6 +666,11 @@ func loanTypeRefs(t types.Type, root any, active map[*types.TypeName]bool) loanR
 			return nil
 		}
 		return loanWrap(loanTypeRefs(t.Elem, root, active), (loanIndices{end: t.Len}).part())
+	case *types.Slice:
+		// O19 (T142): an element of a borrowed slice derives from the
+		// caller's storage, as an element of an array parameter does;
+		// its length is unknown, so the component is any element.
+		return loanWrap(loanTypeRefs(t.Elem, root, active), "*")
 	case *types.Option:
 		return loanWrap(loanTypeRefs(t.Elem, root, active), "Some")
 	case *types.Result:
