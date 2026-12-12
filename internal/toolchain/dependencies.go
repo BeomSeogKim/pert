@@ -72,6 +72,7 @@ func dependencyFS(pkgDir, path string) (fs.FS, error) {
 }
 
 // J19, J20, J38, J45: hash the plan, sources and bindings at G25 paths.
+// D6: return readable binding digests even when the tree digest is unavailable.
 // Keep the binding bytes used for hashing when target decoding needs them.
 func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[string][]byte) (string, map[string]string, error) {
 	fsys, err := dependencyFS(pkgDir, dep.Path)
@@ -81,16 +82,21 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 	p := dep.Plan
 	prefix := p.Package + "/"
 	const planFile = "build.plan.json"
-	data, err := fs.ReadFile(fsys, planFile)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", prefix+planFile, err)
+	files := make(map[string]string)
+	var acquisitionErr error
+	if data, err := fs.ReadFile(fsys, planFile); err != nil {
+		acquisitionErr = fmt.Errorf("%s: %w", prefix+planFile, err)
+	} else {
+		files[prefix+planFile] = plan.FileDigest(data)
 	}
-	files := map[string]string{prefix + planFile: plan.FileDigest(data)}
 	bindings := make(map[string]string, len(p.Bindings))
 	for _, logical := range logicalBindingPaths(p) {
 		data, err := readBinding(p, fsys, logical)
 		if err != nil {
-			return "", nil, fmt.Errorf("binding %q: %w", logical, err)
+			if acquisitionErr == nil {
+				acquisitionErr = fmt.Errorf("binding %q: %w", logical, err)
+			}
+			continue
 		}
 		digest := plan.FileDigest(data)
 		bindings[logical] = digest
@@ -99,9 +105,12 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 			bindingFiles[logical] = data
 		}
 	}
+	if acquisitionErr != nil {
+		return "", bindings, acquisitionErr
+	}
 
 	if !utf8.ValidString(p.SourceRoot) || !plan.ValidPath(p.SourceRoot) {
-		return "", nil, fmt.Errorf("source root %q: %w", prefix+p.SourceRoot, inputfs.ErrPath)
+		return "", bindings, fmt.Errorf("source root %q: %w", prefix+p.SourceRoot, inputfs.ErrPath)
 	}
 	err = fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -128,7 +137,7 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 		return nil
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err)
+		return "", bindings, fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err)
 	}
 	return plan.TreeDigest(files), bindings, nil
 }
@@ -152,9 +161,9 @@ func verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]Resolv
 				code = "PLAN.0008"
 			}
 			ds = append(ds, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
-			continue
+		} else {
+			compare(what, digest, lock.Dependencies[name].Digest)
 		}
-		compare(what, digest, lock.Dependencies[name].Digest)
 		for _, path := range sortedKeys(bindings) {
 			compare("the binding file "+quote(path), bindings[path], lock.Bindings[path])
 		}
