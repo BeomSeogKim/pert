@@ -1,7 +1,7 @@
 # 13. Allocation contracts, cost evidence and benchmarks
 
-This chapter specifies the `@noalloc` contract and its proof, cost evidence,
-build configurations and benchmarks.
+This chapter specifies the `@noalloc` contract and its proof, trap evidence,
+cost evidence, build configurations and benchmarks.
 
 ## The contract and its proof
 
@@ -64,6 +64,46 @@ build configurations and benchmarks.
   guarantee; `trust_dependent` if a reached summary rests on a trust
   assumption; otherwise `verified`; the witness of C10 is the shortest one for
   the status reported.
+
+## Trap evidence
+
+- **C33.** For each target and configuration the checker starts at function
+  entry in the typed IR of I7 before optimization and follows every
+  control-flow successor except those excluded by G10 or left unselected by
+  successful I19 evaluation or by I2 short-circuiting under G30.
+- **C34.** Each reached operation contributes exactly the candidate sites for
+  its applicable B10 kinds under E9, E10, E16, E18, E20, T13 and X6, including
+  destination indices, compound operators and discarded computations (I3, I4,
+  I18).
+- **C35.** A candidate site is removed exactly when the condition under which
+  its kind traps evaluates to false using only operands successfully evaluated
+  under I19 and fixed array lengths, an `assert` or `assert_eq` being judged
+  on its argument values (E10, X6); a candidate site that is not removed is a
+  retained site.
+- **C36.** For a division or remainder of E18, a divisor evaluated under I19
+  to a nonzero value removes the `zero_divisor` candidate, and a dividend so
+  evaluated to a value other than `MIN`, or a divisor so evaluated to a value
+  other than `-1`, removes the `integer_overflow` candidate of a signed
+  division.
+- **C37.** Function summaries are the least fixed point obtained by combining
+  retained sites and unavailable edges with the inferred summaries of reached
+  Pert callees, spawned workers, adapters and cleanup across all modules and
+  packages of the resolved plan.
+- **C38.** The checker takes the direct effect of an intrinsic from the Trap
+  column of [chapter 09](09-intrinsics-and-attributes.md), uses the available
+  checked body of a Pert definition for a direct call or a call through a
+  binding matching C32, and counts every remaining call, including any foreign
+  call or call to an unavailable Pert body, as an unavailable edge regardless
+  of allocation evidence.
+- **C39.** The report takes the first applicable status from the function
+  summary: `may_trap` for any retained site, `unknown` for any unavailable
+  edge, otherwise `no_site`.
+- **C40.** The witness is empty for `no_site` and otherwise follows C10's
+  shortest path and tuple ordering to a terminal explaining the selected
+  status, using `call` for worker dispatch and adapter calls, and the B10
+  identifier in place of `allocation` in the tuple.
+- **C41.** Trap evidence is a static estimate under C14 and changes neither
+  acceptance nor execution.
 
 ## Cost evidence
 

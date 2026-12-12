@@ -113,6 +113,10 @@ qpath    = id { "::" id } ;
   `enum` or `const`; `Decl.visibility` is `private`, `package` or `pub`;
   `Trust.kind` is `trusted_fn`, `unchecked_op` or `foreign_call` (A17);
   `Param.index` counts from 0; `exported` is independent of `visibility`.
+- **P28.** The P11 tables cover every G26 module, every declaration of a
+  listed kind in it and all their applicable rows including cross-package
+  edges, subject to P9, P24 and X29, and each unfiltered selector covers its
+  entire relation.
 - **P26.** For each P11 `Trust` row, `assumptions` is the compact JSON text of
   the ordered triple [foreign declaration ID, decoded `@assume_noalloc` basis,
   decoded `@assume_abi` basis], taken only from the declaration directly called

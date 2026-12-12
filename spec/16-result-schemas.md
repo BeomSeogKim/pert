@@ -71,7 +71,7 @@ result := {
 |---|---|---|---|
 | every | `internal_failure` | 3 | D22 |
 | every | `invalid_invocation` | 2 | invalid arguments, a malformed or ambiguous selector, a malformed plan or lock, or an invalid bench protocol (C25) |
-| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38), a computed digest differs from its pin (J17), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
+| every | `missing_prerequisite` | 2 | resolution of a required non-pinned input fails under J40, source acquisition for a rule fixture fails under J39, a required input cannot be obtained as required for pin verification or lock creation (J17, J36, J38), a computed digest differs from its pin (J17, J41), a requested stage lacks its required signature set, SDK or sysroot (G13), or the installed toolchain manifest needed to resolve or verify the lock is malformed (J37); a runner or grant that only a test item lacks is recorded in that item and does not select this row |
 | check, build, run, test, bench | `unsupported` | 2 | the checked source uses a construct that this specification defines and this toolchain does not support (TOOL.0015) |
 | check, build, run, test, bench | `violated` | 1 | the `check` stage reported at least one error (D5) |
 | plan | `resolved` | 0 | |
@@ -351,6 +351,10 @@ explain := { "code": code, "status": "active" | "retired",
 - **V24.** A query row carries `kind`, the query kind of D19; `scope` names the
   plan, target and configuration it holds for; `end.complete` is false when the
   collection is not known to be whole (D20, D21).
+- **V32.** For `trap-witness` the row identifies the selected function and its
+  declaration span, and `data` holds `status` (C39), `witness` (C40) as an
+  ordered array of `[kind, span, owner ID, callee ID]` with an empty string
+  for an absent callee, and the C14 evidence.
 
 ## Compact text
 

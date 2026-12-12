@@ -101,8 +101,8 @@ queries.
   independent of line, source digest, lexical alias or build.
 - **D19.** The query kinds are exactly `symbol-at`, `definition`, `references`,
   `callers`, `type-at`, `callee-at`, `view-loans`, `releases`, `trusted-sites`,
-  `test-ids`, `facts`, `noalloc-witness`, `parameter-authority`, `std`, `ir`
-  and `asm`.
+  `test-ids`, `facts`, `noalloc-witness`, `trap-witness`,
+  `parameter-authority`, `std`, `ir` and `asm`.
 - **D24.** A bare ID selector for `trusted-sites` denotes either the
   declaration with exactly that D23 ID or the subtree of modules whose D23
   IDs equal it or start with it followed by `::`, and the query rejects the
@@ -110,6 +110,9 @@ queries.
   matches both a declaration and a nonempty module subtree, while a
   source-position selector that resolves to one declaration selects that
   declaration directly (D18, V4).
+- **D25.** The singleton query `trap-witness` accepts only a D23 function
+  definition ID in the ordinary view (X29) and answers with one V24 row for an
+  analyzed definition even when C39 yields `unknown`, subject to D18 and D21.
 - **F5.** The query kind `references` returns every reference to a declaration
   — function, type, variant, field or constant — and each row carries its role:
   call, construction, pattern, comparison, type use, `read`, `write` or

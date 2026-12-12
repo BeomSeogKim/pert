@@ -161,6 +161,8 @@ lock := {
   depends on it and the command exits with status 2 (X14), while the checks of
   unaffected targets and the unavailable stages are recorded separately (G13,
   G14); none of these commands writes the lock (G6).
+- **J41.** A query using dependency evidence verifies the root lock under J16
+  and J17 before returning that evidence.
 - **J38.** For a package binding path with a valid written form (J3,
   G25), pin verification (J17) and lock creation (J36) resolve each
   component below the package directory by exact directory-entry

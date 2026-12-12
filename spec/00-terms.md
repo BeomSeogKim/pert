@@ -686,6 +686,12 @@ chapter, and assumed vocabulary.
   among equal-length cost witnesses (C10).
 - **Performance-claim limit** — A preregistered acceptance condition for the
   specified measured throughput or allocation quantity (C26).
+- **Trap evidence** — A per-function static estimate reporting a status and a
+  single witness when the status is `may_trap` or `unknown`. (C33–C41)
+- **Retained site** — A candidate trap site that C35 and C36 do not remove.
+  (C34, C35, C36)
+- **Unavailable edge** — A call for which the analysis has no trap summary of
+  the callee. (C38)
 
 ## Tests, commands and results
 

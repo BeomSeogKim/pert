@@ -1,9 +1,13 @@
 # Pert
 
-Agents write lean, fast systems code under compiler-enforced rules.
+Pert is a native systems language where the compiler checks what authority a
+function receives, how it returns recoverable errors, and which resource
+guarantees it declares, and projects can require those guarantees across an
+API.
 
-Pert is a systems programming language designed for a time when AI coding
-agents write most production code. It is free and open source.
+It is designed for a time when coding agents write most production code:
+writing is cheap, so the language spends its rules on making a change
+verifiable. It is free and open source.
 
 ## Status
 
@@ -27,13 +31,20 @@ arm64 macOS.
 
 ## Goals
 
-1. **Clear for an agent to work in.** A problem shows up as fast as a compile
-   error, and the toolchain enforces many rules the way lints do.
-2. **Lean and fast.** Compiled programs need no mandatory runtime. Rust is the
-   reference point: the target is equal or better speed and resource use.
-   The speed of compiled programs has not been measured yet.
-3. **Project rules break the build.** A project writes its own rules, and a
-   violation fails at compile or build time instead of in a hook or a test.
+1. **Make changes verifiable.** People and coding agents see which inputs
+   grant authority, which errors a caller must handle and where a contract
+   fails.
+2. **Keep resource use under caller control.** Programs run without a
+   mandatory runtime. Throughput, latency and allocation are to be measured
+   against Rust on named workloads with matched safety and resources.
+3. **Enforce project rules.** A project can require verified allocation
+   contracts across an API. A required rule blocks the build if the compiler
+   cannot establish it.
+
+The first intended use is a native binary data library embedded in an
+existing service through the C ABI. Pert does not promise freedom from
+traps, blocking or IO, nor an advantage in speed or agent productivity
+([specification, Purpose](spec/README.md#purpose-informative)).
 
 Planned for later: building applications without a heavy framework, and a
 compiler written in Pert itself.
@@ -379,11 +390,16 @@ are the evidence for each item.
 - **Dependencies.** A package with dependencies fails with
   `internal_failure` and the message "Package dependencies are not
   supported yet." (`TOOL.0011`).
+- **Trap evidence and dependency rules.** `pert query trap-witness` (spec
+  C33 to C41, D25, V32) is not implemented and is rejected as an unknown
+  query kind. The import rule S41 and the query lock check J41 take effect
+  with package dependencies.
 - **Specification.** The open questions of the draft, such as the terms that
   the rules leave unfixed and the unconfirmed minimum deployments, are listed
   under "Known gaps of this draft" in [`spec/README.md`](spec/README.md).
-- **Speed.** Nothing about the speed or size of compiled programs has been
-  measured. [`docs/latency.md`](docs/latency.md) measures only how long
+- **Speed.** The wordcount example compares two Pert implementations
+  ([`docs/tour.md`](docs/tour.md)). A matched comparison with Rust is
+  pending. [`docs/latency.md`](docs/latency.md) measures how long
   `pert check` takes.
 
 ## Testing the compiler

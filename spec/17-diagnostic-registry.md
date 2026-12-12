@@ -57,10 +57,10 @@ contracts of the other chapters.
 | PLAN.0015 | error | J | The fixture mapping and the policy rule ID set differ. | P1, P16, J10 |
 | PLAN.0016 | error | J | A deadline override names no discovered test or fixture. | X2, J11, J21 |
 | PLAN.0017 | error | J | A benchmark names no qualifying benchmark function of the root package. | C18, J13 |
-| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16 |
+| PLAN.0018 | error | J | The root lock lacks the requested immutable toolchain, dependency, binding or target entry, or contains an extra or inconsistent entry. | B12, G6, J9, J15, J16, J41 |
 | PLAN.0019 | error | J | A pinned toolchain manifest or dependency tree enumerates incompatible components. | G7, J18, J19 |
-| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38 |
-| PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17 |
+| PLAN.0020 | error | N | A required input to a pin cannot be obtained locally, including when an exact directory entry is absent under J38. | G6, J17, J36, J38, J41 |
+| PLAN.0021 | error | N | The recomputed digest of a pinned local input differs from its lock. | G6, J17, J41 |
 | PLAN.0022 | error | N | A required plan, policy, data file or declared input outside the pin check cannot be obtained. | G5, J3, P1 |
 | PLAN.0023 | error | J | A fixture plan uses a prohibited key, incompatible package, target, grant of inputs or toolchain. | G5, J22, J23 |
 | PLAN.0024 | error | J | Fixture location, identity, isolation or uniqueness requirements fail. | J21 |
@@ -83,7 +83,7 @@ contracts of the other chapters.
 | SYN.0007 | error | M | A comma is used in an empty list or to turn a parenthesized expression into a tuple. | S34 |
 | SYN.0008 | error | M | A scoped split or spawn lacks its prescribed bindings or blocks, or is used as a value. | S35, K18 |
 | SYN.0009 | error | M | The operand of explicit move lacks place syntax or fails the move storage requirement. | O4, O38, K11 |
-| NAME.0001 | error | M | A name or qualified member has no binding in this scope, or a path has no value binding in an ordinary value expression under A36 or Q35. | S21, S24, S26, B3, A36, X30, Q35 |
+| NAME.0001 | error | M | A name or qualified member has no binding in this scope, or a path has no value binding in an ordinary value expression under A36 or Q35. | S21, S24, S26, S41, B3, A36, X30, Q35 |
 | NAME.0002 | error | M | A cross-module use lacks a direct import required by S21 in the plan being checked, or uses a test-only import outside the functions that X26 permits. | S21, X26 |
 | NAME.0003 | error | M | A declaration, variant or struct field is inaccessible at this use. | S22 |
 | NAME.0004 | error | M | A name is declared twice in one scope. | S25 |

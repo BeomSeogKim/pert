@@ -126,6 +126,9 @@ names, modules, operators and the attributes of a declaration.
   import, except references to the built-in modules `target` and `thread`,
   which are always in scope and are not imported (B3); there are no glob
   imports, item imports or re-exports.
+- **S41.** A module import resolves only within the importing package or a
+  package named directly in its own plan's `dependencies`, with any other
+  package name unbound (NAME.0001).
 - **S22.** A declaration is private to its module by default, visible to its
   package with `pub(package)` and visible to every importer with `pub`; struct
   fields carry their own visibility with the same keywords, and constructing a

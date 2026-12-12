@@ -5,6 +5,25 @@ evidence are listed under "Known gaps of this draft" and in
 [Terms](00-terms.md). A stage-0 implementation exists; what it
 covers is in [docs/stage0.md](../docs/stage0.md).
 
+## Purpose (informative)
+
+Pert is a native systems language where the compiler checks what authority a
+function receives, how it returns recoverable errors, and which resource
+guarantees it declares, and projects can require those guarantees across an
+API.
+
+Authority travels in values, including fields of private types (A5). Holding
+a grant permits an operation; it does not establish use. Allocation contracts
+cover calls and cleanup (C1, C4), and their evidence distinguishes
+verification from declared trust (C9). Project rules can require verification
+for every public function in a module and fail the build when the evidence is
+insufficient (P11, P22).
+
+The first intended use is a native binary data library embedded in an
+existing service through the C ABI. A `Result` describes recoverable failure;
+a trap can still end the host process (E11, A24). v0 promises neither freedom from
+traps, blocking or IO nor an advantage in speed or agent productivity.
+
 ## Scope
 
 This specification defines the Pert language and the contract of its
