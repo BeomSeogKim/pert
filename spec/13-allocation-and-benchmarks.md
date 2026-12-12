@@ -63,6 +63,16 @@ evidence, cost evidence, build configurations and benchmarks.
 - **C8.** `@noalloc` on an `@export` covers its ABI adapter through return or
   termination; an `extern` contributes unknown unless `@assume_noalloc` records
   its basis.
+
+  For a reached written call to an A13 declaration whose C8
+  contribution is unknown for lack of an A15 allocation basis,
+  contribute one `unavailable` terminal owned by the calling
+  declaration and naming the foreign declaration. Its span is the
+  call expression through its closing parenthesis, excluding grouping
+  around the whole call. For a D28 query directly selecting that
+  foreign declaration with the same computed C8 contribution,
+  contribute one `unavailable` terminal at its V33 declaration
+  span, owned by that declaration and with no callee.
 - **C9.** A report separates the declared status from the proof status —
   `verified`, `trust_dependent`, `may_allocate` or `unknown` — and a declared
   promise passes only under the first two, with every reachable assumption
@@ -75,6 +85,44 @@ evidence, cost evidence, build configurations and benchmarks.
   empty), using source origins for implicit operations, the labels `call` and
   `cleanup` for edges and `allocation` and `unavailable` for terminal sites,
   numeric order for offsets and UTF-8 byte order for text.
+
+  For C10, a source origin consists of a D3 span and the D23 declaration
+  containing it. This provision applies to reached implementation work
+  with a trigger listed below or an origin already fixed by another
+  rule. Upon entry into an unnamed implementation, pass on the
+  triggering origin without adding an entry step. A step with its own
+  independently established source origin uses that origin. Otherwise
+  a step in unnamed work implementing the same trigger inherits its
+  origin unchanged.
+
+  A followed transfer to a D23 declaration contributes one step at
+  the transfer's origin naming that callee. Label the transfer that
+  performs a release `cleanup` and an ordinary call `call`, including
+  an ordinary call made during release. A terminal at an independently
+  established opaque boundary is one `unavailable` at that boundary's
+  origin, naming a resolved callee when present. When the opacity is
+  inside a followed declaration, keep the incoming transfer and place
+  the terminal at the inner boundary. C46, D6, C51 and C47/C52 apply.
+  The C8 rules determine the contribution of a foreign invocation.
+
+  Use the following spans for the listed triggers.
+
+  | Trigger | D3 span |
+  |---|---|
+  | Trap reporting | The triggering operation with the C49 delimiters |
+  | `return`, `break`, `continue` | The written transfer through its grammar-included semicolon or, for S33, through its last token |
+  | Propagation | The postfix propagation expression through `?`, excluding grouping around the whole expression |
+  | Normal block fall-through | The exited block's closing brace token |
+  | Replacement release | The assignment from the destination through its semicolon |
+  | Explicit cleanup or join | The whole call through its closing parenthesis, excluding grouping around the whole call |
+  | Thread reservation or reached worker dispatch | The `thread::spawn` head through its outer argument list for reservation and the inner worker call through its closing parenthesis for dispatch |
+  | Export adapter entry or return at the ABI boundary itself | The whole `@export(...)` attribute when another rule does not already fix the operation's origin |
+  | Release already established as caused by a written discard | The discard statement through its semicolon |
+
+  A release or implicit join caused by a transfer uses that transfer's
+  origin, including I5 argument abandonment, H2 pre-dispatch
+  reservation release and O23 subreleases. H4/H22 use the applicable
+  scope exit or F2 call.
 - **C27.** A function's proof status is the first that applies over its
   reachable call and cleanup edges (C4): `may_allocate` if a path reaches a
   request for fresh dynamic storage within C1, the paths that C2 permits
