@@ -45,16 +45,18 @@ func PrimitiveObligations(name string) []PrimitiveObligation {
 	return trustedIntrinsics[name]
 }
 
-// Facts returns the root package's fact rows and the dependencies' Contract
-// rows for target, after Collect and Resolve (P11-P14, P26, P28).
+// Facts returns the ordinary-view fact rows for every resolved package on
+// target, after Collect and Resolve (P11-P14, P26, P28, G26, X29).
 func Facts(prog *Program, target string) *facts.Set {
 	set := &facts.Set{Target: target, Incomplete: map[facts.EdgeKey]bool{}}
 	if len(prog.Packages) == 0 {
 		return set
 	}
-	for _, mod := range prog.Packages[0].Modules {
-		b := &factBuilder{prog: prog, set: set, mod: mod, excluded: prog.excludedArms[target].nodes}
-		b.module()
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			b := &factBuilder{prog: prog, set: set, mod: mod, excluded: prog.excludedArms[target].nodes}
+			b.module()
+		}
 	}
 	contracts, _ := noallocFor(prog, target)
 	for _, result := range contracts {
@@ -62,13 +64,8 @@ func Facts(prog *Program, target string) *facts.Set {
 		if fn, ok := result.Func.Decl.(*syntax.FnDecl); ok && hasAttr(fn.Attrs, "test") {
 			continue
 		}
-		owner := noallocID(result.Func)
-		// P24, P30: the module walk only marks failed declarations in the root.
-		if result.Func.Module.Package != prog.Packages[0] && prog.declFailed(target, result.Func.Decl) {
-			set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: owner}] = true
-		}
 		set.Contracts = append(set.Contracts, facts.Contract{
-			Owner: owner, Declared: result.Declared, Status: result.Status,
+			Owner: noallocID(result.Func), Declared: result.Declared, Status: result.Status,
 		})
 	}
 	sort.SliceStable(set.Params, func(i, j int) bool {
@@ -142,7 +139,8 @@ func (b *factBuilder) module() {
 			}
 			b.owner = id
 			b.block(d.Body)
-			if d.Body != nil && !b.prog.declFailed(b.set.Target, d) {
+			// O26, C11: release query evidence remains scoped to the root.
+			if b.mod.Package == b.prog.Packages[0] && d.Body != nil && !b.prog.declFailed(b.set.Target, d) {
 				for _, release := range FunctionCleanup(b.prog, b.set.Target, d).Sites {
 					fact := facts.Release{Owner: id, Type: release.Type.String(), Site: release.Span, Explicit: release.Explicit}
 					if release.Binding != nil {
