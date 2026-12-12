@@ -9,32 +9,30 @@ import (
 
 // C3: the stage-0 subset uses resolved syntax before typed IR is available.
 type noallocWalk struct {
-	node     *noallocNode
-	info     *Info
-	byFunc   map[*Func]*noallocNode
-	excluded map[any]bool // G10, C3: arms excluded from the target's checking
-	// indirect stands for every call through a @noalloc function type; its
-	// callees are the functions formed as values of such types (C4, T143).
-	indirect *noallocNode
-	// converting is the conversion to a @noalloc type being walked, and
-	// conversions collects the functions each one forms (C6).
-	converting  *noallocConversion
+	node        *noallocNode
+	info        *Info
+	byFunc      map[*Func]*noallocNode
+	excluded    map[any]bool // G10, C3: arms excluded from the target's checking
+	callbacks   *noallocCallbacks
 	conversions *[]*noallocConversion
-	// bound maps an immutable local initialized by a free function name
-	// to that function (C32, T162).
-	bound map[*Local]*Func
+	bound       map[*Local]noallocBinding
 }
 
-// boundFunc returns the function an immutable local initialized by a free
-// function name stands for, through grouping parentheses (C32).
-func (w *noallocWalk) boundFunc(e syntax.Expr) *Func {
+type noallocBinding struct {
+	fn         *Func
+	conversion *noallocConversion
+}
+
+// binding resolves an immutable local initialized by a free function name,
+// through grouping parentheses at the use (C32).
+func (w *noallocWalk) binding(e syntax.Expr) noallocBinding {
 	p, ok := ungroupOwnership(e).(*syntax.PathExpr)
 	if !ok {
-		return nil
+		return noallocBinding{}
 	}
 	local, ok := w.path(p.Path).(*Local)
 	if !ok {
-		return nil
+		return noallocBinding{}
 	}
 	return w.bound[local]
 }
@@ -42,9 +40,11 @@ func (w *noallocWalk) boundFunc(e syntax.Expr) *Func {
 // noallocConversion is one conversion of a function value to a @noalloc
 // type: where, in which function, and the functions it forms.
 type noallocConversion struct {
-	span  source.Span
-	from  *noallocNode
-	funcs []*noallocNode
+	span       source.Span
+	from       *noallocNode
+	funcs      []*noallocNode
+	group      *noallocCallbackType
+	namedCalls []noallocCall // C32 uses of a binding initialized by this conversion
 	// opaque marks a source with a value leaf that is not a function name:
 	// a binding, parameter, field, call result or element, whose functions
 	// are not tracked, so it carries no C6 evidence (T148, R13-delta 1).
@@ -70,7 +70,7 @@ func (w *noallocWalk) namedLeaves(e syntax.Expr) bool {
 		return false
 	}
 	_, named := w.path(p.Path).(*Func)
-	return named || w.boundFunc(p) != nil
+	return named || w.binding(p).fn != nil
 }
 
 func (w *noallocWalk) body() {
@@ -153,13 +153,7 @@ func intrinsicNoalloc(name string) noallocStatus {
 }
 
 func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
-	for {
-		p, ok := expr.(*syntax.ParenExpr)
-		if !ok {
-			break
-		}
-		expr = p.X
-	}
+	expr = ungroupOwnership(expr)
 	if p, ok := expr.(*syntax.PathExpr); ok {
 		// D6: this selected callee use already has a failed import root.
 		if w.info.failedImports[p.Path] != nil {
@@ -171,20 +165,20 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 			w.call(w.path(p.Path), span)
 			return
 		}
-		f, typed := w.info.Types[p].(*types.Func)
-		if fn := w.boundFunc(p); fn != nil && (!typed || !f.Noalloc) {
-			// C32, C3 (T162): a call through the binding is a direct call
-			// to the declaration it names. At a @noalloc type the call
-			// reaches it through the conversion's evidence (C4, C6), and a
-			// failed conversion is reported once there (D6).
-			w.call(fn, span)
+		if binding := w.binding(p); binding.fn != nil {
+			// C32, C48: only the named callee supplies evidence. If the
+			// binding needs a C6 conversion, a rejected conversion already
+			// accounts for the failed premise (D6).
+			if conv := binding.conversion; conv != nil {
+				conv.namedCalls = append(conv.namedCalls, noallocCall{from: w.node, span: span})
+			} else {
+				w.call(binding.fn, span)
+			}
 			return
 		}
 	}
-	if f, ok := w.info.Types[expr].(*types.Func); ok && f.Noalloc && w.indirect != nil {
-		// C4 (T143): the type carries @noalloc; the call reaches the
-		// functions formed at such types.
-		w.indirect.callers = append(w.indirect.callers, noallocCall{from: w.node, span: span})
+	if f, ok := w.info.Types[expr].(*types.Func); ok && f.Noalloc && !f.C {
+		w.callbacks.matching(f).invoke(w.node, span) // C48, C50, C51
 	} else {
 		w.site(span, noallocUnknown)
 	}
@@ -206,14 +200,14 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 	case *syntax.Block:
 		w.block(s)
 	case *syntax.LetStmt:
-		w.expr(s.Value)
+		conv := w.expr(s.Value)
 		if v, ok := ungroupOwnership(s.Value).(*syntax.PathExpr); ok && !s.Var {
 			local, isLocal := w.info.Defs[s.Name].(*Local)
 			if fn, isFunc := w.path(v.Path).(*Func); isLocal && isFunc {
 				if w.bound == nil {
-					w.bound = make(map[*Local]*Func)
+					w.bound = make(map[*Local]noallocBinding)
 				}
-				w.bound[local] = fn // C32 (T162)
+				w.bound[local] = noallocBinding{fn: fn, conversion: conv} // C32, C6
 			}
 		}
 	case *syntax.ReturnStmt:
@@ -269,12 +263,17 @@ func (w *noallocWalk) args(args []*syntax.Arg) {
 	}
 }
 
-func (w *noallocWalk) expr(expr syntax.Expr) {
-	if expr != nil && w.conversions != nil && w.converting == nil && w.info.noallocConversions[bodySpan(expr)] {
-		// C6 (T143): the functions this expression forms need evidence.
-		w.converting = &noallocConversion{span: bodySpan(expr), from: w.node, opaque: !w.namedLeaves(expr)}
-		*w.conversions = append(*w.conversions, w.converting)
-		defer func() { w.converting = nil }()
+func (w *noallocWalk) expr(expr syntax.Expr) *noallocConversion {
+	return w.value(expr, nil)
+}
+
+// value passes a conversion only to expressions that supply its value (C6).
+func (w *noallocWalk) value(expr syntax.Expr, conv *noallocConversion) *noallocConversion {
+	if f, ok := w.info.Types[expr].(*types.Func); ok && conv == nil && w.info.noallocConversions[bodySpan(expr)] {
+		contracted := *f
+		contracted.Noalloc = true // C6 changes only this obligation.
+		conv = &noallocConversion{span: bodySpan(expr), from: w.node, opaque: !w.namedLeaves(expr), group: w.callbacks.matching(&contracted)}
+		*w.conversions = append(*w.conversions, conv)
 	}
 	switch e := expr.(type) {
 	case *syntax.PathExpr:
@@ -284,23 +283,21 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 				w.site(e.Path.Sp, noallocUnknown)
 			}
 		case *Func:
-			// C4, C6 (T143): a function formed at a @noalloc type is a
-			// callee of every call through such a type.
 			callee := w.byFunc[obj]
-			if callee == nil || w.indirect == nil {
+			if callee == nil {
 				break
 			}
-			if w.converting != nil {
-				w.converting.funcs = append(w.converting.funcs, callee)
-			} else if f, ok := w.info.Types[e].(*types.Func); ok && f.Noalloc {
-				callee.callers = append(callee.callers, noallocCall{from: w.indirect, span: e.Sp})
+			if conv != nil {
+				conv.funcs = append(conv.funcs, callee)
+			} else if f, ok := w.info.Types[e].(*types.Func); ok && f.Noalloc && !f.C {
+				w.callbacks.matching(f).form(callee) // C48, C50
 			}
 		case *Local:
 			// C32, C6 (T162): a conversion of the binding carries the
 			// evidence of the declaration it names.
-			if fn := w.boundFunc(e); fn != nil && w.converting != nil {
-				if callee := w.byFunc[fn]; callee != nil && w.indirect != nil {
-					w.converting.funcs = append(w.converting.funcs, callee)
+			if conv != nil {
+				if callee := w.byFunc[w.binding(e).fn]; callee != nil {
+					conv.funcs = append(conv.funcs, callee)
 				}
 			}
 		}
@@ -334,7 +331,7 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 		// E7: propagation adds no allocation beyond the operand's work.
 		w.expr(e.X)
 	case *syntax.ParenExpr:
-		w.expr(e.X)
+		return w.value(e.X, conv)
 	case *syntax.ArrayExpr:
 		for _, elem := range e.Elems {
 			w.expr(elem)
@@ -348,21 +345,22 @@ func (w *noallocWalk) expr(expr syntax.Expr) {
 	case *syntax.IfExpr:
 		w.expr(e.Cond)
 		if !w.excluded[e.Then] {
-			w.expr(e.Then)
+			w.value(e.Then, conv)
 		}
 		if e.Else == nil || !w.excluded[e.Else] {
-			w.expr(e.Else)
+			w.value(e.Else, conv)
 		}
 	case *syntax.MatchExpr:
 		w.expr(e.Subject)
 		for _, arm := range e.Arms {
 			if !w.excluded[arm] {
-				w.expr(arm.Value)
+				w.value(arm.Value, conv)
 			}
 		}
 	case *syntax.ArmReturn:
 		w.expr(e.Value)
 	}
+	return conv
 }
 
 // C2, C27, K10: zero-length requests and the system's infallible

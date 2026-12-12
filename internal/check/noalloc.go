@@ -6,6 +6,7 @@ import (
 	"pert/internal/diag"
 	"pert/internal/source"
 	"pert/internal/syntax"
+	"pert/internal/types"
 )
 
 // NoallocResult is the outcome for one function.
@@ -59,8 +60,45 @@ type noallocSite struct {
 }
 
 type noallocCall struct {
-	from *noallocNode
-	span source.Span
+	from     *noallocNode
+	span     source.Span
+	indirect bool
+}
+
+// C48, C50, C51: join formations and invocations of the exact type. Only
+// the invocations become edges, directly between declarations.
+type noallocCallbacks []*noallocCallbackType
+
+type noallocCallbackType struct {
+	typ    *types.Func
+	calls  []noallocCall
+	formed map[*noallocNode]bool
+}
+
+func (callbacks *noallocCallbacks) matching(typ *types.Func) *noallocCallbackType {
+	for _, group := range *callbacks {
+		if types.Identical(group.typ, typ) {
+			return group
+		}
+	}
+	group := &noallocCallbackType{typ: typ, formed: make(map[*noallocNode]bool)}
+	*callbacks = append(*callbacks, group)
+	return group
+}
+
+func (group *noallocCallbackType) form(fn *noallocNode) {
+	if !group.formed[fn] {
+		group.formed[fn] = true
+		fn.callers = append(fn.callers, group.calls...)
+	}
+}
+
+func (group *noallocCallbackType) invoke(from *noallocNode, span source.Span) {
+	call := noallocCall{from: from, span: span, indirect: true}
+	group.calls = append(group.calls, call)
+	for fn := range group.formed {
+		fn.callers = append(fn.callers, call)
+	}
 }
 
 // Noalloc computes every program function's status after Collect and Resolve
@@ -91,8 +129,7 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 			}
 		}
 	}
-	// C4 (T143): one node stands for every call through a @noalloc type.
-	indirect := &noallocNode{id: "indirect @noalloc call"}
+	var callbacks noallocCallbacks
 	var conversions []*noallocConversion
 	for _, node := range nodes {
 		if prog.declFailed(target, node.fn.Decl) {
@@ -100,15 +137,14 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 			continue
 		}
 		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes,
-			indirect: indirect, conversions: &conversions}
+			callbacks: &callbacks, conversions: &conversions}
 		walk.body()
 	}
-	all := append(append([]*noallocNode(nil), nodes...), indirect)
-	propagateNoalloc(all)
+	propagateNoalloc(nodes)
 	// C6, C7: a conversion to a @noalloc type needs verified or
 	// trust-dependent evidence, as the converting module sees the
-	// function; an admitted one joins the indirect node's callees, and
-	// the summaries are propagated again (they only increase).
+	// function. Admitted candidates join their C48 groups and enable
+	// calls through their C32 bindings before propagation resumes.
 	var diagnostics []diag.Occurrence
 	admitted := false
 	for _, conv := range conversions {
@@ -119,7 +155,7 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 				"conversion of a function value to a @noalloc function type has no evidence: only a function name carries it"))
 		}
 		for _, fn := range conv.funcs {
-			switch status := fn.statusFor(conv.from); {
+			switch status := fn.statusFor(noallocCall{from: conv.from}); {
 			case status == noallocFailedPremise:
 				ok = false // D6: the callee's own failure is reported there
 			case status > noallocTrustDependent:
@@ -130,15 +166,16 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 		}
 		if ok {
 			for _, fn := range conv.funcs {
-				fn.callers = append(fn.callers, noallocCall{from: indirect, span: conv.span})
+				fn.callers = append(fn.callers, conv.namedCalls...)
+				conv.group.form(fn)
 				admitted = true
 			}
 		}
 	}
 	if admitted {
-		propagateNoalloc(all)
+		propagateNoalloc(nodes)
 	}
-	chooseNoallocWitnesses(all)
+	chooseNoallocWitnesses(nodes)
 
 	var results []NoallocResult
 	for _, node := range nodes {
@@ -166,19 +203,16 @@ func noallocID(fn *Func) string { return fn.Module.Path + "::" + fn.Name() }
 
 // C7 and C8: an ordinary module boundary can expose only a passing declared
 // contract. An extern uses its own foreign-call summary in every module.
-func (n *noallocNode) availableTo(from *noallocNode) bool {
-	if n.fn == nil || from.fn == nil {
-		// C4, C6 (T143): the indirect node and its callees: each callee
-		// is a declared contract or a conversion admitted with evidence.
-		return true
-	}
-	return n.fn.Fn == nil || n.fn.Module == from.fn.Module || n.declared && n.status < noallocFailedPremise
+func (n *noallocNode) availableTo(call noallocCall) bool {
+	// C48 uses the summary of the formed value, whose contract was
+	// declared or admitted under C6 where it was formed.
+	return call.indirect || n.fn.Fn == nil || n.fn.Module == call.from.fn.Module || n.declared && n.status < noallocFailedPremise
 }
 
-func (n *noallocNode) statusFor(from *noallocNode) noallocStatus {
+func (n *noallocNode) statusFor(call noallocCall) noallocStatus {
 	// C7, D6: a missing annotation is independently unknown, but a
 	// declaration with an unchecked promise carries the failed premise.
-	if n.availableTo(from) || (n.declared && n.status == noallocFailedPremise) {
+	if n.availableTo(call) || (n.declared && n.status == noallocFailedPremise) {
 		return n.status
 	}
 	return noallocUnknown
@@ -197,7 +231,7 @@ func propagateNoalloc(nodes []*noallocNode) {
 	for i := 0; i < len(queue); i++ {
 		callee := queue[i]
 		for _, call := range callee.callers {
-			status := callee.statusFor(call.from)
+			status := callee.statusFor(call)
 			if status > call.from.status {
 				call.from.status = status
 				queue = append(queue, call.from)
@@ -220,7 +254,7 @@ func chooseNoallocWitnesses(nodes []*noallocNode) {
 			}
 		}
 		for _, call := range node.callers {
-			if !node.availableTo(call.from) && call.from.status == node.statusFor(call.from) {
+			if !node.availableTo(call) && call.from.status == node.statusFor(call) {
 				call.from.offerWitness(1, WitnessStep{
 					Span: call.span, Kind: "unavailable", Owner: call.from.id, Callee: node.id,
 				}, nil)
@@ -237,7 +271,7 @@ func chooseNoallocWitnesses(nodes []*noallocNode) {
 		callee := queue[i]
 		for _, call := range callee.callers {
 			from := call.from
-			if from.status != callee.status || !callee.availableTo(from) {
+			if from.status != callee.status || !callee.availableTo(call) {
 				continue
 			}
 			if from.distance == 0 {
