@@ -84,6 +84,10 @@ and linking.
   control flow and exit obligations intact and with no edges from
   that portion to enclosing code in the analysis of initialization,
   ownership or loan liveness (S13, S15, S16, E4, O6, O7, O12, O21).
+  An unavailable value of a constant with an established declared type
+  does not prevent establishment of the enclosing I7 body solely
+  because an operation in this unselected portion references it,
+  unless a required static check needs the value.
 - **G31.** For S11 the checker determines which paths can complete
   normally for each declared target using the controlling values
   established under I19 and I2 with that target's pinned constants

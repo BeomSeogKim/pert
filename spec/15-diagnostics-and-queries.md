@@ -28,6 +28,10 @@ queries.
 - **D6.** A failed premise is marked unknown, and a message whose only evidence
   is a failed premise is suppressed; independent errors are kept, and related
   evidence links to its root.
+  A constant value established by successful I19 evaluation remains available
+  to references on that target despite a check error in an I2-skipped part of
+  its initializer if establishing the value did not depend on the failed
+  premise.
 - **D7.** Diagnostic families are grouped in the fixed registry order of
   [chapter 17](17-diagnostic-registry.md) and sorted within a family by target,
   primary path, offset, code and stable witness ID (J32); policy violations
