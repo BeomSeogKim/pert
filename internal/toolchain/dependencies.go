@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -133,7 +134,7 @@ type dependencySourceMode uint8
 const (
 	skipDependencySources dependencySourceMode = iota
 	readDependencySources
-	verifyDependencySources // also check the root when another input failed
+	verifyDependencySources // retain independent source failures during verification
 )
 
 func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourceMode dependencySourceMode, bindingFiles map[string][]byte) (string, map[string]string, []error) {
@@ -169,6 +170,7 @@ func acquireDependencyInputs(fsys fs.FS, p *plan.Plan, planDigest string, source
 		}
 	}
 	bindings := make(map[string]string, len(p.Bindings))
+	var failedBindings []string
 	for _, logical := range logicalBindingPaths(p) {
 		if planDigest != "" && logical == prefix+planFile {
 			bindings[logical] = planDigest
@@ -179,6 +181,7 @@ func acquireDependencyInputs(fsys fs.FS, p *plan.Plan, planDigest string, source
 			failures = append(failures, dependencyAcquisitionFailure{
 				role: dependencyBinding, request: logical, err: fmt.Errorf("binding %q: %w", logical, err),
 			})
+			failedBindings = append(failedBindings, logical)
 			continue
 		}
 		digest := plan.FileDigest(data)
@@ -197,53 +200,48 @@ func acquireDependencyInputs(fsys fs.FS, p *plan.Plan, planDigest string, source
 		source.err = fmt.Errorf("source root %q: %w", source.request, inputfs.ErrPath)
 		return "", bindings, append(failures, source)
 	}
-	if len(failures) != 0 {
-		// J45, D6: resolve the independent root without reading its children
-		// when the dependency tree already lacks another required input.
-		info, err := fs.Stat(fsys, p.SourceRoot)
-		if err == nil && !info.IsDir() {
-			source.entry = source.request
-			err = inputfs.ErrPath
+	failSource := func(entry string, err, resume error) error {
+		failure := source
+		failure.entry = entry
+		failure.err = fmt.Errorf("source tree %q: %w", source.request, err)
+		failures = append(failures, failure)
+		if sourceMode == readDependencySources {
+			return fs.SkipAll
 		}
-		if err != nil {
-			source.err = fmt.Errorf("source tree %q: %w", source.request, err)
-			failures = append(failures, source)
-		}
-		return "", bindings, failures
+		return resume
 	}
-	err := fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
+	// WalkDir reports errors through the callback. D6, J17: verification
+	// continues across siblings, but a failed listing establishes no children.
+	_ = fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if d != nil { // WalkDir had established this directory before ReadDir failed.
-				source.entry = prefix + path
+			if d == nil { // The initial root lookup failed.
+				return failSource("", err, nil)
 			}
-			return err
+			return failSource(prefix+path, err, fs.SkipDir)
 		}
 		if path == p.SourceRoot && !d.IsDir() {
-			source.entry = source.request
-			return inputfs.ErrPath
+			return failSource(source.request, inputfs.ErrPath, nil)
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".pert") {
 			return nil
 		}
 		logical := prefix + path
 		if !utf8.ValidString(path) || !plan.ValidPath(path) {
-			source.entry = logical
-			return fmt.Errorf("%q: %w", logical, inputfs.ErrPath)
+			return failSource(logical, fmt.Errorf("%q: %w", logical, inputfs.ErrPath), nil)
 		}
-		if _, ok := files[logical]; ok {
+		// The binding already attempted the same exact file read.
+		if _, ok := files[logical]; ok || slices.Contains(failedBindings, logical) {
 			return nil
 		}
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
-			source.entry = logical
-			return err
+			return failSource(logical, err, nil)
 		}
 		files[logical] = plan.FileDigest(data)
 		return nil
 	})
-	if err != nil {
-		source.err = fmt.Errorf("source tree %q: %w", source.request, err)
-		return "", bindings, []dependencyAcquisitionFailure{source}
+	if len(failures) != 0 {
+		return "", bindings, failures
 	}
 	return plan.TreeDigest(files), bindings, nil
 }
@@ -310,7 +308,7 @@ func verifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.Dep
 		}
 		sourceMode := skipDependencySources
 		if input.TreeRowVerified && input.SourceRootAvailable {
-			sourceMode = readDependencySources
+			sourceMode = verifyDependencySources
 		}
 		digest, bindings, failures := acquireDependencyInputs(fsys, input.Plan, input.PlanDigest, sourceMode, nil)
 		result.addDependencyPinFindings(lock, name, input.Path, digest, bindings, failures)
