@@ -19,7 +19,7 @@ import (
 var queryKinds = []string{
 	"symbol-at", "definition", "references", "callers", "type-at", "callee-at",
 	"view-loans", "releases", "trusted-sites", "test-ids", "facts",
-	"noalloc-witness", "parameter-authority", "std", "ir", "asm",
+	"noalloc-witness", "trap-witness", "parameter-authority", "std", "ir", "asm",
 }
 
 // queryRow is one V24 row. ID and Span hold a value or a diag.Unavailable.
@@ -182,14 +182,13 @@ func parseQueryArgs(args []string) (kind, config, target string, sel querySelect
 	if (kind == "test-ids") == (sel.explicit || sel.position) {
 		return
 	}
-	// D18, V4: these lookups require a source position even when a
-	// prerequisite is missing.
+	// D18, D25, V4: validate selector forms before resolving prerequisites.
 	switch kind {
 	case "symbol-at", "callee-at", "type-at":
 		if !sel.position {
 			return
 		}
-	case "std", "ir", "asm":
+	case "std", "ir", "asm", "trap-witness":
 		if sel.position || !isQualifiedQueryName(sel.id) {
 			return
 		}
@@ -257,6 +256,10 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		}
 	}
 	if !q.c.checked[q.target] || q.program() == nil || q.program().Info == nil {
+		// V36: a loaded program without format evidence failed to parse.
+		if q.kind == "trap-witness" && q.program() != nil && q.c.format == "unavailable" {
+			return q.unavailable("source_does_not_parse", findings)
+		}
 		return q.unavailable("stage_not_reached", findings)
 	}
 	switch q.kind {
@@ -273,6 +276,9 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	}
 	q.set = check.Facts(q.program(), q.target)
 
+	if q.kind == "trap-witness" {
+		return q.trapWitness(findings)
+	}
 	if q.kind == "callee-at" {
 		outcome, rows := q.calleeAt()
 		return outcome, rows, outcome == "answered", findings
@@ -339,6 +345,31 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 			return "absent", []queryRow{}, true, findings
 		}
 		return q.noallocWitness(*decl, findings)
+	}
+	return q.unavailable("not_observable", findings)
+}
+
+// D25–D27, V36: ordinary-view function definitions are selectable even
+// without trap analysis. The selected function's completeness is independent
+// of errors in other declarations.
+func (q *queryRun) trapWitness(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
+	id := q.sel.id
+	found := false
+	for _, decl := range q.set.Decls {
+		if decl.ID != id || decl.Kind != "fn" {
+			continue
+		}
+		if found {
+			return "invalid_invocation", []queryRow{}, false, append(findings,
+				inputError("TOOL.0003", "invalid_invocation", "More than one ordinary function definition has the selected declaration ID.")...)
+		}
+		found = true
+	}
+	if !found {
+		return "absent", []queryRow{}, true, findings
+	}
+	if q.set.Incomplete[facts.EdgeKey{Edge: "calls", Owner: id}] {
+		return q.unavailable("stage_not_reached", findings)
 	}
 	return q.unavailable("not_observable", findings)
 }

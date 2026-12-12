@@ -702,7 +702,7 @@ cannot drift from the compiler.
 
 `pert query KIND SELECTOR` answers a question about the package from the
 compiler's own facts, in the same record format. Stage 0 answers fourteen of
-the sixteen kinds with rows (README, "Commands"; `std` only when the
+the seventeen kinds with row evidence (README, "Commands"; `std` only when the
 toolchain carries its catalog); the selector is a declaration or module ID,
 or a position.
 
@@ -764,9 +764,9 @@ id="decoder::frame::the_limit_is_inclusive"
 id="decoder::frame::unknown_kind_is_rejected"
 ```
 
-Two kinds, `references` and `view-loans`, have no row evidence in stage 0.
-For a declaration that exists they answer with no rows and an incomplete
-collection, and for an unknown ID they answer `absent`:
+Three kinds lack row evidence in stage 0. Two kinds, `references` and
+`view-loans`, return incomplete collections for a declaration that exists
+and `absent` for an unknown ID:
 
 ```sh
 pert query references decoder::frame::decode | grep -E '^(result|row|end)'
@@ -836,6 +836,12 @@ pert query std decoder::frame::decode | head -1
 ```text
 result 1.1 query unavailable
 ```
+
+`trap-witness` takes the exact declaration ID of an ordinary function
+definition, such as `decoder::frame::decode`. Stage 0 returns an unavailable
+singleton with reason `not_observable` for a checked function while trap
+analysis is pending. An ID with no matching function definition returns
+`absent`.
 
 The kinds are defined in [spec chapter 15](../spec/15-diagnostics-and-queries.md).
 

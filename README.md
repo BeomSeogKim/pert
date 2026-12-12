@@ -189,7 +189,9 @@ follows from the outcome.
 | `pert query KIND SELECTOR` | `answered`: the rows of the answer | 0 |
 | | `absent`: nothing matches the selector | 1 |
 | | `unavailable`: the evidence for a singleton lookup is unavailable | 2 |
-| | `invalid_invocation`: an unknown kind, or a missing or malformed selector | 2 |
+| | `invalid_invocation`: an unknown kind, or a missing, malformed or ambiguous selector | 2 |
+| `pert query trap-witness ID` | `unavailable`: the selected function's trap evidence is unavailable in stage 0 | 2 |
+| | `absent`: the ID names no ordinary function definition | 1 |
 | `pert explain CODE` or `OCCURRENCE` | `explained` | 0 |
 | | `absent`: the code or the occurrence is unknown | 1 |
 | `pert run [PRODUCT] [-- ARGS...]` | `exited_zero`: the selected executable returned zero | 0 |
@@ -238,9 +240,10 @@ a `contracts` object with the operation's contract evidence, and a
 `documentation` string. Without the catalog, `std` returns `unavailable`.
 
 Run `pert query test-ids` without a selector to list the plan's test and
-compile fixture IDs. `references` and `view-loans` have no row evidence
-in stage 0, so they return `answered` with `end.complete=false` when
-the subject is found.
+compile fixture IDs. Fourteen of the seventeen query kinds can provide row
+evidence in stage 0. `references` and `view-loans` return incomplete
+collections when the subject is found. `trap-witness` is an unavailable
+singleton for an ordinary function definition.
 `trusted-sites` lists every trusted declaration, unchecked operation and
 foreign call under the selector; [`docs/site-identity.md`](docs/site-identity.md)
 describes its rows. `pert explain TOOL.0015` prints a registry entry.
@@ -390,8 +393,10 @@ are the evidence for each item.
 - **Dependencies.** A package with dependencies fails with
   `internal_failure` and the message "Package dependencies are not
   supported yet." (`TOOL.0011`).
-- **New rules not implemented yet.** `pert query trap-witness` (spec C33
-  to C45, C49, D25 to D27, V32, V33) is rejected as an unknown query kind.
+- **Pending rules.** `pert query trap-witness` selects an ordinary
+  function definition by exact ID (D25, D26). Stage 0 returns
+  `unavailable` with `not_observable` for a checked definition because
+  trap analysis (C33 to C45, C49, V32, V33) is pending.
   `noalloc-witness` rows carry no `assumptions` (V34, V35), and an indirect
   call through a contracted function type is not yet limited to the
   functions of that exact type (C48). The dependency rules (S41, S42, J42
