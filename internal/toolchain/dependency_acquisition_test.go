@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,26 +24,7 @@ type acquisitionCause struct {
 }
 
 func (want acquisitionCause) matches(err error) bool {
-	var pathErr *fs.PathError
-	if !errors.As(err, &pathErr) {
-		return want.op == "" && want.path == "" && errors.Is(err, want.kind)
-	}
-	if pathErr.Op != want.op || pathErr.Path != want.path {
-		return false
-	}
-	// The recorded causes use a single chain to a sentinel or OS error.
-	for cause := pathErr.Err; cause != nil; {
-		switch cause.(type) {
-		case *fs.PathError, interface{ Unwrap() []error }:
-			return false
-		}
-		next := errors.Unwrap(cause)
-		if next == nil {
-			return errors.Is(cause, want.kind)
-		}
-		cause = next
-	}
-	return false
+	return matchesSourceBindingCause(err, want)
 }
 
 type acquisitionFact struct {
@@ -156,6 +138,7 @@ func TestDependencyPinAcquisitions(t *testing.T) {
 			}
 			f.deps[pkg] = ResolvedDependency{Plan: p, Path: dir}
 			write(t, filepath.Join(leaf, third), pinBinding("third_call"))
+			thirdPin := oracleDigest(oracleRead(t, leaf, third))
 			raw, lock := f.lock(t)
 			graphLock := parseEvidenceLock(t, raw)
 			write(t, filepath.Join(f.dir, "build.lock.json"), string(raw))
@@ -222,11 +205,43 @@ func TestDependencyPinAcquisitions(t *testing.T) {
 			if ds := CheckLockWithDependencies(f.root, lock, f.deps); len(ds) != 0 {
 				t.Fatalf("complete lexical lock gate: %v", ds)
 			}
-			target, full := verifyTargetWithDependencies(f.root, lock, f.tc, f.dir, f.deps)
-			publicTarget, publicFull := f.verify(lock)
-			if !reflect.DeepEqual(target, publicTarget) || !reflect.DeepEqual(full.occurrences, publicFull) {
-				t.Fatal("full public helper disagrees with the private verifier")
+			checkPhase := func(name, route, codes string, got dependencyPinResult, facts []acquisitionFact, offset int) {
+				want := slices.Clone(facts)
+				for i := range want {
+					want[i].occurrence = i + offset
+					want[i].route = route
+					if want[i].role == dependencyDirectory {
+						want[i].request = route
+						if want[i].entry != "" {
+							want[i].entry = route
+						}
+					}
+				}
+				if err := checkAcquisitionResult(got, codes, want); err != nil {
+					t.Errorf("%s: %v", name, err)
+				}
+				if tc.staleBinding {
+					i := len(got.occurrences) - 1
+					m := dependencyPinMismatch{comparison: dependencyPinComparison{
+						owner: pkg, route: route, binding: "leaf/" + third,
+						computed: oracleDigest([]byte(pinBinding(changed))), pinned: thirdPin,
+					}, occurrence: i}
+					if !slices.Equal(got.mismatches, []dependencyPinMismatch{m}) {
+						t.Errorf("%s: independent mismatch = %+v, want %+v", name, got.mismatches, m)
+					}
+				}
+				if tc.name == "disjoint" {
+					t.Run(name+"-controls", func(t *testing.T) {
+						testAcquisitionSubstitutions(t, got, codes, want)
+					})
+				}
 			}
+			offset := 0
+			if tc.staleRoot {
+				offset = 1
+			}
+			target, full := verifyTargetWithDependencies(f.root, lock, f.tc, f.dir, f.deps)
+			checkPhase("full", dir, tc.fullCode, full, tc.full, offset)
 			if tc.fullCode == "" {
 				if target.Descriptor.ID != pinTarget || target.BindingError != nil || target.Signatures["third_call"].Symbol != "third_call" {
 					t.Fatalf("complete target gate: %+v", target)
@@ -234,9 +249,24 @@ func TestDependencyPinAcquisitions(t *testing.T) {
 			} else if !reflect.DeepEqual(target, TargetInputs{}) {
 				t.Fatalf("failed full pins supplied target inputs: %+v", target)
 			}
+			// The phase check establishes value spans and nil nested fields.
+			// Keep an ordered copy, including wording, for the public repeat.
+			fullFindings := slices.Clone(full.occurrences)
+			target.Signatures = maps.Clone(target.Signatures)
+			for key, signature := range target.Signatures {
+				signature.Params = slices.Clone(signature.Params)
+				target.Signatures[key] = signature
+			}
+			publicTarget, publicFull := f.verify(lock)
+			if !reflect.DeepEqual(target, publicTarget) || !reflect.DeepEqual(fullFindings, publicFull) {
+				t.Fatal("full public helper disagrees with the private verifier")
+			}
 			fresh, gaps := verifyDependencyPinInputs(graphLock, graph.RootDir, savedInputs)
+			checkPhase("fresh", freshRoute, tc.freshCode, fresh, tc.fresh, 0)
+			freshFindings := slices.Clone(fresh.occurrences)
+			gaps = slices.Clone(gaps)
 			publicFresh, publicGaps := VerifyDependencyPinInputs(graphLock, graph.RootDir, savedInputs)
-			if len(gaps) != 0 || !reflect.DeepEqual(fresh.occurrences, publicFresh) || !reflect.DeepEqual(gaps, publicGaps) {
+			if len(gaps) != 0 || !reflect.DeepEqual(freshFindings, publicFresh) || !reflect.DeepEqual(gaps, publicGaps) {
 				t.Fatalf("fresh public helper disagrees or returned route gaps: %v", gaps)
 			}
 			latestGraph := plan.ResolveGraphEvidence(f.root, f.dir, plan.GraphPins)
@@ -287,49 +317,6 @@ func TestDependencyPinAcquisitions(t *testing.T) {
 				publicFull, publicTarget.Descriptor.ID, len(publicTarget.Signatures), publicFresh, latestGraph.Diagnostics,
 				writerErr, oracleDigest(candidate), oracleDigest(disk))
 
-			offset := 0
-			if tc.staleRoot {
-				offset = 1
-			}
-			for _, phase := range []struct {
-				name, route, codes string
-				got                dependencyPinResult
-				want               []acquisitionFact
-				offset             int
-			}{
-				{"fresh", freshRoute, tc.freshCode, fresh, tc.fresh, 0},
-				{"full", dir, tc.fullCode, full, tc.full, offset},
-			} {
-				want := slices.Clone(phase.want)
-				for i := range want {
-					want[i].occurrence = i + phase.offset
-					want[i].route = phase.route
-					if want[i].role == dependencyDirectory {
-						want[i].request = phase.route
-						if want[i].entry != "" {
-							want[i].entry = phase.route
-						}
-					}
-				}
-				if err := checkAcquisitionResult(phase.got, phase.codes, want); err != nil {
-					t.Errorf("%s: %v", phase.name, err)
-				}
-				if tc.staleBinding {
-					i := len(phase.got.occurrences) - 1
-					m := dependencyPinMismatch{comparison: dependencyPinComparison{
-						owner: pkg, route: phase.route, binding: "leaf/" + third,
-						computed: oracleDigest([]byte(pinBinding(changed))), pinned: lock.Bindings["leaf/"+third],
-					}, occurrence: i}
-					if !slices.Equal(phase.got.mismatches, []dependencyPinMismatch{m}) {
-						t.Errorf("%s: independent mismatch = %+v, want %+v", phase.name, phase.got.mismatches, m)
-					}
-				}
-				if tc.name == "disjoint" {
-					t.Run(phase.name+"-controls", func(t *testing.T) {
-						testAcquisitionSubstitutions(t, phase.got, phase.codes, want)
-					})
-				}
-			}
 		})
 	}
 }
@@ -353,8 +340,8 @@ func testAcquisitionSubstitutions(t *testing.T, result dependencyPinResult, code
 		{"joined cause", func(r *dependencyPinResult) {
 			f := &r.acquisitions[0]
 			f.err = errors.Join(
-				&fs.PathError{Op: "open", Path: "os/sys.bindings", Err: fs.ErrPermission},
-				&fs.PathError{Op: "open", Path: "other/pkg/os/sys.bindings", Err: fs.ErrNotExist},
+				&fs.PathError{Op: "open", Path: "os/sys.bindings", Err: fs.ErrNotExist},
+				&fs.PathError{Op: "open", Path: "other/pkg/os/sys.bindings", Err: fs.ErrPermission},
 			)
 		}},
 		{"nested joined cause", func(r *dependencyPinResult) {
@@ -366,9 +353,9 @@ func testAcquisitionSubstitutions(t *testing.T, result dependencyPinResult, code
 			}
 		}},
 		{"wrapped cause", func(r *dependencyPinResult) {
-			r.acquisitions[0].err = &fs.PathError{
+			r.acquisitions[0].err = fmt.Errorf("binding: %w", &fs.PathError{
 				Op: "open", Path: "os/sys.bindings", Err: fmt.Errorf("read: %w", fs.ErrNotExist),
-			}
+			})
 		}},
 		{"operation", func(r *dependencyPinResult) {
 			r.acquisitions[0].err = &fs.PathError{Op: "stat", Path: "os/sys.bindings", Err: fs.ErrNotExist}
