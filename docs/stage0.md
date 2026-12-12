@@ -252,6 +252,49 @@ import and `CONST.0002` for the required length. Whether the second
 diagnostic is independently required or a cascade remains open. This example
 does not describe every missing-import case.
 
+
+T244/T245 records four further reason errors with this failing initializer:
+
+```pert
+const BAD: usize = 1usize / 0usize;
+```
+
+Each case adds one of the following `selected` definitions and the independent
+`fn sibling() {}`. The plan declares both `aarch64-apple-darwin` and
+`x86_64-unknown-linux-gnu`; all queries use debug.
+
+| Case | Selected definition | Query target |
+| --- | --- | --- |
+| q5_length | `fn selected() { if false { _ = [0u8; BAD]; } }` | `aarch64-apple-darwin` |
+| q5_reached | `fn selected() -> usize { return BAD; }` | `aarch64-apple-darwin` |
+| q5_g10 | `fn selected() { if target::os == target::Os::Linux { _ = [0u8; BAD]; } }` | `x86_64-unknown-linux-gnu` |
+| q5_g10_trap_valid | `fn selected() { if sizeof(u8) / 0usize == 1usize { _ = [0u8; BAD]; } }` | `aarch64-apple-darwin` |
+
+For each `selected`, both `id` and `span` should say `stage_not_reached`,
+but say `not_observable` in text and JSON. The outcome remains `unavailable`,
+exit 2. The independent `sibling` correctly says `not_observable` for both
+fields in both formats. WP6 replaces the trap-analysis stub.
+
+To replay, create a package with this `build.plan.json` and put the
+initializer, one selected definition and the sibling in `src/m.pert`:
+
+```json
+{"schema":"1.0","package":"probe","toolchain":"test","targets":[{"id":"aarch64-apple-darwin"},{"id":"x86_64-unknown-linux-gnu"}]}
+```
+
+```sh
+pert plan --write-lock
+pert query trap-witness --target TARGET probe::m::selected
+pert query trap-witness --target TARGET probe::m::selected --json
+pert query trap-witness --target TARGET probe::m::sibling
+pert query trap-witness --target TARGET probe::m::sibling --json
+```
+
+Replace `TARGET` with the case's query target. On Darwin the q5_g10 Linux
+arm is excluded and `selected` correctly reports `not_observable`. An ordinary
+unselected type-only use, `fn selected() { if false { _ = BAD; } }`, also
+correctly reports `not_observable` on Darwin.
+
 ## Formatting
 
 ```console

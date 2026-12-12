@@ -407,6 +407,18 @@ are the evidence for each item.
   in both formats. WP6 replaces the stub. The
   [walkthrough](docs/stage0.md#trap-witness-limitation) gives the input,
   configuration and independent sibling control.
+  T244/T245 also records four reason errors with the failing initializer
+  `const BAD: usize = 1usize / 0usize;`: on `aarch64-apple-darwin`,
+  `selected` uses `[0u8; BAD]` under `if false` (q5_length), returns
+  `BAD` (q5_reached), or uses `[0u8; BAD]` under the trapping condition
+  `sizeof(u8) / 0usize == 1usize` (q5_g10_trap_valid); on
+  `x86_64-unknown-linux-gnu`, it uses `[0u8; BAD]` under
+  `target::os == target::Os::Linux` (q5_g10). The plan declares both
+  targets and queries use debug. In text and JSON, both `id` and `span`
+  incorrectly say `not_observable` instead of `stage_not_reached`;
+  `unavailable` and exit 2 are unchanged. Each independent `sibling`
+  correctly reports `not_observable` in both fields and formats. WP6
+  replaces the analysis stub. The walkthrough gives replayable inputs.
   `noalloc-witness` rows carry no `assumptions` (V34, V35), and an indirect
   call through a contracted function type is not yet limited to the
   functions of that exact type (C48). The dependency rules (S41, S42, J42
