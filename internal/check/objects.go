@@ -243,6 +243,8 @@ type Info struct {
 	// PathExpr or NamedType records its one segment; a qualified one
 	// records the whole path's last segment.
 	Uses map[*syntax.Ident]Object
+	// failedImportUses records paths with a failed import premise by function span (D6).
+	failedImportUses map[source.Span][]source.Span
 	// Defs maps each declaring identifier to its object.
 	Defs map[*syntax.Ident]Object
 	// Types gives the type of each checked expression.

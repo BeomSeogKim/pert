@@ -33,7 +33,7 @@ fn test_only() {}
 	cliPackage(t, cliMac, source, "")
 	cliInvoke(t, []string{"check"}, 0)
 
-	assertQuery := func(t *testing.T, selectors []string, exit int, outcome, reason, code string) {
+	assertQuery := func(t *testing.T, selectors []string, exit int, outcome, reason, code string) (json.RawMessage, string) {
 		t.Helper()
 		args := append([]string{"query"}, selectors...)
 		envelope := cliJSON(t, cliInvoke(t, cliJSONArgs(args), exit), args, outcome)
@@ -59,7 +59,11 @@ fn test_only() {}
 			var planID, config string
 			cliDecode(t, envelope["plan_id"], &planID)
 			cliDecode(t, envelope["configuration"], &config)
-			cliEqual(t, "scope", row["scope"], planID+" "+cliMac+" "+config)
+			target := cliMac
+			if i := slices.Index(selectors, "--target"); i >= 0 {
+				target = selectors[i+1]
+			}
+			cliEqual(t, "scope", row["scope"], planID+" "+target+" "+config)
 			cliEqual(t, "data", row["data"], map[string]any{})
 		}
 		var end map[string]json.RawMessage
@@ -79,6 +83,24 @@ fn test_only() {}
 		}
 		if code != "" && (!jsonHasCode(code) || !textHasCode(code)) {
 			t.Errorf("expected diagnostic %s in both encodings; JSON diagnostics %s\n%s", code, envelope["diagnostics"], compact)
+		}
+		return envelope["diagnostics"], string(compact)
+	}
+
+	// D3, D6, S21: keep the original import error in both encodings.
+	assertImportFailure := func(t *testing.T, selectors []string, reason string) {
+		t.Helper()
+		raw, compact := assertQuery(t, selectors, 2, "unavailable", reason, "NAME.0001")
+		var diagnostics []map[string]json.RawMessage
+		cliDecode(t, raw, &diagnostics)
+		if len(diagnostics) != 1 {
+			t.Fatalf("want one import error, got %s", raw)
+		}
+		cliEqual(t, "import severity", diagnostics[0]["sev"], "error")
+		cliEqual(t, "import span", diagnostics[0]["span"], []any{"app/src/sample.pert", 7, 19})
+		if strings.Count(compact, "\ndiag\t") != 1 ||
+			!strings.Contains(compact, "\tspan="+string(diagnostics[0]["span"])+"\t") {
+			t.Errorf("want one diagnostic at the import in compact text:\n%s", compact)
 		}
 	}
 
@@ -113,9 +135,35 @@ fn test_only() {}
 		}
 	})
 	t.Run("isolated_check_error", func(t *testing.T) {
-		cliWrite(t, "src/sample.pert", source+"fn broken() -> u8 { return true; }\n")
+		cliWrite(t, "src/sample.pert", source+"fn broken() -> u8 { return true; }\nfn caller() -> u8 { return broken(); }\n")
 		assertQuery(t, []string{"trap-witness", "app::sample::private_body"}, 2, "unavailable", "not_observable", "TYPE.0001")
 		assertQuery(t, []string{"trap-witness", "app::sample::broken"}, 2, "unavailable", "stage_not_reached", "TYPE.0001")
+		// C38: the direct call can rely on the callee's sound signature.
+		assertQuery(t, []string{"trap-witness", "app::sample::caller"}, 2, "unavailable", "not_observable", "TYPE.0001")
+	})
+	t.Run("failed_import", func(t *testing.T) {
+		for _, tc := range []struct{ name, source string }{
+			{"value", "import app::missing;\nfn selected() -> u8 { return missing::VALUE; }\n"},
+			{"callee", "import app::missing;\nfn selected() { missing::foo(); }\n"},
+			{"alias_value", "import app::missing as absent;\nfn selected() -> u8 { return absent::VALUE; }\n"},
+			{"alias_callee", "import app::missing as absent;\nfn selected() { absent::foo(); }\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cliWrite(t, "src/sample.pert", tc.source+"fn unrelated() {}\n")
+				assertImportFailure(t, []string{"trap-witness", "app::sample::selected"}, "stage_not_reached")
+				assertImportFailure(t, []string{"trap-witness", "app::sample::unrelated"}, "not_observable")
+			})
+		}
+	})
+	t.Run("target_excluded_import_use", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		cliWrite(t, "build.plan.json", `{"schema":"1.0","package":"app","toolchain":"test","targets":[{"id":"`+cliMac+`"},{"id":"`+cliLinux+`"}]}`)
+		cliWrite(t, "src/sample.pert", `import app::missing;
+fn selected() { if target::os == target::Os::Linux { missing::foo(); } }
+`)
+		cliInvoke(t, []string{"plan", "--write-lock"}, 0)
+		assertQuery(t, []string{"trap-witness", "--target", cliLinux, "app::sample::selected"}, 2, "unavailable", "stage_not_reached", "NAME.0001")
+		assertQuery(t, []string{"trap-witness", "--target", cliMac, "app::sample::selected"}, 2, "unavailable", "not_observable", "NAME.0001")
 	})
 	t.Run("ambiguous", func(t *testing.T) {
 		cliWrite(t, "src/sample.pert", source+"fn private_body() {}\n")

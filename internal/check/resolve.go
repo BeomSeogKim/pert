@@ -16,6 +16,7 @@ import (
 // reports in module order then offset order.
 func Resolve(prog *Program) []diag.Occurrence {
 	prog.Info.Uses = make(map[*syntax.Ident]Object)
+	prog.Info.failedImportUses = make(map[source.Span][]source.Span)
 	r := resolver{
 		info:     prog.Info,
 		modules:  make(map[string]*Module),
@@ -45,6 +46,7 @@ type resolver struct {
 	modules     map[string]*Module
 	variants    map[*types.Variant]*VariantObj
 	mod         *Module
+	function    *syntax.FnDecl
 	named       []Object
 	diagnostics []diag.Occurrence
 }
@@ -57,6 +59,7 @@ func (r *resolver) resolveModule(mod *Module) []diag.Occurrence {
 		imp.Used = false
 	}
 	for _, decl := range mod.File.Decls {
+		r.function, _ = decl.(*syntax.FnDecl)
 		r.decl(decl, mod.Scope)
 	}
 	// S27, F11: check usage after the whole module has been visited.
@@ -151,6 +154,10 @@ func (r *resolver) path(scope *Scope, path *syntax.Path) {
 		imp.Used = true
 		if imp.Target != nil {
 			r.member(imp.Target, segs[1:])
+		} else if r.function != nil {
+			// D6: record the failed premise at its use without another diagnostic.
+			fn := r.function.Sp
+			r.info.failedImportUses[fn] = append(r.info.failedImportUses[fn], path.Sp)
 		}
 		return
 	}

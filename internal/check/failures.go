@@ -32,6 +32,17 @@ func (prog *Program) declFailed(target string, decl syntax.Decl) bool {
 	return all || own
 }
 
+// FunctionUsesFailedImport reports a D6 failed name premise used by the
+// selected function on target (D27, G10). The root error is at the import.
+func (prog *Program) FunctionUsesFailedImport(target string, function source.Span) bool {
+	for _, use := range prog.Info.failedImportUses[function] {
+		if !insideArm(diag.FromSource(use), prog.excludedArms[target].spans) {
+			return true
+		}
+	}
+	return false
+}
+
 // SitesUncertainFrom maps the D23 ID of each function of the root package
 // that failed checking on target to the source offset from which a site
 // could be missing (A33): the start of the body statement that holds its

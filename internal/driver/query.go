@@ -354,21 +354,23 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 // of errors in other declarations.
 func (q *queryRun) trapWitness(findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
 	id := q.sel.id
-	found := false
-	for _, decl := range q.set.Decls {
+	var selected *facts.Decl
+	for i := range q.set.Decls {
+		decl := &q.set.Decls[i]
 		if decl.ID != id || decl.Kind != "fn" {
 			continue
 		}
-		if found {
+		if selected != nil {
 			return "invalid_invocation", []queryRow{}, false, append(findings,
 				inputError("TOOL.0003", "invalid_invocation", "More than one ordinary function definition has the selected declaration ID.")...)
 		}
-		found = true
+		selected = decl
 	}
-	if !found {
+	if selected == nil {
 		return "absent", []queryRow{}, true, findings
 	}
-	if q.set.Incomplete[facts.EdgeKey{Edge: "calls", Owner: id}] {
+	if q.set.Incomplete[facts.EdgeKey{Edge: "calls", Owner: id}] ||
+		q.program().FunctionUsesFailedImport(q.target, selected.Span) {
 		return q.unavailable("stage_not_reached", findings)
 	}
 	return q.unavailable("not_observable", findings)
