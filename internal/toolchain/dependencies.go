@@ -78,28 +78,54 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 	if err != nil {
 		return "", nil, err
 	}
-	digest, bindings, failures := acquireDependencyDigests(fsys, dep.Plan, "", readDependencySources, bindingFiles)
+	digest, bindings, failures := acquireDependencyInputs(fsys, dep.Plan, "", readDependencySources, bindingFiles)
 	if len(failures) != 0 {
-		return digest, bindings, failures[0]
+		return digest, bindings, failures[0].err
 	}
 	return digest, bindings, nil
 }
 
+func openDependencyFS(pkgDir, path string) (fs.FS, fs.FileInfo, error) {
+	fsys, info, failure := openDependencyDirectory(pkgDir, path)
+	return fsys, info, failure.err
+}
+
 // J45, D6: a failed package directory lookup leaves all inputs below it
 // unknown. Establish this exact directory before verifying its files.
-func openDependencyFS(pkgDir, path string) (fs.FS, fs.FileInfo, error) {
+func openDependencyDirectory(pkgDir, path string) (fs.FS, fs.FileInfo, dependencyAcquisitionFailure) {
+	failure := dependencyAcquisitionFailure{role: dependencyDirectory, request: path}
 	fsys, err := dependencyFS(pkgDir, path)
 	if err != nil {
-		return nil, nil, err
+		failure.err = err
+		return nil, nil, failure
 	}
 	info, err := fs.Stat(fsys, ".")
 	if err != nil {
-		return nil, nil, err
+		failure.err = err
+		return nil, nil, failure
 	}
 	if !info.IsDir() {
-		return nil, nil, inputfs.ErrPath
+		failure.entry = path
+		failure.err = inputfs.ErrPath
+		return nil, nil, failure
 	}
-	return fsys, info, nil
+	return fsys, info, dependencyAcquisitionFailure{}
+}
+
+type dependencyInputRole string
+
+const (
+	dependencyDirectory dependencyInputRole = "directory"
+	dependencyPlan      dependencyInputRole = "plan"
+	dependencySource    dependencyInputRole = "source"
+	dependencyBinding   dependencyInputRole = "binding"
+)
+
+type dependencyAcquisitionFailure struct {
+	role    dependencyInputRole
+	request string // Directory route or logical package path (the root for a source walk).
+	entry   string // Entry established by this lookup. A PathError may name only the request.
+	err     error
 }
 
 type dependencySourceMode uint8
@@ -110,6 +136,15 @@ const (
 	verifyDependencySources // also check the root when another input failed
 )
 
+func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourceMode dependencySourceMode, bindingFiles map[string][]byte) (string, map[string]string, []error) {
+	digest, bindings, failures := acquireDependencyInputs(fsys, p, planDigest, sourceMode, bindingFiles)
+	var errs []error
+	for _, failure := range failures {
+		errs = append(errs, failure.err)
+	}
+	return digest, bindings, errs
+}
+
 // J19, J20, J38, J45: hash the plan, sources and bindings at G25 paths.
 // D6: keep each binding acquisition failure in declaration order and return
 // readable binding digests even when the tree digest is unavailable. Keep
@@ -117,16 +152,18 @@ const (
 // A verified graph input can reuse the plan digest and skip a source root
 // whose failure the graph already reported or whose tree row is ineligible
 // (J16, J45, D6).
-func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourceMode dependencySourceMode, bindingFiles map[string][]byte) (string, map[string]string, []error) {
+func acquireDependencyInputs(fsys fs.FS, p *plan.Plan, planDigest string, sourceMode dependencySourceMode, bindingFiles map[string][]byte) (string, map[string]string, []dependencyAcquisitionFailure) {
 	prefix := p.Package + "/"
 	const planFile = "build.plan.json"
 	files := make(map[string]string)
-	var failures []error
+	var failures []dependencyAcquisitionFailure
 	if planDigest != "" {
 		files[prefix+planFile] = planDigest
 	} else {
 		if data, err := fs.ReadFile(fsys, planFile); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", prefix+planFile, err))
+			failures = append(failures, dependencyAcquisitionFailure{
+				role: dependencyPlan, request: prefix + planFile, err: fmt.Errorf("%s: %w", prefix+planFile, err),
+			})
 		} else {
 			files[prefix+planFile] = plan.FileDigest(data)
 		}
@@ -139,7 +176,9 @@ func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourc
 		}
 		data, err := readBinding(p, fsys, logical)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("binding %q: %w", logical, err))
+			failures = append(failures, dependencyAcquisitionFailure{
+				role: dependencyBinding, request: logical, err: fmt.Errorf("binding %q: %w", logical, err),
+			})
 			continue
 		}
 		digest := plan.FileDigest(data)
@@ -153,26 +192,34 @@ func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourc
 		return "", bindings, failures
 	}
 
+	source := dependencyAcquisitionFailure{role: dependencySource, request: prefix + p.SourceRoot}
 	if !utf8.ValidString(p.SourceRoot) || !plan.ValidPath(p.SourceRoot) {
-		return "", bindings, append(failures, fmt.Errorf("source root %q: %w", prefix+p.SourceRoot, inputfs.ErrPath))
+		source.err = fmt.Errorf("source root %q: %w", source.request, inputfs.ErrPath)
+		return "", bindings, append(failures, source)
 	}
 	if len(failures) != 0 {
 		// J45, D6: resolve the independent root without reading its children
 		// when the dependency tree already lacks another required input.
 		info, err := fs.Stat(fsys, p.SourceRoot)
 		if err == nil && !info.IsDir() {
+			source.entry = source.request
 			err = inputfs.ErrPath
 		}
 		if err != nil {
-			failures = append(failures, fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err))
+			source.err = fmt.Errorf("source tree %q: %w", source.request, err)
+			failures = append(failures, source)
 		}
 		return "", bindings, failures
 	}
 	err := fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if d != nil { // WalkDir had established this directory before ReadDir failed.
+				source.entry = prefix + path
+			}
 			return err
 		}
 		if path == p.SourceRoot && !d.IsDir() {
+			source.entry = source.request
 			return inputfs.ErrPath
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".pert") {
@@ -180,6 +227,7 @@ func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourc
 		}
 		logical := prefix + path
 		if !utf8.ValidString(path) || !plan.ValidPath(path) {
+			source.entry = logical
 			return fmt.Errorf("%q: %w", logical, inputfs.ErrPath)
 		}
 		if _, ok := files[logical]; ok {
@@ -187,13 +235,15 @@ func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourc
 		}
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
+			source.entry = logical
 			return err
 		}
 		files[logical] = plan.FileDigest(data)
 		return nil
 	})
 	if err != nil {
-		return "", bindings, []error{fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err)}
+		source.err = fmt.Errorf("source tree %q: %w", source.request, err)
+		return "", bindings, []dependencyAcquisitionFailure{source}
 	}
 	return plan.TreeDigest(files), bindings, nil
 }
@@ -209,21 +259,28 @@ type dependencyPinMismatch struct {
 	occurrence int // Index in the same result's occurrences.
 }
 
+type dependencyAcquisitionFinding struct {
+	dependencyAcquisitionFailure
+	owner, route string
+	occurrence   int // Index in the same result's occurrences.
+}
+
 type dependencyPinResult struct {
-	occurrences []diag.Occurrence
-	mismatches  []dependencyPinMismatch
+	occurrences  []diag.Occurrence
+	mismatches   []dependencyPinMismatch
+	acquisitions []dependencyAcquisitionFinding
 }
 
 // J17, J46: the caller has already checked the lock's shape.
 func (result *dependencyPinResult) verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]ResolvedDependency, bindingFiles map[string][]byte) {
 	for _, name := range sortedKeys(deps) {
 		dep := deps[name]
-		fsys, _, err := openDependencyFS(pkgDir, dep.Path)
-		if err != nil {
-			result.addDependencyPinFindings(lock, name, dep.Path, "", nil, []error{err})
+		fsys, _, failure := openDependencyDirectory(pkgDir, dep.Path)
+		if failure.err != nil {
+			result.addDependencyPinFindings(lock, name, dep.Path, "", nil, []dependencyAcquisitionFailure{failure})
 			continue
 		}
-		digest, bindings, failures := acquireDependencyDigests(fsys, dep.Plan, "", verifyDependencySources, bindingFiles)
+		digest, bindings, failures := acquireDependencyInputs(fsys, dep.Plan, "", verifyDependencySources, bindingFiles)
 		result.addDependencyPinFindings(lock, name, dep.Path, digest, bindings, failures)
 	}
 }
@@ -242,9 +299,9 @@ func VerifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.Dep
 func verifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.DependencyPinInput) (result dependencyPinResult, gaps []string) {
 	for _, input := range inputs {
 		name := input.Plan.Package
-		fsys, info, err := openDependencyFS(pkgDir, input.Path)
-		if err != nil {
-			result.addDependencyPinFindings(lock, name, input.Path, "", nil, []error{err})
+		fsys, info, failure := openDependencyDirectory(pkgDir, input.Path)
+		if failure.err != nil {
+			result.addDependencyPinFindings(lock, name, input.Path, "", nil, []dependencyAcquisitionFailure{failure})
 			continue
 		}
 		if !os.SameFile(info, input.Identity) {
@@ -255,7 +312,7 @@ func verifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.Dep
 		if input.TreeRowVerified && input.SourceRootAvailable {
 			sourceMode = readDependencySources
 		}
-		digest, bindings, failures := acquireDependencyDigests(fsys, input.Plan, input.PlanDigest, sourceMode, nil)
+		digest, bindings, failures := acquireDependencyInputs(fsys, input.Plan, input.PlanDigest, sourceMode, nil)
 		result.addDependencyPinFindings(lock, name, input.Path, digest, bindings, failures)
 	}
 	return result, gaps
@@ -276,14 +333,17 @@ func (result *dependencyPinResult) compare(c dependencyPinComparison) {
 	result.occurrences = append(result.occurrences, occ("PLAN.0021", what+" has digest "+c.computed+", the lock pins "+c.pinned+" (J17)"))
 }
 
-func (result *dependencyPinResult) addDependencyPinFindings(lock *plan.Lock, name, path, digest string, bindings map[string]string, failures []error) {
+func (result *dependencyPinResult) addDependencyPinFindings(lock *plan.Lock, name, path, digest string, bindings map[string]string, failures []dependencyAcquisitionFailure) {
 	what := "the dependency " + quote(name) + " at " + quote(path)
-	for _, err := range failures {
+	for _, failure := range failures {
 		code := "PLAN.0020"
-		if errors.Is(err, inputfs.ErrPath) {
+		if errors.Is(failure.err, inputfs.ErrPath) {
 			code = "PLAN.0008"
 		}
-		result.occurrences = append(result.occurrences, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
+		result.acquisitions = append(result.acquisitions, dependencyAcquisitionFinding{
+			dependencyAcquisitionFailure: failure, owner: name, route: path, occurrence: len(result.occurrences),
+		})
+		result.occurrences = append(result.occurrences, occ(code, what+" cannot be digested: "+failure.err.Error()+" (J38, J45)"))
 	}
 	if digest != "" {
 		result.compare(dependencyPinComparison{owner: name, route: path, computed: digest, pinned: lock.Dependencies[name].Digest})
