@@ -161,6 +161,11 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 		expr = p.X
 	}
 	if p, ok := expr.(*syntax.PathExpr); ok {
+		// D6: this selected callee use already has a failed import root.
+		if w.info.failedImports[p.Path] != nil {
+			w.site(span, noallocFailedPremise)
+			return
+		}
 		switch w.path(p.Path).(type) {
 		case *Func, *Builtin, *VariantObj, *TypeObj:
 			w.call(w.path(p.Path), span)
