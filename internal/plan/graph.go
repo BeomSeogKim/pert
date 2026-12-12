@@ -62,6 +62,7 @@ type GraphEvidence struct {
 	Conflicts   []GraphConflict
 
 	root        *Plan
+	mode        GraphMode
 	byName      map[string]*graphNode
 	established map[string]*graphNode
 	open        bool
@@ -94,6 +95,52 @@ func (g GraphEvidence) Identity(name string) fs.FileInfo {
 		return node.info
 	}
 	return nil
+}
+
+// DependencyPinInput is the evidence for one established supplier (J4, J16).
+// PlanDigest hashes the plan bytes validated by this traversal. When
+// SourceRootAvailable is false, the graph already reported the acquisition
+// failure. TreeRowVerified records successful J45 verification of a present
+// dependency row. Its bindings can be acquired independently of either
+// condition (J16, J38, D6).
+type DependencyPinInput struct {
+	Plan                *Plan
+	Path                string
+	Identity            fs.FileInfo
+	PlanDigest          string
+	SourceRootAvailable bool
+	TreeRowVerified     bool
+}
+
+// CheckDependencyPinInputs runs the required-row path checks once and returns
+// their outcome and diagnostics separately from eligible digest inputs.
+// Pass a clean operational lock and fresh GraphPins evidence. Binding
+// suppliers need an established identity and a proved graph route. The
+// dependency row's identity check gates only the tree digest. Report route
+// gaps separately from V4 findings. This view can contain individual
+// suppliers on graph failure and cannot authorize target use.
+func CheckDependencyPinInputs(l *Lock, g GraphEvidence) (outcome string, ds []diag.Occurrence, inputs []DependencyPinInput, gaps []string) {
+	if l == nil || !l.checkedForms || g.mode != GraphPins || g.RootDir == "" {
+		return "", nil, nil, nil
+	}
+	verified := make(map[string]bool)
+	outcome, ds = checkDependencyLockPaths(l, g, verified)
+	for _, name := range sortedKeys(g.established) {
+		if name == g.root.Package {
+			continue
+		}
+		node := g.established[name]
+		if node.pinPath == "" {
+			gaps = append(gaps, name)
+			continue
+		}
+		inputs = append(inputs, DependencyPinInput{
+			Plan: node.Plan, Path: node.pinPath, Identity: node.info,
+			PlanDigest: node.planDigest, SourceRootAvailable: node.sourceRootAvailable,
+			TreeRowVerified: verified[name],
+		})
+	}
+	return outcome, ds, inputs, gaps
 }
 
 // PinPackages returns the complete graph in legacy package order with proved
@@ -148,8 +195,8 @@ func (g GraphEvidence) packages() []ResolvedPackage {
 
 func resolveGraph(root *Plan, dir string, mode GraphMode, legacy bool) *graphResolver {
 	g := &graphResolver{
-		GraphEvidence: GraphEvidence{root: root, byName: make(map[string]*graphNode)},
-		mode:          mode, legacy: legacy,
+		GraphEvidence: GraphEvidence{root: root, mode: mode, byName: make(map[string]*graphNode)},
+		legacy:        legacy,
 	}
 	absolute, err := filepath.Abs(dir)
 	if err == nil {
@@ -243,11 +290,12 @@ type graphNode struct {
 	disputed            bool
 	children            []string
 	pinPath, writerPath string
+	planDigest          string
+	sourceRootAvailable bool
 }
 
 type graphResolver struct {
 	GraphEvidence
-	mode    GraphMode
 	legacy  bool
 	pending []GraphEdge
 }
@@ -354,7 +402,12 @@ func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
 		node.RelativePath = relative
 	}
 	g.recordRoutes(node, loc, dir)
-	if _, err := directoryInfo(inputs, path.Join(loc.name, p.SourceRoot)); err != nil {
+	_, err = directoryInfo(inputs, path.Join(loc.name, p.SourceRoot))
+	if !g.legacy && g.mode == GraphPins {
+		node.planDigest = FileDigest(data)
+		node.sourceRootAvailable = err == nil
+	}
+	if err != nil {
 		g.missingInput(err, name, "source root "+quote(p.SourceRoot))
 	}
 	g.checkTargets(p)

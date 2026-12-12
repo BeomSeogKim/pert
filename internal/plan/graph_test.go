@@ -499,3 +499,35 @@ func TestGraphEvidenceUnprovedRoute(t *testing.T) {
 		t.Fatal("failed route proof discarded the matched plan or identity")
 	}
 }
+
+func TestDependencyPinInputGaps(t *testing.T) {
+	root := t.TempDir()
+	depPlan := graphPlan("dep", linuxGraphTarget)
+	peerPlan := graphPlan("peer", linuxGraphTarget)
+	graphPackage(t, filepath.Join(root, "dep"), depPlan)
+	graphPackage(t, filepath.Join(root, "peer"), peerPlan)
+	p := graphRoot(t, linuxGraphTarget+
+		`,"dependencies":{"dep":{"path":"dep"},"peer":{"path":"peer"},"unread":{"path":"unread"}}`)
+	lock := evidenceLock(t, lockDep("dep", "dep")+","+lockDep("peer", "peer"), "")
+	g := ResolveGraphEvidence(p, root, GraphPins)
+	if g.Outcome != "missing_prerequisite" || codes(g.Diagnostics) != "PLAN.0020" {
+		t.Fatalf("graph = %q, %v", g.Outcome, g.Diagnostics)
+	}
+	// Model a route that could not be proved during traversal while the plan
+	// and lock row still refer to an established identity.
+	g.established["dep"].pinPath = ""
+	outcome, ds, inputs, gaps := CheckDependencyPinInputs(lock, g)
+	if outcome != "" || len(ds) != 0 || !reflect.DeepEqual(gaps, []string{"dep"}) {
+		t.Fatalf("rows = %q, %v, route gaps %v", outcome, ds, gaps)
+	}
+	if len(inputs) != 1 || inputs[0].Plan.Package != "peer" || inputs[0].Path != "peer" ||
+		!os.SameFile(inputs[0].Identity, g.Identity("peer")) ||
+		inputs[0].PlanDigest != FileDigest([]byte(peerPlan)) || !inputs[0].SourceRootAvailable {
+		t.Fatalf("peer pin evidence = %v", inputs)
+	}
+	ordinary := ResolveGraphEvidence(p, root, GraphOrdinary)
+	if outcome, ds, inputs, gaps := CheckDependencyPinInputs(lock, ordinary); outcome != "" ||
+		len(ds) != 0 || len(inputs) != 0 || len(gaps) != 0 {
+		t.Fatalf("ordinary graph has pin evidence: %q, %v, %v, %v", outcome, ds, inputs, gaps)
+	}
+}

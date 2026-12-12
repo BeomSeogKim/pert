@@ -280,6 +280,12 @@ func CheckLockInventory(l *Lock, g GraphEvidence) []diag.Occurrence {
 // dependency rows in a clean lock from ParseLockForOperation (J16, J45, J46). It returns a V4
 // outcome and diagnostics. Ordinary plan and creation use separate checks.
 func CheckDependencyLockPaths(l *Lock, g GraphEvidence) (string, []diag.Occurrence) {
+	return checkDependencyLockPaths(l, g, nil)
+}
+
+// When verified is supplied, record each present row whose J45 lookup
+// established the same directory as the J4 supplier.
+func checkDependencyLockPaths(l *Lock, g GraphEvidence, verified map[string]bool) (string, []diag.Occurrence) {
 	if l == nil || !l.checkedForms || g.RootDir == "" {
 		return "", nil
 	}
@@ -309,6 +315,10 @@ func CheckDependencyLockPaths(l *Lock, g GraphEvidence) (string, []diag.Occurren
 			c.report("PLAN.0018", at.start, at.end, "the lock path of dependency "+quote(name)+
 				" identifies a different directory (J16)")
 			outcome = "invalid_invocation"
+		default:
+			if verified != nil {
+				verified[name] = true
+			}
 		}
 	}
 	sortLockDiags(c.ds)

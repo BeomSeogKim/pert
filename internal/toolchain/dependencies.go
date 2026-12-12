@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -71,31 +72,74 @@ func dependencyFS(pkgDir, path string) (fs.FS, error) {
 	return fs.Sub(inputfs.Dir(anchor), rel)
 }
 
-// J19, J20, J38, J45: hash the plan, sources and bindings at G25 paths.
-// D6: return readable binding digests even when the tree digest is unavailable.
-// Keep the binding bytes used for hashing when target decoding needs them.
+// The lock writer keeps its single-error interface and first failure order.
 func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[string][]byte) (string, map[string]string, error) {
 	fsys, err := dependencyFS(pkgDir, dep.Path)
 	if err != nil {
 		return "", nil, err
 	}
-	p := dep.Plan
+	digest, bindings, failures := acquireDependencyDigests(fsys, dep.Plan, "", readDependencySources, bindingFiles)
+	if len(failures) != 0 {
+		return digest, bindings, failures[0]
+	}
+	return digest, bindings, nil
+}
+
+// J45, D6: a failed package directory lookup leaves all inputs below it
+// unknown. Establish this exact directory before verifying its files.
+func openDependencyFS(pkgDir, path string) (fs.FS, fs.FileInfo, error) {
+	fsys, err := dependencyFS(pkgDir, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := fs.Stat(fsys, ".")
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil, inputfs.ErrPath
+	}
+	return fsys, info, nil
+}
+
+type dependencySourceMode uint8
+
+const (
+	skipDependencySources dependencySourceMode = iota
+	readDependencySources
+	verifyDependencySources // also check the root when another input failed
+)
+
+// J19, J20, J38, J45: hash the plan, sources and bindings at G25 paths.
+// D6: keep each binding acquisition failure in declaration order and return
+// readable binding digests even when the tree digest is unavailable. Keep
+// the bytes used for hashing when target decoding needs them.
+// A verified graph input can reuse the plan digest and skip a source root
+// whose failure the graph already reported or whose tree row is ineligible
+// (J16, J45, D6).
+func acquireDependencyDigests(fsys fs.FS, p *plan.Plan, planDigest string, sourceMode dependencySourceMode, bindingFiles map[string][]byte) (string, map[string]string, []error) {
 	prefix := p.Package + "/"
 	const planFile = "build.plan.json"
 	files := make(map[string]string)
-	var acquisitionErr error
-	if data, err := fs.ReadFile(fsys, planFile); err != nil {
-		acquisitionErr = fmt.Errorf("%s: %w", prefix+planFile, err)
+	var failures []error
+	if planDigest != "" {
+		files[prefix+planFile] = planDigest
 	} else {
-		files[prefix+planFile] = plan.FileDigest(data)
+		if data, err := fs.ReadFile(fsys, planFile); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", prefix+planFile, err))
+		} else {
+			files[prefix+planFile] = plan.FileDigest(data)
+		}
 	}
 	bindings := make(map[string]string, len(p.Bindings))
 	for _, logical := range logicalBindingPaths(p) {
+		if planDigest != "" && logical == prefix+planFile {
+			bindings[logical] = planDigest
+			continue
+		}
 		data, err := readBinding(p, fsys, logical)
 		if err != nil {
-			if acquisitionErr == nil {
-				acquisitionErr = fmt.Errorf("binding %q: %w", logical, err)
-			}
+			failures = append(failures, fmt.Errorf("binding %q: %w", logical, err))
 			continue
 		}
 		digest := plan.FileDigest(data)
@@ -105,14 +149,26 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 			bindingFiles[logical] = data
 		}
 	}
-	if acquisitionErr != nil {
-		return "", bindings, acquisitionErr
+	if sourceMode == skipDependencySources || (len(failures) != 0 && sourceMode != verifyDependencySources) {
+		return "", bindings, failures
 	}
 
 	if !utf8.ValidString(p.SourceRoot) || !plan.ValidPath(p.SourceRoot) {
-		return "", bindings, fmt.Errorf("source root %q: %w", prefix+p.SourceRoot, inputfs.ErrPath)
+		return "", bindings, append(failures, fmt.Errorf("source root %q: %w", prefix+p.SourceRoot, inputfs.ErrPath))
 	}
-	err = fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
+	if len(failures) != 0 {
+		// J45, D6: resolve the independent root without reading its children
+		// when the dependency tree already lacks another required input.
+		info, err := fs.Stat(fsys, p.SourceRoot)
+		if err == nil && !info.IsDir() {
+			err = inputfs.ErrPath
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err))
+		}
+		return "", bindings, failures
+	}
+	err := fs.WalkDir(fsys, p.SourceRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -137,7 +193,7 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 		return nil
 	})
 	if err != nil {
-		return "", bindings, fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err)
+		return "", bindings, []error{fmt.Errorf("source tree %q: %w", prefix+p.SourceRoot, err)}
 	}
 	return plan.TreeDigest(files), bindings, nil
 }
@@ -145,28 +201,67 @@ func dependencyDigests(pkgDir string, dep ResolvedDependency, bindingFiles map[s
 // J17, J46: the caller has already checked the lock's shape.
 func verifyDependencyPins(lock *plan.Lock, pkgDir string, deps map[string]ResolvedDependency, bindingFiles map[string][]byte) []diag.Occurrence {
 	var ds []diag.Occurrence
+	for _, name := range sortedKeys(deps) {
+		dep := deps[name]
+		fsys, _, err := openDependencyFS(pkgDir, dep.Path)
+		if err != nil {
+			ds = appendDependencyPinFindings(ds, lock, name, dep.Path, "", nil, []error{err})
+			continue
+		}
+		digest, bindings, failures := acquireDependencyDigests(fsys, dep.Plan, "", verifyDependencySources, bindingFiles)
+		ds = appendDependencyPinFindings(ds, lock, name, dep.Path, digest, bindings, failures)
+	}
+	return ds
+}
+
+// VerifyDependencyPinInputs checks independent dependency pins (J17, J38,
+// J41, J45, J46, D6). Pass the same clean operational lock and canonical root
+// used by CheckDependencyPinInputs. Keep graph, inventory and row findings
+// separately. Use this on the diagnostic path only, in place of full
+// verification. It supplies no target or publication inputs. A route that
+// now identifies a different directory is returned as a gap.
+func VerifyDependencyPinInputs(lock *plan.Lock, pkgDir string, inputs []plan.DependencyPinInput) (ds []diag.Occurrence, gaps []string) {
+	for _, input := range inputs {
+		name := input.Plan.Package
+		fsys, info, err := openDependencyFS(pkgDir, input.Path)
+		if err != nil {
+			ds = appendDependencyPinFindings(ds, lock, name, input.Path, "", nil, []error{err})
+			continue
+		}
+		if !os.SameFile(info, input.Identity) {
+			gaps = append(gaps, name)
+			continue
+		}
+		sourceMode := skipDependencySources
+		if input.TreeRowVerified && input.SourceRootAvailable {
+			sourceMode = readDependencySources
+		}
+		digest, bindings, failures := acquireDependencyDigests(fsys, input.Plan, input.PlanDigest, sourceMode, nil)
+		ds = appendDependencyPinFindings(ds, lock, name, input.Path, digest, bindings, failures)
+	}
+	return ds, gaps
+}
+
+func appendDependencyPinFindings(ds []diag.Occurrence, lock *plan.Lock, name, path, digest string, bindings map[string]string, failures []error) []diag.Occurrence {
 	compare := func(what, got, pin string) {
-		if got != pin {
+		if pin != "" && got != pin {
 			ds = append(ds, occ("PLAN.0021", what+" has digest "+got+", the lock pins "+pin+" (J17)"))
 		}
 	}
 
-	for _, name := range sortedKeys(deps) {
-		dep := deps[name]
-		what := "the dependency " + quote(name) + " at " + quote(dep.Path)
-		digest, bindings, err := dependencyDigests(pkgDir, dep, bindingFiles)
-		if err != nil {
-			code := "PLAN.0020"
-			if errors.Is(err, inputfs.ErrPath) {
-				code = "PLAN.0008"
-			}
-			ds = append(ds, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
-		} else {
-			compare(what, digest, lock.Dependencies[name].Digest)
+	what := "the dependency " + quote(name) + " at " + quote(path)
+	for _, err := range failures {
+		code := "PLAN.0020"
+		if errors.Is(err, inputfs.ErrPath) {
+			code = "PLAN.0008"
 		}
-		for _, path := range sortedKeys(bindings) {
-			compare("the binding file "+quote(path), bindings[path], lock.Bindings[path])
-		}
+		ds = append(ds, occ(code, what+" cannot be digested: "+err.Error()+" (J38, J45)"))
+	}
+	if digest != "" {
+		compare(what, digest, lock.Dependencies[name].Digest)
+	}
+	for _, logical := range sortedKeys(bindings) {
+		compare("the binding file "+quote(logical), bindings[logical], lock.Bindings[logical])
 	}
 	return ds
 }
