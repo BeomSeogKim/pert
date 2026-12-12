@@ -24,6 +24,11 @@ import (
 // (J36, J37). Plain plan neither writes the lock nor
 // verifies its pins: J17 does not list plan.
 func Plan(dir string, args []string) *result.Result {
+	return PlanWith(dir, Options{}, args)
+}
+
+// PlanWith resolves the plan using opts for source-backed validation.
+func PlanWith(dir string, opts Options, args []string) *result.Result {
 	writeLock := false
 	for _, a := range args {
 		if a != "--write-lock" || writeLock {
@@ -39,6 +44,7 @@ func Plan(dir string, args []string) *result.Result {
 	c := checkRun{
 		dir: dir, fs: inputfs.Dir(dir), elapsed: make(map[string]float64),
 		format: "unavailable", missingPins: make(map[string]bool),
+		factSource: opts.FactSource,
 	}
 	outcome, view, failure, findings := c.resolve(writeLock, args)
 
@@ -111,6 +117,13 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 	}
 	if findings := c.readSourcePlanDiagnostics(); len(findings) != 0 {
 		return "invalid_invocation", nil, nil, findings
+	}
+	if c.factSource != nil && len(c.plan.Products) != 0 {
+		// X12, V4: check findings only qualify the evidence of absence.
+		_, _, complete := c.readFacts(c.targets())
+		if findings := c.factProductPlanDiagnostics(complete); len(findings) != 0 {
+			return "invalid_invocation", nil, nil, findings
+		}
 	}
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
 	files, inputErrs := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"pert/internal/diag"
+	"pert/internal/facts"
 	"pert/internal/golden"
 	"pert/internal/result"
 )
@@ -77,6 +79,74 @@ func TestPlanWriteLock(t *testing.T) {
 	}
 	if c := Check(dir); c.Outcome != "satisfied" {
 		t.Errorf("check after --write-lock: %s %+v", c.Outcome, c.Diagnostics)
+	}
+}
+
+// J6, S32, J36: plan uses the adapter's module and declaration rows before
+// publishing a lock, including for a source tree with no Pert modules.
+func TestPlanWithFactSource(t *testing.T) {
+	tc := fixtureToolchain(t)
+	const entry = "app::os::decoder_abi"
+	const target = "aarch64-apple-darwin"
+	for _, test := range []struct {
+		name, kind, module, declKind, invalid string
+	}{
+		{name: "library", kind: "static_library", module: entry},
+		{name: "executable", kind: "executable", module: entry, declKind: "fn"},
+		{name: "absent-entry", kind: "static_library", module: "app::other", invalid: "names absent entry module"},
+		{name: "missing-main", kind: "executable", module: entry, declKind: "const", invalid: "has no main function"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			const rustPath = "src/os/decoder_abi.rs"
+			if err := os.MkdirAll(filepath.Join(dir, "src", "os"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, rustPath), "fn main() {}\n")
+			p := strings.TrimSuffix(fixturePlan, "}") + `,"products":[{"name":"record","kind":"` + test.kind + `","entry":"` + entry + `"}]}`
+			writeFile(t, filepath.Join(dir, "build.plan.json"), p)
+			lock := filepath.Join(dir, "build.lock.json")
+			calls := 0
+			opts := Options{FactSource: func(gotDir, gotTarget string) (*facts.Set, []diag.Occurrence, error) {
+				calls++
+				if gotDir != dir || gotTarget != target {
+					t.Fatalf("unexpected fact request for %s, target %s", gotDir, gotTarget)
+				}
+				set := &facts.Set{Target: target, Modules: []facts.Module{{ID: test.module, Path: "app/" + rustPath}}}
+				if test.declKind != "" {
+					set.Decls = []facts.Decl{{ID: entry + "::main", Module: entry, Kind: test.declKind}}
+				}
+				return set, nil, nil
+			}}
+			assertPlan := func(args []string) {
+				t.Helper()
+				calls = 0
+				r := PlanWith(dir, opts, args)
+				if calls != 1 {
+					t.Errorf("fact source called %d times, want once", calls)
+				}
+				if test.invalid == "" {
+					if r.Outcome != "resolved" || len(r.Diagnostics) != 0 {
+						t.Errorf("outcome %s, diagnostics %v; want resolved", r.Outcome, r.Diagnostics)
+					}
+				} else if r.Outcome != "invalid_invocation" || len(r.Diagnostics) != 1 ||
+					r.Diagnostics[0].Code != "PLAN.0014" || !strings.Contains(r.Diagnostics[0].Msg, test.invalid) {
+					t.Errorf("outcome %s, diagnostics %v; want one PLAN.0014 containing %q", r.Outcome, r.Diagnostics, test.invalid)
+				}
+			}
+			assertPlan([]string{"--write-lock"})
+			wantLock := fixtureLock(t, tc, dir)
+			if test.invalid != "" {
+				if _, err := os.Stat(lock); !os.IsNotExist(err) {
+					t.Errorf("expected no lock, stat returned %v", err)
+				}
+				writeFile(t, lock, string(wantLock))
+			}
+			assertPlan(nil)
+			if got, err := os.ReadFile(lock); err != nil || !bytes.Equal(got, wantLock) {
+				t.Errorf("lock differs from the expected lock: %v\n%s", err, got)
+			}
+		})
 	}
 }
 

@@ -11,14 +11,13 @@ import (
 	"pert/internal/source"
 )
 
-// Options configures CheckWith. The zero value is pert check itself.
+// Options configures CheckWith and PlanWith. The zero value uses Pert sources.
 type Options struct {
 	// FactSource, when set, replaces the Pert source stages (load, lex,
-	// parse, check and format) of the owner package and of every rule
-	// fixture. Plan, lock, fixture discovery, policy parsing and
-	// evaluation, identities and the result envelope are unchanged.
-	// Product entries are validated against Module and Decl rows. Check
-	// facts cannot establish which functions are selectable test IDs (P9).
+	// parse, check and format) for CheckWith's owner package and rule
+	// fixtures. Both commands validate product entries against Module
+	// and Decl rows. Check facts cannot establish which functions are
+	// selectable test IDs (P9).
 	FactSource FactSource
 }
 
@@ -35,8 +34,24 @@ type FactSource func(pkgDir, target string) (*facts.Set, []diag.Occurrence, erro
 // P9: policy evaluation reads fact rows from the source instead of the
 // Pert checker; each target's own diagnostics stand for its check stage.
 func (c *checkRun) checkFacts(targets []string, policies []*policy.File) ([]diag.Occurrence, bool) {
-	c.factSets = make(map[string]*facts.Set, len(targets))
 	done := c.measure("check")
+	checked, ds, complete := c.readFacts(targets)
+	done()
+	if invalid := c.factProductPlanDiagnostics(complete); len(invalid) != 0 {
+		return append(invalid, ds...), true
+	}
+	c.failed = make(map[string]bool)
+	c.checked = make(map[string]bool, len(checked))
+	for _, target := range checked {
+		c.checked[target] = true
+	}
+	ds = append(ds, c.evaluatePolicy(checked, policies, func(target string) *facts.Set { return c.factSets[target] })...)
+	return scopeDiagnostics(ds, targets), false
+}
+
+// P8: only a target with error-free facts can establish absence.
+func (c *checkRun) readFacts(targets []string) ([]string, []diag.Occurrence, bool) {
+	c.factSets = make(map[string]*facts.Set, len(targets))
 	var checked []string
 	var ds []diag.Occurrence
 	complete := false
@@ -51,17 +66,7 @@ func (c *checkRun) checkFacts(targets []string, policies []*policy.File) ([]diag
 		}
 		ds = append(ds, scopeDiagnostics(findings, []string{target})...)
 	}
-	done()
-	if invalid := c.factProductPlanDiagnostics(complete); len(invalid) != 0 {
-		return append(invalid, ds...), true
-	}
-	c.failed = make(map[string]bool)
-	c.checked = make(map[string]bool, len(checked))
-	for _, target := range checked {
-		c.checked[target] = true
-	}
-	ds = append(ds, c.evaluatePolicy(checked, policies, func(target string) *facts.Set { return c.factSets[target] })...)
-	return scopeDiagnostics(ds, targets), false
+	return checked, ds, complete
 }
 
 // J6, S32: Module and Decl rows identify package-level entries. An
