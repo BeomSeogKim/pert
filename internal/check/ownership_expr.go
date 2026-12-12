@@ -487,8 +487,9 @@ func (c *ownershipChecker) readObject(obj Object, span source.Span) bool {
 }
 
 // endProjectedBefore tracks the temporary a projection reads (O36, E4).
-// Track a move or mixed conditional after evaluation: the move then has
-// its obligation, and the conditional has yielded its selected owner.
+// Track a move or mixed conditional after evaluation, when the move has
+// its obligation or the conditional has yielded its owner. With propagation,
+// only the success path creates the Ok owner (E2, O22).
 func (c *ownershipChecker) endProjectedBefore(projection, base syntax.Expr) bool {
 	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved && onChain(c.matched, projection) {
 		// E5, E30 (T161): a match subject handles the part it projects
@@ -500,7 +501,8 @@ func (c *ownershipChecker) endProjectedBefore(projection, base syntax.Expr) bool
 		}
 		c.projectedAway[base] = c.matched
 	}
-	if _, moved := ungroupOwnership(base).(*syntax.MoveExpr); moved {
+	switch ungroupOwnership(base).(type) {
+	case *syntax.MoveExpr, *syntax.TryExpr:
 		return true
 	}
 	if c.allowMixed(base) {

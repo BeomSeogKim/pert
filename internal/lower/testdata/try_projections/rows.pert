@@ -1,0 +1,101 @@
+// E2, O22, O36, O37 (T197): the Ok payload is live from its extraction
+// to the full-expression edge. Err propagates without creating it.
+@unsafe_call("the fixture prints a marker")
+@authority(none)
+extern(C, "mark") fn mark_raw();
+
+@trusted("the fixture prints a marker")
+fn mark() { mark_raw(); }
+
+fn make(a: read Allocator, succeeds: bool, byte: u8) -> Result<Buffer, u8> {
+    if !succeeds { return Err(9u8); }
+    return match alloc_bytes(a, 1usize, byte) { Ok(b) => Ok(move(b)), Err(_) => unreachable() };
+}
+
+struct S { owner: Buffer, n: usize, arr: [u8; 1] }
+fn aggregate(a: read Allocator, succeeds: bool, byte: u8) -> Result<S, u8> {
+    return Ok(S(owner: make(a, succeeds, byte)?, n: 0usize, arr: [7u8]));
+}
+
+fn binding(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    let n = make(a, succeeds, 65u8)?.bytes[0usize];
+    assert(n == 65u8);
+    mark();
+    return Ok(7u8);
+}
+
+fn observe(n: u8) { assert(n == 7u8); mark(); }
+fn argument(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    observe(aggregate(a, succeeds, 66u8)?.arr[0usize]);
+    mark();
+    return Ok(7u8);
+}
+
+fn condition(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    if (aggregate(a, succeeds, 67u8)?).n == 0usize { mark(); }
+    return Ok(7u8);
+}
+
+fn index(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    let arr = [7u8];
+    let n = arr[aggregate(a, succeeds, 68u8)?.n];
+    mark();
+    return Ok(n);
+}
+
+fn returning(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    return Ok(aggregate(a, succeeds, 69u8)?.arr[0usize]);
+}
+
+fn work(n: u8) { assert(n == 7u8); }
+fn spawned(a: read Allocator, t: read Threads, succeeds: bool) -> Result<u8, u8> {
+    thread::spawn(t, work(aggregate(a, succeeds, 70u8)?.arr[0usize])) as task {
+        thread::join(move(task));
+        mark();
+    } else (_) { unreachable(); }
+    return Ok(7u8);
+}
+
+fn measured(a: read Allocator, succeeds: bool) -> Result<u8, u8> {
+    let n = len(make(a, succeeds, 71u8)?.bytes);
+    assert(n == 1usize);
+    mark();
+    return Ok(7u8);
+}
+
+// I1, I5, O22: Err releases an earlier Ok temporary in the same expression.
+fn later_error(a: read Allocator) -> Result<u8, u8> {
+    let n = make(a, true, 72u8)?.bytes[0usize] + make(a, false, 90u8)?.bytes[0usize];
+    mark();
+    return Ok(n);
+}
+
+// I2, O36: skipping an operand also skips its temporary.
+fn conditional_operand(a: read Allocator, enabled: bool, succeeds: bool) -> Result<u8, u8> {
+    if enabled && make(a, succeeds, 73u8)?.bytes[0usize] == 73u8 { mark(); }
+    return Ok(7u8);
+}
+
+fn expect(r: Result<u8, u8>, succeeds: bool) {
+    match r {
+        Ok(n) => { assert(succeeds && n == 7u8); },
+        Err(n) => { assert(!succeeds && n == 9u8); }
+    }
+    mark();
+}
+
+fn projections(a: read Allocator, t: read Threads) {
+    for succeeds in [true, false] {
+        expect(binding(a, succeeds), succeeds);
+        expect(argument(a, succeeds), succeeds);
+        expect(condition(a, succeeds), succeeds);
+        expect(index(a, succeeds), succeeds);
+        expect(returning(a, succeeds), succeeds);
+        expect(spawned(a, t, succeeds), succeeds);
+        expect(measured(a, succeeds), succeeds);
+    }
+    expect(later_error(a), false);
+    expect(conditional_operand(a, true, true), true);
+    expect(conditional_operand(a, true, false), false);
+    expect(conditional_operand(a, false, true), true);
+}
