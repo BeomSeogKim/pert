@@ -1,0 +1,2 @@
+pub fn lookup_byte() {}
+//~ RULE.0001 rule=verified as=missing_contract "pub fn lookup_byte() {}"

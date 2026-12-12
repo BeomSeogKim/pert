@@ -1,0 +1,23 @@
+import kvlog::store::log;
+
+// C7: expose the verified store lookup through the public query API.
+@noalloc
+pub fn lookup_byte(store: read log::Log, key: usize, offset: usize) -> Option<u8> {
+    return log::lookup_byte(store, key, offset);
+}
+
+@test
+fn lookup_finds_values_and_reports_misses(a: read Allocator) {
+    var store = log::open();
+    let value: [u8; 1] = [42];
+    match log::append(write store, a, 7, value[..]) {
+        Ok(_) => {
+            assert_eq(lookup_byte(store, 7, 0), Some(42u8));
+            assert_eq(lookup_byte(store, 7, 1), None);
+            assert_eq(lookup_byte(store, 8, 0), None);
+        },
+        Err(_) => {
+            assert(false);
+        }
+    }
+}

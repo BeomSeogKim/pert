@@ -61,7 +61,7 @@ pub fn append(log: write Log, a: read Allocator, key: usize, value: read Bytes)
 
 // C1, C4, C7, F1: the lookup borrows the record and reads one value byte.
 @noalloc
-pub fn lookup_byte(log: read Log, key: usize, offset: usize) -> Option<u8> {
+pub(package) fn lookup_byte(log: read Log, key: usize, offset: usize) -> Option<u8> {
     let slot = match rows::latest(log.index, key) { Some(slot) => slot, None => return None };
     return match log.records[slot] {
         Some(record) =>

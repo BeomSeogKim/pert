@@ -2,9 +2,14 @@ schema 1.0;
 
 select index = Module where under(kvlog::index);
 select modules = Module;
+select query_api = Decl where kind == fn and visibility == pub
+                            and under(kvlog::query);
 
 rule layers every index must not exists(imports, under(to, kvlog::store))
     because "The index is independent of record storage";
 
 rule trust every modules must not exists(sites, true)
     because "The in-memory log needs no trusted operations";
+
+rule verified every query_api must exists(contract, declared and status == verified)
+    because "Public query functions must declare a verified @noalloc contract";

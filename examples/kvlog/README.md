@@ -3,8 +3,9 @@
 An in-memory append-only log for integer keys from 0 through 8192. It
 keeps four records. Each append owns a copy of the value bytes and updates
 an index to the newest record for that key. Earlier records keep their key
-and value until the log leaves scope. `lookup_byte` returns `None` for a
-missing key or an offset outside the latest value.
+and value until the log leaves scope. The public
+`kvlog::query::api::lookup_byte` returns `None` for a missing key or an
+offset outside the latest value.
 
 - The [index](src/index/rows.pert) returns an 8,193-element table by
   value. The [log](src/store/log.pert) takes ownership of that table and
@@ -18,7 +19,8 @@ missing key or an offset outside the latest value.
   error with `?` and releases the records in the log it took ownership
   of (E2, E4, E5, E30, E31, O22, O23, O28).
 - The [project policy](rules/log.rules) keeps the index independent of
-  storage and disallows trusted sites. Each rule has a pass fixture and
+  storage, disallows trusted sites, and requires verified allocation-free
+  contracts on public query functions. Each rule has a pass fixture and
   a fail fixture with a `RULE.0001` witness.
 
 ## Run
@@ -29,12 +31,13 @@ After the setup in the [examples README](../README.md#running-an-example):
 cp -R examples/kvlog "$work/kvlog"
 cd "$work/kvlog"
 pert plan --write-lock
+pert fmt --check
 pert check
 pert build
 pert test --config debug
 pert test --config release
 pert query noalloc-witness kvlog::index::rows::latest
-pert query noalloc-witness kvlog::store::log::lookup_byte
+pert query noalloc-witness kvlog::query::api::lookup_byte
 sh ./test-releases.sh
 ```
 

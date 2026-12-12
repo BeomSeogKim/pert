@@ -1,0 +1,2 @@
+@noalloc
+pub fn lookup_byte() {}

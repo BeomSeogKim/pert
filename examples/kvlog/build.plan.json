@@ -12,6 +12,8 @@
     "layers": { "pass": "fixtures/layers/pass",
                 "fail": "fixtures/layers/fail", "witness": "bad_import" },
     "trust": { "pass": "fixtures/trust/pass",
-               "fail": "fixtures/trust/fail", "witness": "trusted_lookup" }
+               "fail": "fixtures/trust/fail", "witness": "trusted_lookup" },
+    "verified": { "pass": "fixtures/verified/pass",
+                  "fail": "fixtures/verified/fail", "witness": "missing_contract" }
   }
 }
