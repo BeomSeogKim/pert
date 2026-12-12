@@ -155,9 +155,58 @@ func TestCLITrapOracle(t *testing.T) {
 			trapOracleRoot{"PLAN.0001", []any{"app/build.lock.json", 0, 1}}, nil)
 	})
 
+	trapOracleRequiredTypes(t, known, missing, importRoot)
+
 	for cell, mismatch := range known {
 		t.Errorf("stale known mismatch: %s %s", cell, mismatch)
 	}
+}
+
+// R27-1: T9 and I19 require the length to establish an array type. G30
+// still requires that type inside a statically checked, unexecuted arm.
+func trapOracleRequiredTypes(t *testing.T, known map[string]string, missing string, importRoot trapOracleRoot) {
+	t.Helper()
+	const sibling = "fn sibling() {}\n"
+	const caller = "fn selected() -> usize { return len(f()); }\n"
+	const missingLength = "fn f() -> [u8; missing::VALUE] { return [2u8]; }\n"
+	const aliasedLength = "const BAD: usize = missing::VALUE;\n"
+	const constantCaller = "fn selected() -> u8 { return BAD; }\n"
+	aliasResult := missing + aliasedLength + "fn f() -> [u8; BAD] { return [2u8]; }\n" + caller
+	localArray := missing + aliasedLength +
+		"fn selected() -> usize { if false { let x: [u8; BAD] = [2u8]; return len(x); } return 0usize; }\n"
+	typedLength := map[string]string{"src/missing.pert": "pub const VALUE: usize = 1usize;\n"}
+	for _, fixture := range []struct {
+		name, broken, healthy string
+		files                 map[string]string
+	}{
+		{"result_length", missing + missingLength + caller, missing + missingLength + caller, typedLength},
+		{"declared_const_type", missing + "const BAD: missing::Type = 2u8;\n" + constantCaller,
+			"const BAD: u8 = 2u8;\n" + constantCaller, nil},
+		{"reached_alias_length", aliasResult, aliasResult, typedLength},
+		{"g30_local_array", localArray, localArray, typedLength},
+	} {
+		name := "r27_1/" + fixture.name
+		trapOracleFixture(t, known, name+"/broken", fixture.broken+sibling, nil, importRoot,
+			trapOracleUnavailable("selected", trapOracleBlocked), trapOracleUnavailable("sibling", trapOracleReady))
+		trapOracleFixture(t, known, name+"/healthy", fixture.healthy+sibling, fixture.files, trapOracleRoot{},
+			trapOracleUnavailable("selected", trapOracleReady))
+	}
+
+	// C38: a usable array signature lets the caller type len(f()).
+	const badBody = "fn f() -> [u8; 1usize] { return true; }\n"
+	start := strings.Index(badBody, "true")
+	trapOracleFixture(t, known, "r27_1/failed_body", badBody+caller+sibling, nil,
+		trapOracleRoot{"TYPE.0001", []any{"probe/src/m.pert", start, start + len("true")}},
+		trapOracleUnavailable("f", trapOracleBlocked), trapOracleUnavailable("selected", trapOracleReady))
+
+	// G10: the signature use is checked on Linux and excluded on Darwin.
+	linux := trapOracleUnavailable("selected", trapOracleBlocked)
+	mac := trapOracleUnavailable("selected", trapOracleReady)
+	linux.name, linux.target = "linux_checked", cliLinux
+	mac.name, mac.target = "mac_excluded", cliMac
+	trapOracleFixture(t, known, "r27_1/target_arm", missing+missingLength+
+		"fn selected() -> usize { if target::os == target::Os::Linux { return len(f()); } return 0usize; }\n"+
+		sibling, nil, importRoot, linux, mac)
 }
 
 func trapOracleFixture(t *testing.T, known map[string]string, name, source string, files map[string]string,
@@ -226,7 +275,6 @@ func trapOracleQuery(t *testing.T, known map[string]string, selection trapOracle
 		wantErrors = max(1, len(planTargets))
 	}
 	cliEqual(t, "end.omitted", end["omitted"], 0)
-	cliEqual(t, "end.errors", end["errors"], wantErrors)
 	cliEqual(t, "end.reports", end["reports"], 0)
 
 	for _, format := range []struct {
@@ -237,7 +285,9 @@ func trapOracleQuery(t *testing.T, known map[string]string, selection trapOracle
 		{"text", trapOracleTextRecords(compact, "row"), trapOracleTextRecords(compact, "diag")},
 	} {
 		t.Run(format.name, func(t *testing.T) {
-			trapOracleDiagnostics(t, format.diag, root, planTargets, format.name == "text")
+			cell := strings.TrimPrefix(t.Name(), "TestCLITrapOracle/")
+			trapOracleCheckDiagnostics(t, known, cell, format.diag, root, planTargets, format.name == "text",
+				end["errors"], wantErrors)
 			if selection.reason == "" {
 				if len(format.rows) != 0 {
 					t.Fatalf("want no rows, got %v", format.rows)
@@ -259,17 +309,54 @@ func trapOracleQuery(t *testing.T, known map[string]string, selection trapOracle
 			id := trapOracleReason(t, "id", row["id"])
 			span := trapOracleReason(t, "span", row["span"])
 			if id != selection.reason || span != selection.reason {
-				cell := strings.TrimPrefix(t.Name(), "TestCLITrapOracle/")
 				mismatch := fmt.Sprintf("want id=%s span=%s, got id=%s span=%s", selection.reason, selection.reason, id, span)
-				if known[cell] != mismatch {
-					t.Errorf("unlisted mismatch: %s %s", cell, mismatch)
-					return
-				}
-				delete(known, cell)
-				t.Logf("known mismatch: %s %s", cell, mismatch)
+				trapOracleMismatch(t, known, cell, mismatch)
 			}
 		})
 	}
+}
+
+// D6: check the root independently and record any surplus diagnostics
+// separately from the unavailable reason for the same cell.
+func trapOracleCheckDiagnostics(t *testing.T, known map[string]string, cell string, diagnostics []map[string]json.RawMessage,
+	root trapOracleRoot, targets []string, text bool, errors json.RawMessage, wantErrors int) {
+	t.Helper()
+	wantRecords := wantErrors
+	targetKey := "target"
+	if text {
+		wantRecords = min(1, wantErrors)
+		targetKey = "targets"
+	}
+	if len(diagnostics) <= wantRecords {
+		cliEqual(t, "end.errors", errors, wantErrors)
+		trapOracleDiagnostics(t, diagnostics, root, targets, text)
+		return
+	}
+	trapOracleDiagnostics(t, diagnostics[:wantRecords], root, targets, text)
+	var extra []map[string]json.RawMessage
+	for _, diagnostic := range diagnostics[wantRecords:] {
+		extra = append(extra, map[string]json.RawMessage{
+			"code": diagnostic["code"], "severity": diagnostic["sev"],
+			"span": diagnostic["span"], "target": diagnostic[targetKey],
+		})
+	}
+	raw, err := json.Marshal(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatch := fmt.Sprintf("want errors=%d records=%d, got errors=%s records=%d, extra=%s",
+		wantErrors, wantRecords, errors, len(diagnostics), raw)
+	trapOracleMismatch(t, known, cell+"/diagnostics", mismatch)
+}
+
+func trapOracleMismatch(t *testing.T, known map[string]string, cell, mismatch string) {
+	t.Helper()
+	if known[cell] != mismatch {
+		t.Errorf("unlisted mismatch: %s %s", cell, mismatch)
+		return
+	}
+	delete(known, cell)
+	t.Logf("known mismatch: %s %s", cell, mismatch)
 }
 
 // D2, D3, D6, D7, V16: one occurrence per checked target for these global
