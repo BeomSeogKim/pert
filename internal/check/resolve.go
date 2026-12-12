@@ -17,6 +17,9 @@ import (
 func Resolve(prog *Program) []diag.Occurrence {
 	prog.Info.Uses = make(map[*syntax.Ident]Object)
 	prog.Info.failedImportUses = make(map[source.Span][]source.Span)
+	prog.Info.failedImports = make(map[*syntax.Path]*Import)
+	prog.Info.failedSignatures = make(map[*syntax.FnDecl]*Import)
+	prog.Info.namedPremiseUses = make(map[source.Span][]namedPremiseUse)
 	r := resolver{
 		info:     prog.Info,
 		modules:  make(map[string]*Module),
@@ -47,6 +50,8 @@ type resolver struct {
 	variants    map[*types.Variant]*VariantObj
 	mod         *Module
 	function    *syntax.FnDecl
+	signing     *syntax.FnDecl
+	valueGuards []func(*Info) bool
 	named       []Object
 	diagnostics []diag.Occurrence
 }
@@ -154,10 +159,13 @@ func (r *resolver) path(scope *Scope, path *syntax.Path) {
 		imp.Used = true
 		if imp.Target != nil {
 			r.member(imp.Target, segs[1:])
-		} else if r.function != nil {
+		} else {
 			// D6: record the failed premise at its use without another diagnostic.
-			fn := r.function.Sp
-			r.info.failedImportUses[fn] = append(r.info.failedImportUses[fn], path.Sp)
+			r.info.failedImports[path] = imp
+			if r.function != nil {
+				fn := r.function.Sp
+				r.info.failedImportUses[fn] = append(r.info.failedImportUses[fn], path.Sp)
+			}
 		}
 		return
 	}

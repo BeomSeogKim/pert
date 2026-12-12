@@ -1,20 +1,2 @@
 # Exact WP0 deltas at 5aab614: cell, expected reasons, observed reasons.
 # Both fields must match the recorded delta. A stale entry fails the oracle.
-constant/broken/linux_checked/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant/broken/linux_checked/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant/broken/ordinary/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant/broken/ordinary/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant_chain/broken/linux_checked/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant_chain/broken/linux_checked/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant_chain/broken/ordinary/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-constant_chain/broken/ordinary/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/g30_checked/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/g30_checked/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/linux_checked/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/linux_checked/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/ordinary/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-named_return/broken/ordinary/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r26_delta/named_return/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r26_delta/named_return/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r26_delta/required_constant/selected/json want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable
-r26_delta/required_constant/selected/text want id=stage_not_reached span=stage_not_reached, got id=not_observable span=not_observable

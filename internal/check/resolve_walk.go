@@ -1,12 +1,18 @@
 package check
 
-import "pert/internal/syntax"
+import (
+	"slices"
+
+	"pert/internal/syntax"
+)
 
 // S24: declaration traversal starts with the complete module scope.
 func (r *resolver) decl(decl syntax.Decl, scope *Scope) {
 	switch d := decl.(type) {
 	case *syntax.FnDecl:
+		r.signing = d
 		params := r.signature(d.Params, d.Result, scope, true)
+		r.signing = nil
 		r.block(d.Body, params)
 	case *syntax.ExternDecl:
 		r.signature(d.Params, d.Result, scope, false)
@@ -44,6 +50,10 @@ func (r *resolver) typ(t syntax.Type, scope *Scope) {
 	switch t := t.(type) {
 	case *syntax.NamedType:
 		r.path(scope, t.Path)
+		if root := r.info.failedImports[t.Path]; root != nil && r.signing != nil {
+			// D6, D27: a missing type binding blocks the signature itself.
+			r.info.failedSignatures[r.signing] = root
+		}
 		for _, arg := range t.Args {
 			r.typ(arg, scope)
 		}
@@ -52,7 +62,10 @@ func (r *resolver) typ(t syntax.Type, scope *Scope) {
 		origin = t.From
 	case *syntax.ArrayType:
 		r.typ(t.Elem, scope)
+		signing := r.signing
+		r.signing = nil
 		r.expr(t.Len, scope)
+		r.signing = signing
 		origin = t.From
 	case *syntax.FnType:
 		params := NewScope(scope)
@@ -93,11 +106,11 @@ func (r *resolver) stmt(stmt syntax.Stmt, scope *Scope) {
 		r.expr(s.Value, scope)
 	case *syntax.IfStmt:
 		r.expr(s.Cond, scope)
-		r.block(s.Then, scope)
-		r.stmt(s.Else, scope)
+		r.boolValueArm(s.Cond, true, func() { r.block(s.Then, scope) })
+		r.boolValueArm(s.Cond, false, func() { r.stmt(s.Else, scope) })
 	case *syntax.WhileStmt:
 		r.expr(s.Cond, scope)
-		r.block(s.Body, scope)
+		r.boolValueArm(s.Cond, true, func() { r.block(s.Body, scope) })
 	case *syntax.ForStmt:
 		r.expr(s.Iter, scope)
 		r.expr(s.End, scope)
@@ -106,8 +119,11 @@ func (r *resolver) stmt(stmt syntax.Stmt, scope *Scope) {
 		r.block(s.Body, body)
 	case *syntax.MatchStmt:
 		r.expr(s.Subject, scope)
-		for _, arm := range s.Arms {
-			r.block(arm.Body, r.armScope(arm.Pats, scope))
+		pats := func(i int) []syntax.Pattern { return s.Arms[i].Pats }
+		for i, arm := range s.Arms {
+			armScope := r.armScope(arm.Pats, scope)
+			r.valueArm(func(info *Info) bool { return ArmUnselected(info, s.Subject, i, pats) },
+				func() { r.block(arm.Body, armScope) })
 		}
 	case *syntax.SplitStmt:
 		r.expr(s.Place, scope)
@@ -173,9 +189,15 @@ func (r *resolver) expr(expr syntax.Expr, scope *Scope) {
 	switch e := expr.(type) {
 	case *syntax.PathExpr:
 		r.path(scope, e.Path)
+		r.namedPremise(e.Path)
 	case *syntax.BinaryExpr:
 		r.expr(e.X, scope)
-		r.expr(e.Y, scope)
+		switch e.Op {
+		case "&&", "||":
+			r.boolValueArm(e.X, e.Op == "&&", func() { r.expr(e.Y, scope) })
+		default:
+			r.expr(e.Y, scope)
+		}
 	case *syntax.UnaryExpr:
 		r.expr(e.X, scope)
 	case *syntax.CallExpr:
@@ -210,14 +232,53 @@ func (r *resolver) expr(expr syntax.Expr, scope *Scope) {
 		r.expr(e.Place, scope)
 	case *syntax.IfExpr:
 		r.expr(e.Cond, scope)
-		r.expr(e.Then, scope)
-		r.expr(e.Else, scope)
+		r.boolValueArm(e.Cond, true, func() { r.expr(e.Then, scope) })
+		r.boolValueArm(e.Cond, false, func() { r.expr(e.Else, scope) })
 	case *syntax.MatchExpr:
 		r.expr(e.Subject, scope)
-		for _, arm := range e.Arms {
-			r.expr(arm.Value, r.armScope(arm.Pats, scope))
+		pats := func(i int) []syntax.Pattern { return e.Arms[i].Pats }
+		for i, arm := range e.Arms {
+			armScope := r.armScope(arm.Pats, scope)
+			r.valueArm(func(info *Info) bool { return ArmUnselected(info, e.Subject, i, pats) },
+				func() { r.expr(arm.Value, armScope) })
 		}
 	case *syntax.ArmReturn:
 		r.expr(e.Value, scope)
 	}
+}
+
+// D27, C38: a named function use needs its signature independently of
+// its body. A constant value has the additional I2/G30 boundary.
+func (r *resolver) namedPremise(path *syntax.Path) {
+	if r.function == nil {
+		return
+	}
+	use := namedPremiseUse{span: path.Sp, object: r.info.Uses[path.Segs[len(path.Segs)-1]]}
+	switch use.object.(type) {
+	case *Func:
+	case *Const:
+		use.valueGuards = slices.Clone(r.valueGuards)
+	default:
+		return
+	}
+	fn := r.function.Sp
+	r.info.namedPremiseUses[fn] = append(r.info.namedPremiseUses[fn], use)
+}
+
+// I2, G30: keep selection predicates until Bodies has checked the condition.
+func (r *resolver) valueArm(unselected func(*Info) bool, visit func()) {
+	if r.function == nil {
+		visit()
+		return
+	}
+	r.valueGuards = append(r.valueGuards, unselected)
+	visit()
+	r.valueGuards = r.valueGuards[:len(r.valueGuards)-1]
+}
+
+func (r *resolver) boolValueArm(cond syntax.Expr, selected bool, visit func()) {
+	r.valueArm(func(info *Info) bool {
+		value, known := knownBool(info, cond)
+		return known && value != selected
+	}, visit)
 }

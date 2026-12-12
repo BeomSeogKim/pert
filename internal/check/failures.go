@@ -32,12 +32,43 @@ func (prog *Program) declFailed(target string, decl syntax.Decl) bool {
 	return all || own
 }
 
-// FunctionUsesFailedImport reports a D6 failed name premise used by the
-// selected function on target (D27, G10). The root error is at the import.
-func (prog *Program) FunctionUsesFailedImport(target string, function source.Span) bool {
+type namedPremiseUse struct {
+	span        source.Span
+	object      Object
+	valueGuards []func(*Info) bool
+}
+
+// FunctionHasBlockedPremise reports a D6 import failure blocking a premise
+// needed by the selected function on target (D27, G10).
+func (prog *Program) FunctionHasBlockedPremise(target string, function source.Span) bool {
+	excluded := prog.excludedArms[target].spans
 	for _, use := range prog.Info.failedImportUses[function] {
-		if !insideArm(diag.FromSource(use), prog.excludedArms[target].spans) {
+		if !insideArm(diag.FromSource(use), excluded) {
 			return true
+		}
+	}
+	checked := make(map[*Const]bool)
+	for _, use := range prog.Info.namedPremiseUses[function] {
+		if insideArm(diag.FromSource(use.span), excluded) {
+			continue
+		}
+		switch object := use.object.(type) {
+		case *Func:
+			if prog.Info.failedSignatures[object.Fn] != nil {
+				return true
+			}
+		case *Const:
+			// G30: leave the value-only question for unselected code open.
+			unselected := slices.ContainsFunc(use.valueGuards, func(skip func(*Info) bool) bool {
+				return skip(prog.Info)
+			})
+			if unselected || checked[object] {
+				continue
+			}
+			checked[object] = true
+			if prog.requiredConstImportFailure(target, object) != nil {
+				return true
+			}
 		}
 	}
 	return false

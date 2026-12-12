@@ -370,7 +370,7 @@ func (q *queryRun) trapWitness(findings []diag.Occurrence) (string, []queryRow, 
 		return "absent", []queryRow{}, true, findings
 	}
 	if q.set.Incomplete[facts.EdgeKey{Edge: "calls", Owner: id}] ||
-		q.program().FunctionUsesFailedImport(q.target, selected.Span) {
+		q.program().FunctionHasBlockedPremise(q.target, selected.Span) {
 		return q.unavailable("stage_not_reached", findings)
 	}
 	return q.unavailable("not_observable", findings)

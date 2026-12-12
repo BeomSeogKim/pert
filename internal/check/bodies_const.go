@@ -1083,6 +1083,21 @@ func (c *bodyChecker) lengthBits(e *syntax.BinaryExpr, x, y lengthValue) (length
 	return c.lengthRange(e, n, x.typ, false)
 }
 
+// requiredConstImportFailure finds the D6 root of a failed required value
+// (D27, T29, I19). The evaluator follows only reached dependencies (I2).
+func (prog *Program) requiredConstImportFailure(target string, k *Const) *Import {
+	d := prog.TargetDescriptor(target)
+	c := &bodyChecker{typeChecker: newTypeChecker(prog), ptrBits: d.PointerBits, target: d}
+	c.mod = k.Module
+	_, fail := c.evalLength(k.Decl.Value, k.Type, map[*Const]bool{k: true})
+	if fail != nil {
+		if path, ok := fail.expr.(*syntax.PathExpr); ok {
+			return prog.Info.failedImports[path.Path]
+		}
+	}
+	return nil
+}
+
 // TargetConstValue evaluates k for the declared target d, with its pinned
 // constants and layout (G8, I19), for a constant whose value Bodies could
 // not establish target-neutrally. It returns nil when evaluation fails or
