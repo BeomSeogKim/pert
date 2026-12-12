@@ -23,9 +23,24 @@ func VerifyTarget(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string) (Tar
 }
 
 // VerifyTargetWithDependencies verifies the pins and decodes the signatures
-// for the one target in p (G13, J17, J19). Check the parsed lock against the
-// full root plan first using CheckLockWithDependencies. The plans' Bindings
-// contain the package-relative paths returned by plan.Parse.
+// for one target (G13, J17, J19). Start with a clean parsed full root plan and
+// lock and a complete resolved graph. The lexical route uses
+// CheckLockWithDependencies on the full root plan, parsed lock and complete
+// dependency set, with the same written path in each lock row and dependency.
+//
+// The identity-aware route uses plan.ParseLockForOperation and a clean, closed,
+// unambiguous graph from plan.ResolveGraphEvidence in plan.GraphPins mode (J4).
+// Require successful plan.CheckLockInventory for the selected toolchain and
+// compiler key, every root target, all non-root packages and all logical
+// bindings (J16, J18, J46), and successful plan.CheckDependencyLockPaths for
+// every required row's directory identity (J45). Use the canonical RootDir as
+// dir and the same graph's complete PinPackages view to build deps. Key deps by
+// non-root package name and use each validated plan and proved root-relative
+// route. Any graph or route gap prevents the call.
+//
+// After either route succeeds, pass the requested single-target root view as
+// p and the selected installed toolchain as tc. All plans retain the
+// package-relative binding paths returned by plan.Parse.
 func VerifyTargetWithDependencies(p *plan.Plan, lock *plan.Lock, tc *Toolchain, dir string, deps map[string]ResolvedDependency) (TargetInputs, []diag.Occurrence) {
 	root := *p
 	root.Bindings = logicalBindingPaths(p)
