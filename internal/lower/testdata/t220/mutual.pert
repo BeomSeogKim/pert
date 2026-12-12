@@ -1,0 +1,1 @@
+struct S{a:T}struct T{b:S}fn f(s:S){}

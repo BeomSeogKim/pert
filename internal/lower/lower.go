@@ -355,22 +355,34 @@ func lentRead(f *types.Func, i int) bool {
 }
 
 func holdsArray(t types.Type) bool {
+	return holdsArrayIn(t, make(map[*types.TypeName]bool))
+}
+
+// holdsArrayIn skips a named type already on the walk: a by-value
+// recursion cycle has no layout (T32), and storage on the cycle is found
+// from its first visit, so the walk terminates and keeps its answer.
+func holdsArrayIn(t types.Type, active map[*types.TypeName]bool) bool {
 	switch t := t.(type) {
 	case *types.Array:
 		return true
 	case *types.Option:
-		return holdsArray(t.Elem) // T152: a payload bound at its place
+		return holdsArrayIn(t.Elem, active) // T152: a payload bound at its place
 	case *types.Result:
-		return holdsArray(t.Ok) || holdsArray(t.Err)
+		return holdsArrayIn(t.Ok, active) || holdsArrayIn(t.Err, active)
 	case *types.Named:
+		if active[t.Obj] {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
 		for _, f := range t.Obj.Fields {
-			if holdsArray(f.Type) {
+			if holdsArrayIn(f.Type, active) {
 				return true
 			}
 		}
 		for _, v := range t.Obj.Variants {
 			for _, p := range v.Payloads {
-				if holdsArray(p) {
+				if holdsArrayIn(p, active) {
 					return true
 				}
 			}

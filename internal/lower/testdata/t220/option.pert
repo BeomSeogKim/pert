@@ -1,0 +1,1 @@
+struct S{o:Option<S>}fn f(s:S){}

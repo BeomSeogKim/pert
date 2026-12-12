@@ -1,0 +1,1 @@
+struct S{cells:S}fn f(){let x:Option<S>=None;}

@@ -1,0 +1,1 @@
+struct S{cells:[S;2]}fn f(s:S){}

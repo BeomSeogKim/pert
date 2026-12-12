@@ -225,22 +225,34 @@ func LargeArray(t types.Type) bool {
 }
 
 func holdsArrayType(t types.Type) bool {
+	return holdsArrayIn(t, make(map[*types.TypeName]bool))
+}
+
+// holdsArrayIn skips a named type already on the walk: a by-value
+// recursion cycle has no layout (T32), and storage on the cycle is found
+// from its first visit, so the walk terminates and keeps its answer.
+func holdsArrayIn(t types.Type, active map[*types.TypeName]bool) bool {
 	switch t := t.(type) {
 	case *types.Array:
 		return true
 	case *types.Option:
-		return holdsArrayType(t.Elem)
+		return holdsArrayIn(t.Elem, active)
 	case *types.Result:
-		return holdsArrayType(t.Ok) || holdsArrayType(t.Err)
+		return holdsArrayIn(t.Ok, active) || holdsArrayIn(t.Err, active)
 	case *types.Named:
+		if active[t.Obj] {
+			return false
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
 		for _, f := range t.Obj.Fields {
-			if holdsArrayType(f.Type) {
+			if holdsArrayIn(f.Type, active) {
 				return true
 			}
 		}
 		for _, v := range t.Obj.Variants {
 			for _, p := range v.Payloads {
-				if holdsArrayType(p) {
+				if holdsArrayIn(p, active) {
 					return true
 				}
 			}
@@ -252,23 +264,37 @@ func holdsArrayType(t types.Type) bool {
 // scalarElements counts a type's scalar leaves, saturating above
 // LargeElements.
 func scalarElements(t types.Type) uint64 {
+	return scalarElementsIn(t, make(map[*types.TypeName]bool))
+}
+
+// scalarElementsIn counts nothing for a named type already on the walk: a
+// by-value recursion cycle has no finite layout (T32), and counting none
+// keeps the reported cycles on the by-value path, where emission reports
+// the layout. Only the path is tracked, so a type shared by several
+// fields counts once per field.
+func scalarElementsIn(t types.Type, active map[*types.TypeName]bool) uint64 {
 	const limit = LargeElements + 1
 	switch t := t.(type) {
 	case *types.Array:
-		n := scalarElements(t.Elem)
+		n := scalarElementsIn(t.Elem, active)
 		if n != 0 && t.Len > limit/n {
 			return limit
 		}
 		return n * t.Len
 	case *types.Option:
-		return min(limit, 1+scalarElements(t.Elem))
+		return min(limit, 1+scalarElementsIn(t.Elem, active))
 	case *types.Result:
-		return min(limit, 1+scalarElements(t.Ok)+scalarElements(t.Err))
+		return min(limit, 1+scalarElementsIn(t.Ok, active)+scalarElementsIn(t.Err, active))
 	case *types.Named:
+		if active[t.Obj] {
+			return 0
+		}
+		active[t.Obj] = true
+		defer delete(active, t.Obj)
 		if t.Obj.Kind == types.StructType {
 			var n uint64
 			for _, f := range t.Obj.Fields {
-				n += scalarElements(f.Type)
+				n += scalarElementsIn(f.Type, active)
 				if n >= limit {
 					return limit
 				}
@@ -278,7 +304,7 @@ func scalarElements(t types.Type) uint64 {
 		n := uint64(1)
 		for _, v := range t.Obj.Variants {
 			for _, p := range v.Payloads {
-				n += scalarElements(p)
+				n += scalarElementsIn(p, active)
 				if n >= limit {
 					return limit
 				}
