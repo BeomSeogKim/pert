@@ -25,7 +25,132 @@ type ResolvedPackage struct {
 // On success it returns the root followed by dependencies in package-name
 // order. On failure it returns no packages, a V4 outcome and diagnostics.
 func ResolveGraph(root *Plan, dir string) ([]ResolvedPackage, string, []diag.Occurrence) {
-	g := graphResolver{root: root, byName: make(map[string]*graphNode)}
+	g := resolveGraph(root, dir, GraphPins, true)
+	if g.Outcome != "" {
+		return nil, g.Outcome, g.Diagnostics
+	}
+	return g.packages(), "", nil
+}
+
+// GraphMode selects the acquisition diagnostics for declared graph inputs.
+type GraphMode uint8
+
+const (
+	GraphPins     GraphMode = iota // J45 verification or creation inputs
+	GraphOrdinary                  // J40 non-pinned inputs
+)
+
+// GraphEdge identifies a declared dependency edge.
+type GraphEdge struct{ From, Name, Path string }
+
+// GraphConflict records the two directory observations behind a J4 conflict.
+type GraphConflict struct {
+	Edge      GraphEdge
+	PriorName string
+	Prior     fs.FileInfo
+	Found     fs.FileInfo
+}
+
+// GraphEvidence separates declarations and directory observations from complete
+// resolution. Unresolved contains reachable acquisition failures that can
+// still supply declarations. Diagnostics retains findings even for closed edges.
+type GraphEvidence struct {
+	RootDir     string
+	Outcome     string
+	Diagnostics []diag.Occurrence
+	Unresolved  []GraphEdge
+	Conflicts   []GraphConflict
+
+	root        *Plan
+	byName      map[string]*graphNode
+	established map[string]*graphNode
+	open        bool
+}
+
+// ResolveGraphEvidence resolves a successfully parsed root plan. RootDir is
+// the canonical root directory when acquired. The evidence is a read-only
+// observation of this traversal, including on failure.
+func ResolveGraphEvidence(root *Plan, dir string, mode GraphMode) GraphEvidence {
+	g := resolveGraph(root, dir, mode, false)
+	return g.GraphEvidence
+}
+
+// Declaration returns the validated root or a matching plan observed by the
+// walk. It can return a plan whose J4 identity was not established.
+func (g GraphEvidence) Declaration(name string) *Plan {
+	if g.root != nil && name == g.root.Package {
+		return g.root
+	}
+	if node := g.byName[name]; node != nil {
+		return node.Plan
+	}
+	return nil
+}
+
+// Identity returns the directory identity for an unambiguous reachable J4
+// package. A conflicting route cannot supply identity for a lock comparison.
+func (g GraphEvidence) Identity(name string) fs.FileInfo {
+	if node := g.established[name]; node != nil {
+		return node.info
+	}
+	return nil
+}
+
+// PinPackages returns the complete graph in legacy package order with proved
+// graph routes for reopening pin inputs, independent of any lock row.
+func (g GraphEvidence) PinPackages() (packages []ResolvedPackage, gaps []string) {
+	return g.routedPackages(false)
+}
+
+// WriterPackages returns the complete graph with the J36 writer spelling for
+// each dependency. Both routed views return nil packages on any graph failure
+// or if any required route is unproved. For a successful graph with unproved
+// routes, gaps lists the affected package names.
+func (g GraphEvidence) WriterPackages() (packages []ResolvedPackage, gaps []string) {
+	return g.routedPackages(true)
+}
+
+func (g GraphEvidence) routedPackages(writer bool) ([]ResolvedPackage, []string) {
+	if g.Outcome != "" || g.RootDir == "" || g.open {
+		return nil, nil
+	}
+	packages := g.packages()
+	var gaps []string
+	for i := 1; i < len(packages); i++ {
+		pkg := &packages[i]
+		node := g.byName[pkg.Plan.Package]
+		route := node.pinPath
+		if writer {
+			route = node.writerPath
+		}
+		if route == "" {
+			gaps = append(gaps, pkg.Plan.Package)
+			continue
+		}
+		pkg.RelativePath = route
+		pkg.Dir = filepath.Join(g.RootDir, filepath.FromSlash(route))
+	}
+	if len(gaps) != 0 {
+		return nil, gaps
+	}
+	return packages, nil
+}
+
+func (g GraphEvidence) packages() []ResolvedPackage {
+	packages := []ResolvedPackage{g.byName[g.root.Package].ResolvedPackage}
+	for _, name := range sortedKeys(g.byName) {
+		if name != g.root.Package {
+			packages = append(packages, g.byName[name].ResolvedPackage)
+		}
+	}
+	return packages
+}
+
+func resolveGraph(root *Plan, dir string, mode GraphMode, legacy bool) *graphResolver {
+	g := &graphResolver{
+		GraphEvidence: GraphEvidence{root: root, byName: make(map[string]*graphNode)},
+		mode:          mode, legacy: legacy,
+	}
 	absolute, err := filepath.Abs(dir)
 	if err == nil {
 		absolute, err = filepath.EvalSymlinks(absolute)
@@ -37,25 +162,23 @@ func ResolveGraph(root *Plan, dir string) ([]ResolvedPackage, string, []diag.Occ
 	}
 	if err != nil {
 		g.report("PLAN.0022", "missing_prerequisite", "Cannot resolve the root package directory.")
-		return nil, "missing_prerequisite", g.diagnostics
+		for _, name := range sortedKeys(root.Dependencies) {
+			g.Unresolved = append(g.Unresolved, GraphEdge{root.Package, name, root.Dependencies[name].Path})
+		}
+		g.open = len(g.Unresolved) != 0
+		return g
 	}
 
-	g.walk(ResolvedPackage{Plan: root, Dir: absolute, RelativePath: "."}, info, graphPath{base: absolute, name: "."})
-	packages := []ResolvedPackage{g.byName[root.Package].ResolvedPackage}
-	for _, name := range sortedKeys(g.byName) {
-		if name != root.Package {
-			packages = append(packages, g.byName[name].ResolvedPackage)
-		}
+	g.RootDir = absolute
+	g.walk(&graphNode{
+		ResolvedPackage: ResolvedPackage{Plan: root, Dir: absolute, RelativePath: "."},
+		info:            info,
+	}, graphPath{base: absolute, name: "."})
+	g.checkOverlaps(g.packages())
+	if !legacy {
+		g.establishSuppliers()
 	}
-	g.checkOverlaps(packages)
-	// V4: a malformed plan wins over an unavailable pin input.
-	if g.invalid {
-		return nil, "invalid_invocation", g.diagnostics
-	}
-	if len(g.diagnostics) != 0 {
-		return nil, "missing_prerequisite", g.diagnostics
-	}
-	return packages, "", nil
+	return g
 }
 
 // J44: the caller's root may use an alias on a case-insensitive filesystem.
@@ -115,84 +238,199 @@ func (p graphPath) dependency(written string) graphPath {
 
 type graphNode struct {
 	ResolvedPackage
-	info   fs.FileInfo
-	active bool
+	info                fs.FileInfo
+	active              bool
+	disputed            bool
+	children            []string
+	pinPath, writerPath string
 }
 
 type graphResolver struct {
-	root        *Plan
-	byName      map[string]*graphNode
-	invalid     bool
-	diagnostics []diag.Occurrence
+	GraphEvidence
+	mode    GraphMode
+	legacy  bool
+	pending []GraphEdge
 }
 
-func (g *graphResolver) walk(pkg ResolvedPackage, info fs.FileInfo, loc graphPath) {
-	node := &graphNode{ResolvedPackage: pkg, info: info, active: true}
-	g.byName[pkg.Plan.Package] = node
-	for _, name := range sortedKeys(pkg.Plan.Dependencies) {
-		g.resolveDependency(name, loc.dependency(pkg.Plan.Dependencies[name].Path))
+func (g *graphResolver) walk(node *graphNode, loc graphPath) {
+	node.active = true
+	g.byName[node.Plan.Package] = node
+	for _, name := range sortedKeys(node.Plan.Dependencies) {
+		written := node.Plan.Dependencies[name].Path
+		edge := GraphEdge{node.Plan.Package, name, written}
+		if g.resolveDependency(edge, loc.dependency(written)) {
+			node.children = append(node.children, name)
+		}
 	}
 	node.active = false
 }
 
-// J4, G7, J45
-func (g *graphResolver) resolveDependency(name string, loc graphPath) {
+// J16: a second route to an established name supplies no additional legal
+// declarations. Keep the failed edge's diagnostic and visit the established
+// plan's own edges independently. A disputed name cannot establish a chain
+// of suppliers until another unambiguous chain reaches them.
+func (g *graphResolver) establishSuppliers() {
+	g.established = make(map[string]*graphNode)
+	var visit func(string)
+	visit = func(name string) {
+		if _, seen := g.established[name]; seen {
+			return
+		}
+		node := g.byName[name]
+		if node.disputed && name != g.root.Package {
+			g.open = true
+			return
+		}
+		g.established[name] = node
+		for _, child := range node.children {
+			visit(child)
+		}
+	}
+	visit(g.root.Package)
+	for _, edge := range g.pending {
+		if g.established[edge.From] != nil && g.established[edge.Name] == nil {
+			g.Unresolved = append(g.Unresolved, edge)
+		}
+	}
+	g.open = g.open || len(g.Unresolved) != 0
+}
+
+// J4, G7, J40, J45
+func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
+	name := edge.Name
 	inputs := inputfs.Dir(loc.base)
 	info, err := directoryInfo(inputs, loc.name)
 	if err != nil {
-		g.missingPin(err, name, "package directory")
-		return
+		g.unread(edge, err, "package directory")
+		return false
 	}
+	dir := filepath.Join(loc.base, filepath.FromSlash(loc.name))
 	if prior := g.byName[name]; prior != nil {
 		switch {
 		case !os.SameFile(prior.info, info):
+			prior.disputed = true
+			g.Conflicts = append(g.Conflicts, GraphConflict{edge, name, prior.info, info})
 			g.report("PLAN.0009", "invalid_invocation", "Package "+quote(name)+" names more than one directory (J4).")
+			return false
 		case prior.active:
 			g.report("PLAN.0010", "invalid_invocation", "A dependency cycle returns to package "+quote(name)+" (J4).")
+			return false
 		}
-		return
+		g.recordRoutes(prior, loc, dir)
+		return true
 	}
 	for other, prior := range g.byName {
 		if os.SameFile(prior.info, info) {
+			g.Conflicts = append(g.Conflicts, GraphConflict{edge, other, prior.info, info})
 			g.nameMismatch(name, other)
-			return
+			return false
 		}
 	}
 
 	const planFile = "build.plan.json"
 	data, err := inputs.ReadFile(path.Join(loc.name, planFile))
 	if err != nil {
-		g.missingPin(err, name, planFile)
-		return
+		g.unread(edge, err, planFile)
+		return false
 	}
 	p, ds := parsePlan(&source.File{Path: name + "/" + planFile, Bytes: data}, true)
 	if len(ds) != 0 {
-		g.invalid = true
-		g.diagnostics = append(g.diagnostics, ds...)
-		return
+		g.Outcome = "invalid_invocation"
+		g.Diagnostics = append(g.Diagnostics, ds...)
+		return false
 	}
 	if p.Package != name {
 		g.nameMismatch(name, p.Package)
-		return
+		return false
 	}
 
-	dir := filepath.Join(loc.base, filepath.FromSlash(loc.name))
-	relative, err := filepath.Rel(g.byName[g.root.Package].Dir, dir)
+	node := &graphNode{ResolvedPackage: ResolvedPackage{Plan: p, Dir: dir}, info: info}
+	if g.legacy {
+		relative := relativePackagePath(g.RootDir, dir)
+		if relative == "" {
+			g.report("PLAN.0008", "invalid_invocation", "Cannot express the directory of "+quote(name)+" relative to the root (J3).")
+			return false
+		}
+		node.RelativePath = relative
+	}
+	g.recordRoutes(node, loc, dir)
+	if _, err := directoryInfo(inputs, path.Join(loc.name, p.SourceRoot)); err != nil {
+		g.missingInput(err, name, "source root "+quote(p.SourceRoot))
+	}
+	g.checkTargets(p)
+	g.walk(node, loc)
+	return true
+}
+
+// J3, J16: preserve the legacy relative spelling, including reentry by
+// basename for a bare ancestor.
+func relativePackagePath(root, dir string) string {
+	relative, err := filepath.Rel(root, dir)
 	relative = filepath.ToSlash(relative)
-	// J3, J16: a dep-path needs a named component after its "../" prefix.
-	// For an ancestor, step up once more and reenter by its exact name.
 	if path.Base(relative) == ".." {
 		relative += "/../" + filepath.Base(dir)
 	}
 	if err != nil || !isDepPath(relative) {
-		g.report("PLAN.0008", "invalid_invocation", "Cannot express the directory of "+quote(name)+" relative to the root (J3).")
+		return ""
+	}
+	return relative
+}
+
+func (g *graphResolver) recordRoutes(node *graphNode, loc graphPath, dir string) {
+	if g.legacy {
 		return
 	}
-	if _, err := directoryInfo(inputs, path.Join(loc.name, p.SourceRoot)); err != nil {
-		g.missingPin(err, name, "source root "+quote(p.SourceRoot))
+	// Preserve the exact suffix of the observed edge for pin reads.
+	climb, err := filepath.Rel(g.RootDir, loc.base)
+	pin := loc.name
+	if climb != "." {
+		pin = filepath.ToSlash(climb) + "/" + pin
 	}
-	g.checkTargets(p)
-	g.walk(ResolvedPackage{Plan: p, Dir: dir, RelativePath: relative}, info, loc)
+	pinProved := err == nil && routeMatches(g.RootDir, pin, node.info)
+	if pinProved && (node.pinPath == "" || pin < node.pinPath) {
+		node.pinPath = pin
+	}
+
+	writer := writerCandidate(g.RootDir, dir)
+	if writer == "" || node.writerPath != "" && node.writerPath <= writer {
+		return
+	}
+	writerProved := pinProved
+	if writer != pin {
+		writerProved = routeMatches(g.RootDir, writer, node.info)
+	}
+	if writerProved {
+		node.writerPath = writer
+	}
+}
+
+// J36: compare exact components, leaving at least one dependency component
+// for the suffix even when the dependency is an ancestor.
+func writerCandidate(root, dir string) string {
+	volume := filepath.VolumeName(root)
+	if volume != filepath.VolumeName(dir) {
+		return ""
+	}
+	components := func(dir string) []string {
+		return strings.FieldsFunc(filepath.ToSlash(dir[len(volume):]), func(r rune) bool { return r == '/' })
+	}
+	rootChain, depChain := components(root), components(dir)
+	if len(depChain) == 0 {
+		return ""
+	}
+	common := 0
+	for common < len(rootChain) && common < len(depChain)-1 && rootChain[common] == depChain[common] {
+		common++
+	}
+	return strings.Repeat("../", len(rootChain)-common) + strings.Join(depChain[common:], "/")
+}
+
+func routeMatches(root, written string, want fs.FileInfo) bool {
+	if !isDepPath(written) {
+		return false
+	}
+	info, err := openDependencyPath(root, written)
+	return err == nil && os.SameFile(info, want)
 }
 
 func (g *graphResolver) nameMismatch(edge, actual string) {
@@ -208,19 +446,44 @@ func directoryInfo(inputs *inputfs.Reader, name string) (fs.FileInfo, error) {
 	return dir.Stat()
 }
 
-func (g *graphResolver) missingPin(err error, name, what string) {
-	code := "PLAN.0020"
+// J45: visit each actual parent, then exact-open the unchecked suffix.
+func openDependencyPath(root, written string) (fs.FileInfo, error) {
+	for strings.HasPrefix(written, "../") {
+		parent := filepath.Dir(root)
+		if parent == root {
+			return nil, fs.ErrNotExist
+		}
+		if _, err := os.Stat(root + string(filepath.Separator) + ".."); err != nil {
+			return nil, err
+		}
+		root, written = parent, written[3:]
+	}
+	return directoryInfo(inputfs.Dir(root), written)
+}
+
+func (g *graphResolver) unread(edge GraphEdge, err error, what string) {
+	if !g.legacy {
+		g.pending = append(g.pending, edge)
+	}
+	g.missingInput(err, edge.Name, what)
+}
+
+func (g *graphResolver) missingInput(err error, name, what string) {
+	code, rule := "PLAN.0020", "J45"
+	if g.mode == GraphOrdinary {
+		code, rule = "PLAN.0022", "J40"
+	}
 	if errors.Is(err, inputfs.ErrPath) {
 		code = "PLAN.0008"
 	}
-	g.report(code, "missing_prerequisite", "Cannot resolve "+what+" for dependency "+quote(name)+" (J45).")
+	g.report(code, "missing_prerequisite", "Cannot resolve "+what+" for dependency "+quote(name)+" ("+rule+").")
 }
 
 func (g *graphResolver) report(code, outcome, msg string) {
-	if outcome == "invalid_invocation" {
-		g.invalid = true
+	if g.Outcome == "" || outcome == "invalid_invocation" {
+		g.Outcome = outcome
 	}
-	g.diagnostics = append(g.diagnostics, diag.Occurrence{
+	g.Diagnostics = append(g.Diagnostics, diag.Occurrence{
 		Code: code, Sev: diag.Error, Span: diag.Unavailable{Reason: outcome}, Msg: msg,
 	})
 }

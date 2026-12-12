@@ -111,6 +111,16 @@ func TestGraphAncestorLockPath(t *testing.T) {
 			if !isDepPath(pkg.RelativePath) || pkg.RelativePath != tc.wantPath {
 				t.Errorf("lock path %q is not the expected dep-path %q", pkg.RelativePath, tc.wantPath)
 			}
+			g := ResolveGraphEvidence(p, root, GraphPins)
+			written, gaps := g.WriterPackages()
+			if len(written) != count || len(gaps) != 0 || written[1].RelativePath != tc.wantPath {
+				t.Errorf("exact ancestor writer packages = %v, gaps %v", written, gaps)
+			}
+			l := evidenceLock(t, lockDep("ancestor", tc.wantPath), "")
+			if outcome, ds := CheckDependencyLockPaths(l, g); outcome != "" || len(ds) != 0 {
+				t.Errorf("ancestor lock verification = %q, %v", outcome, ds)
+			}
+
 			info, err := os.Stat(ancestor)
 			if err != nil {
 				t.Fatal(err)
@@ -321,5 +331,171 @@ func TestGraphInvalidTakesPrecedence(t *testing.T) {
 	_, ds := parse(graphPlan("app", linuxGraphTarget+`,"dependencies":{"dep":{"path":"vendor/../dep"}}`))
 	if got := codes(ds); got != "PLAN.0008" {
 		t.Fatalf("interior .. diagnostics = %q", got)
+	}
+}
+
+func TestGraphEvidenceFrontier(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		t.Run(map[bool]string{true: "unread child", false: "closed"}[open], func(t *testing.T) {
+			root := t.TempDir()
+			graphPackage(t, filepath.Join(root, "relay"), graphPlan("relay", linuxGraphTarget+
+				`,"dependencies":{"dep":{"path":"../available"}}`))
+			fields := linuxGraphTarget + `,"bindings":["dep.bind"]`
+			if open {
+				fields += `,"dependencies":{"child":{"path":"child"}}`
+			}
+			graphPackage(t, filepath.Join(root, "available"), graphPlan("dep", fields))
+			p := graphRoot(t, linuxGraphTarget+
+				`,"dependencies":{"dep":{"path":"unavailable"},"relay":{"path":"relay"}}`)
+
+			g := ResolveGraphEvidence(p, root, GraphPins)
+			wantCodes := "PLAN.0020"
+			if open {
+				wantCodes += " PLAN.0020"
+			}
+			if g.Outcome != "missing_prerequisite" || codes(g.Diagnostics) != wantCodes {
+				t.Fatalf("graph = %q, %v", g.Outcome, g.Diagnostics)
+			}
+			if g.Declaration("dep") == nil || g.Identity("dep") == nil {
+				t.Fatal("independent route did not establish dep")
+			}
+			var want []GraphEdge
+			if open {
+				want = []GraphEdge{{From: "dep", Name: "child", Path: "child"}}
+			}
+			if !reflect.DeepEqual(g.Unresolved, want) {
+				t.Errorf("frontier = %v, want %v", g.Unresolved, want)
+			}
+			l := evidenceLock(t, lockDep("dep", "available")+","+lockDep("relay", "relay")+","+lockDep("unknown", "nowhere"),
+				`"dep/dep.bind":"`+dA+`","unknown/export.bind":"`+dA+`"`)
+			ds := CheckLockInventory(l, g)
+			wantSpans := ""
+			if !open {
+				wantSpans = `"unknown" "unknown/export.bind"`
+			}
+			if got := lockSpans(l, ds); got != wantSpans {
+				t.Errorf("inventory = %v at %q, want %q", ds, got, wantSpans)
+			}
+			if pkgs, _ := g.PinPackages(); pkgs != nil {
+				t.Errorf("partial pin packages = %v", pkgs)
+			}
+			if pkgs, _ := g.WriterPackages(); pkgs != nil {
+				t.Errorf("partial writer packages = %v", pkgs)
+			}
+			legacy, _, _ := ResolveGraph(p, root)
+			if legacy != nil {
+				t.Errorf("legacy partial packages = %v", legacy)
+			}
+		})
+	}
+}
+
+func TestGraphEvidenceConflict(t *testing.T) {
+	root := t.TempDir()
+	graphPackage(t, filepath.Join(root, "dep"), graphPlan("dep", linuxGraphTarget+
+		`,"bindings":["first.bind"],"dependencies":{"private_dep":{"path":"private_dep"}}`))
+	graphPackage(t, filepath.Join(root, "dep/private_dep"), graphPlan("private_dep", linuxGraphTarget))
+	graphPackage(t, filepath.Join(root, "relay"), graphPlan("relay", linuxGraphTarget+
+		`,"dependencies":{"dep":{"path":"other"}}`))
+	graphPackage(t, filepath.Join(root, "relay/other"), graphPlan("dep", linuxGraphTarget+
+		`,"bindings":["other.bind"]`))
+	p := graphRoot(t, linuxGraphTarget+`,"dependencies":{"dep":{"path":"dep"},"relay":{"path":"relay"}}`)
+	g := ResolveGraphEvidence(p, root, GraphPins)
+	if g.Outcome != "invalid_invocation" || codes(g.Diagnostics) != "PLAN.0009" || len(g.Conflicts) != 1 {
+		t.Fatalf("graph = %q, %v, conflicts %v", g.Outcome, g.Diagnostics, g.Conflicts)
+	}
+	conflict := g.Conflicts[0]
+	if conflict.Edge != (GraphEdge{From: "relay", Name: "dep", Path: "other"}) ||
+		conflict.Prior == nil || conflict.Found == nil || os.SameFile(conflict.Prior, conflict.Found) {
+		t.Errorf("conflict lost identities: %+v", conflict)
+	}
+	if g.Declaration("dep") == nil || g.Identity("dep") != nil || g.Identity("private_dep") != nil || g.Identity("relay") == nil {
+		t.Errorf("conflicting or independently established declarations lost")
+	}
+	l := evidenceLock(t, lockDep("dep", "does-not-exist"), `"dep/other.bind":"`+dA+`"`)
+	if ds := CheckLockInventory(l, g); len(ds) != 1 || !strings.Contains(ds[0].Msg, `"relay"`) {
+		t.Errorf("inventory chose a conflict winner or lost relay: %v", ds)
+	}
+	if outcome, ds := CheckDependencyLockPaths(l, g); outcome != "" || len(ds) != 0 {
+		t.Errorf("verification chose a conflict winner: %q, %v", outcome, ds)
+	}
+}
+
+func TestGraphEvidenceInputModes(t *testing.T) {
+	root := t.TempDir()
+	p := graphRoot(t, linuxGraphTarget+`,"dependencies":{"dep":{"path":"dep"}}`)
+	for _, tc := range []struct {
+		name, ordinary, pin string
+	}{
+		{"absent", "PLAN.0022", "PLAN.0020"},
+		{"wrong kind", "PLAN.0008", "PLAN.0008"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "wrong kind" {
+				if err := os.WriteFile(filepath.Join(root, "dep"), nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for mode, want := range map[GraphMode]string{GraphOrdinary: tc.ordinary, GraphPins: tc.pin} {
+				g := ResolveGraphEvidence(p, root, mode)
+				if g.Outcome != "missing_prerequisite" || codes(g.Diagnostics) != want ||
+					!reflect.DeepEqual(g.Unresolved, []GraphEdge{{From: "app", Name: "dep", Path: "dep"}}) {
+					t.Errorf("mode %v = %q, %v, unresolved %v", mode, g.Outcome, g.Diagnostics, g.Unresolved)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphEvidenceReusedRoute(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "app")
+	graphPackage(t, filepath.Join(root, "vendor/dep"), graphPlan("dep", linuxGraphTarget))
+	graphPackage(t, filepath.Join(root, "relay"), graphPlan("relay", linuxGraphTarget+
+		`,"dependencies":{"dep":{"path":"../../app/vendor/dep"}}`))
+	p := graphRoot(t, linuxGraphTarget+`,"dependencies":{"dep":{"path":"vendor/dep"},"relay":{"path":"relay"}}`)
+	g := ResolveGraphEvidence(p, root, GraphPins)
+	if g.Outcome != "" || len(g.Diagnostics) != 0 {
+		t.Fatal(g.Diagnostics)
+	}
+	pin, gaps := g.PinPackages()
+	if len(pin) != 3 || len(gaps) != 0 || pin[1].Plan.Package != "dep" || pin[1].RelativePath != "../app/vendor/dep" {
+		t.Errorf("reused pin route = %v, gaps %v", pin, gaps)
+	}
+	written, gaps := g.WriterPackages()
+	if len(written) != 3 || len(gaps) != 0 || written[1].Plan.Package != "dep" || written[1].RelativePath != "vendor/dep" {
+		t.Errorf("writer route = %v, gaps %v", written, gaps)
+	}
+}
+
+func TestGraphEvidenceUnprovedRoute(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"dep", "other"} {
+		graphPackage(t, filepath.Join(root, name), graphPlan("dep", linuxGraphTarget))
+	}
+	p := graphRoot(t, linuxGraphTarget+`,"dependencies":{"dep":{"path":"dep"}}`)
+	g := ResolveGraphEvidence(p, root, GraphPins)
+	if g.Outcome != "" || g.Identity("dep") == nil {
+		t.Fatalf("graph = %q, %v", g.Outcome, g.Diagnostics)
+	}
+	// Simulate a route whose directory changed between observing the plan
+	// and proving the root-relative path. It still has a legal spelling.
+	node := g.byName["dep"]
+	node.pinPath, node.writerPath = "", ""
+	r := graphResolver{GraphEvidence: g}
+	r.recordRoutes(node, graphPath{base: g.RootDir, name: "other"}, filepath.Join(g.RootDir, "other"))
+
+	for _, view := range []struct {
+		name     string
+		packages func() ([]ResolvedPackage, []string)
+	}{
+		{"pin", g.PinPackages},
+		{"writer", g.WriterPackages},
+	} {
+		if packages, gaps := view.packages(); packages != nil || !reflect.DeepEqual(gaps, []string{"dep"}) {
+			t.Errorf("%s view used an unproved route: %v, gaps %v", view.name, packages, gaps)
+		}
+	}
+	if g.Declaration("dep") == nil || g.Identity("dep") == nil {
+		t.Fatal("failed route proof discarded the matched plan or identity")
 	}
 }
