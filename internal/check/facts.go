@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -244,41 +245,94 @@ func (b *factBuilder) importSite(d *syntax.ImportDecl) source.Span {
 	return source.Span{File: d.Sp.File, Start: start, End: d.Sp.End}
 }
 
-// params records the Param rows of a function. The type is the syntax
-// printed by syntax.Dump, a placeholder until type checking.
+// params records the Param rows of a function, keeping the written type
+// for display and using the checked type for reachable authority (D29).
 func (b *factBuilder) params(owner string, params []*syntax.Param) {
 	for i, p := range params {
 		row := facts.Param{Owner: owner, Index: i, Type: syntax.Dump(p.Type)}
-		if kind := b.authority(p.Type); kind != "" {
-			row.Authority = []string{kind}
-			for _, io := range facts.IOAuthorities {
-				if io == kind {
-					row.ExposesIO = true
+		typ := b.prog.Info.TypeOf[p.Type]
+		if typ == nil {
+			// Facts also runs after Resolve alone. Only a bound, bare
+			// capability is established without declaration typing (A27).
+			if n, ok := p.Type.(*syntax.NamedType); ok && n.Args == nil && len(n.Path.Segs) == 1 {
+				if obj, ok := b.prog.Info.Uses[n.Path.Segs[0]].(*Builtin); ok && obj.Kind == BuiltinType && authorityKinds[obj.Ident] {
+					typ = nominalType(obj.Ident)
 				}
+			}
+		}
+		if typ != nil {
+			authority, incomplete := paramAuthority(typ)
+			row.Authority = authority
+			if incomplete {
+				// P24: an invalid branch leaves the edge incomplete
+				// even when its primary error is in another declaration.
+				b.set.Incomplete[facts.EdgeKey{Edge: "params", Owner: owner}] = true
+			}
+		}
+		for _, kind := range row.Authority {
+			if slices.Contains(facts.IOAuthorities, kind) {
+				row.ExposesIO = true
+				break
 			}
 		}
 		b.set.Params = append(b.set.Params, row)
 	}
 }
 
-// authority returns the schema authority kind (A1, P11) that a parameter
-// type names, or "".
-func (b *factBuilder) authority(t syntax.Type) string {
-	n, ok := t.(*syntax.NamedType)
-	if !ok || len(n.Path.Segs) != 1 {
-		return ""
-	}
-	id := n.Path.Segs[0]
-	obj, ok := b.prog.Info.Uses[id].(*Builtin)
-	if !ok || obj.Kind != BuiltinType {
-		return ""
-	}
-	for _, kind := range facts.Authorities {
-		if kind == id.Name {
-			return kind
+// paramAuthority collects A5 grants from all reachable checked components.
+// A6, A16 and F6 leave function values, raw pointers and Buffer as leaves.
+func paramAuthority(typ types.Type) ([]string, bool) {
+	seen := make(map[types.Type]bool)
+	grants := make(map[string]bool)
+	incomplete := false
+	var visit func(types.Type)
+	visit = func(t types.Type) {
+		if t == nil || t == invalid {
+			incomplete = true
+			return
+		}
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+		switch t := t.(type) {
+		case *types.Named:
+			if kind := grantKind(t); kind != "" {
+				grants[kind] = true
+				return
+			}
+			for _, field := range t.Obj.Fields {
+				visit(field.Type)
+			}
+			for _, variant := range t.Obj.Variants {
+				for _, payload := range variant.Payloads {
+					visit(payload)
+				}
+			}
+		case *types.Array:
+			if t.Len != 0 {
+				visit(t.Elem)
+			}
+		case *types.Slice:
+			visit(t.Elem)
+		case *types.View:
+			visit(t.Seq)
+		case *types.Option:
+			visit(t.Elem)
+		case *types.Result:
+			visit(t.Ok)
+			visit(t.Err)
 		}
 	}
-	return ""
+	visit(typ)
+
+	var authority []string
+	for _, kind := range facts.Authorities {
+		if grants[kind] {
+			authority = append(authority, kind)
+		}
+	}
+	return authority, incomplete
 }
 
 // assumptions is the P26 text: [declaration ID, @assume_noalloc basis,
