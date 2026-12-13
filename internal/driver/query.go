@@ -257,7 +257,8 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 	}
 	if !q.c.checked[q.target] || q.program() == nil || q.program().Info == nil {
 		// V36: a loaded program without format evidence failed to parse.
-		if q.kind == "trap-witness" && q.program() != nil && q.c.format == "unavailable" {
+		if (q.kind == "trap-witness" || q.kind == "noalloc-witness") &&
+			q.program() != nil && q.c.format == "unavailable" {
 			return q.unavailable("source_does_not_parse", findings)
 		}
 		return q.unavailable("stage_not_reached", findings)
@@ -344,6 +345,10 @@ func (q *queryRun) answer(findings []diag.Occurrence) (string, []queryRow, bool,
 		if decl == nil || (decl.Kind != "fn" && decl.Kind != "extern_fn") {
 			return "absent", []queryRow{}, true, findings
 		}
+		// D28, V36: a failed declaration check blocks its allocation analysis.
+		if q.set.Incomplete[facts.EdgeKey{Edge: "contract", Owner: id}] {
+			return q.unavailable("stage_not_reached", findings)
+		}
 		return q.noallocWitness(*decl, findings)
 	}
 	return q.unavailable("not_observable", findings)
@@ -412,7 +417,7 @@ func (q *queryRun) row(id any, span any, data map[string]any) queryRow {
 	return queryRow{Kind: q.kind, ID: id, Span: span, Scope: q.scope, Data: data}
 }
 
-// D18: a position names one module's current snapshot and a byte inside it.
+// D18, G25: a position names one module's current snapshot and a byte inside it.
 func (q *queryRun) staleSelector() string {
 	m := q.module()
 	switch {
@@ -427,9 +432,11 @@ func (q *queryRun) staleSelector() string {
 }
 
 func (q *queryRun) module() *check.Module {
-	for _, m := range q.program().Packages[0].Modules {
-		if m.Src.Path == q.sel.path {
-			return m
+	for _, pkg := range q.program().Packages {
+		for _, m := range pkg.Modules {
+			if m.Src.Path == q.sel.path {
+				return m
+			}
 		}
 	}
 	return nil
