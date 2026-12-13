@@ -118,12 +118,24 @@ benchmark := { "id": name, "function": dpath, "fixture": path,
   a module of the plan's own package that declares `fn main` (S32); a
   `static_library` holds the `@export` functions of its entry module and
   everything they reach.
-- **J43.** A product entry must belong to the root package (`PLAN.0014`), and a
-  dependency's `@export` declaration has `exported` true under P11 and is
-  checked under C8 when annotated with `@noalloc` regardless of reachability
-  but contributes its A18 external symbol to that product only if reached from
-  the product's entries, with duplicate external definitions in one link
-  reported as `ABI.0005`.
+- **J43.** A product's entry module must belong to the root package
+  (`PLAN.0014`), and a dependency's `@export` declaration has `exported`
+  true under P11 and is checked under C8 when annotated with `@noalloc`
+  regardless of reachability, with its A18 external definition contributed
+  to the product if and only if the declaration belongs to the least set
+  of function declarations, computed per product and target and used in
+  both `debug` and `release`, that contains the entry module's `fn main`
+  for an `executable` (J6, S32) or every `@export` function of the entry
+  module for a `static_library` (J6) and, when following all paths from the
+  entry of every member body in the target's pre-optimization I7 typed IR,
+  omitting exactly the successors excluded by G10 or left unselected by
+  successful I19 evaluation or I2 short-circuiting under G30 (C33),
+  includes each reached direct call's resolved callee, each named
+  function whose T25 value is formed by a reached operation, and each H1
+  named worker dispatched by a reached operation after successful
+  reservation and argument evaluation (H2),
+  and duplicate external definitions of the same name in one link are
+  reported as `ABI.0005` (A18).
 - **J7.** The default `min_os` is `13.0` on `aarch64-apple-darwin`, `5.15` on
   `x86_64-unknown-linux-gnu` and `10.0.19041` on `x86_64-pc-windows-msvc`;
   `min_libc` exists only on the Linux target and defaults to `2.35`; a value
