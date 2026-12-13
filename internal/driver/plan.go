@@ -1,8 +1,10 @@
 package driver
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -311,7 +313,8 @@ func (c *checkRun) writeLock(b []byte) (string, []diag.Occurrence) {
 	defer pkg.Close()
 	// J15, J36: the lock is beside the root plan, including when replaced.
 	const name = "build.lock.json"
-	if info, err := pkg.Lstat(name); err == nil {
+	info, err := pkg.Lstat(name)
+	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return "missing_prerequisite", inputError("PLAN.0008", "missing_prerequisite", "Cannot write through a symbolic link at build.lock.json.")
 		}
@@ -320,10 +323,131 @@ func (c *checkRun) writeLock(b []byte) (string, []diag.Occurrence) {
 			return "missing_prerequisite", inputError("PLAN.0020", "missing_prerequisite", "Cannot write build.lock.json with the required spelling.")
 		}
 	}
-	if err := pkg.WriteFile(name, b, 0o644); err != nil {
-		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Cannot write build.lock.json.")
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		err = publishLock(pkg, name, info, b)
+	}
+	if err != nil {
+		message := "Cannot write build.lock.json."
+		if errors.Is(err, errLockCleanup) {
+			message = "Cannot write build.lock.json or remove unpublished lock data."
+		}
+		return "internal_failure", inputError("TOOL.0011", "internal_failure", message)
 	}
 	return "", nil
+}
+
+// J36: only truncate an existing regular lock if its open file has one name.
+func publishLock(pkg *os.Root, name string, old fs.FileInfo, b []byte) error {
+	if old == nil {
+		f, err := pkg.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		info, err := f.Stat()
+		if err == nil {
+			err = writeLockBytes(f, b)
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
+			current, statErr := pkg.Lstat(name)
+			if errors.Is(statErr, fs.ErrNotExist) {
+				return err
+			}
+			if statErr != nil || info == nil || !os.SameFile(info, current) {
+				return errors.Join(err, errLockCleanup, statErr)
+			}
+			return discardLock(pkg, name, err)
+		}
+		return nil
+	}
+	if !old.Mode().IsRegular() {
+		return fs.ErrInvalid
+	}
+	f, err := pkg.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return errors.Join(err, f.Close())
+	}
+	current, err := pkg.Lstat(name)
+	if err != nil || !os.SameFile(old, info) || !os.SameFile(info, current) || info.Mode() != current.Mode() {
+		return errors.Join(fs.ErrInvalid, err, f.Close())
+	}
+	links, err := lockLinks(f, info)
+	if err != nil || links == 0 {
+		return errors.Join(errors.ErrUnsupported, err, f.Close())
+	}
+	if links == 1 {
+		err = f.Truncate(0)
+		if err == nil {
+			err = writeLockBytes(f, b)
+		}
+		return errors.Join(err, f.Close())
+	}
+	access, err := readLockAccess(f)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return replaceSharedLock(pkg, name, info, access, b)
+}
+
+var errLockCleanup = errors.New("cannot remove unpublished lock data")
+
+func discardLock(pkg *os.Root, name string, err error) error {
+	if removeErr := pkg.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+		return errors.Join(err, errLockCleanup, removeErr)
+	}
+	return err
+}
+
+// J36: a multiply named lock must be replaced without rewriting its inode.
+func replaceSharedLock(pkg *os.Root, name string, old fs.FileInfo, access lockFileAccess, b []byte) (err error) {
+	// An extended directory restriction can prevent removal of the sibling.
+	dir, err := pkg.Open(".")
+	if err != nil {
+		return err
+	}
+	_, err = readLockAccess(dir)
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return err
+	}
+	tmp := ".pert-lock-" + rand.Text()
+	f, err := pkg.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, old.Mode().Perm()&0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = discardLock(pkg, tmp, err)
+		}
+	}()
+	replacement, err := readLockAccess(f)
+	if err == nil && access != replacement {
+		err = errors.ErrUnsupported
+	}
+	if err == nil {
+		err = writeLockBytes(f, b)
+	}
+	if err == nil {
+		err = f.Chmod(old.Mode().Perm())
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	current, err := pkg.Lstat(name)
+	if err != nil || !os.SameFile(old, current) || old.Mode() != current.Mode() {
+		return fs.ErrInvalid
+	}
+	return pkg.Rename(tmp, name)
+}
+
+func writeLockBytes(f *os.File, b []byte) error {
+	n, err := f.Write(b)
+	if err == nil && n != len(b) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 // planView is the plan view of V23: the plan of chapter 11 with every
