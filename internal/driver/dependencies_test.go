@@ -176,3 +176,51 @@ func TestDriverDependencyEvidence(t *testing.T) {
 		})
 	}
 }
+
+// J17, J36, J45, V4: missing dependency inputs cannot publish a root lock.
+func TestDependencyLockMissingInputs(t *testing.T) {
+	for _, missing := range []string{"plan", "directory"} {
+		for _, prior := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/prior_%t", missing, prior), func(t *testing.T) {
+				dir, tc := dependencyFixture(t)
+				lockPath := filepath.Join(dir, "build.lock.json")
+				lock := dependencyFixtureLock(t, dir, tc)
+				if prior {
+					writeFile(t, lockPath, string(lock))
+				}
+				leaf := filepath.Join(dir, "../leaf")
+				planBytes, err := os.ReadFile(filepath.Join(leaf, "build.plan.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if missing == "plan" {
+					err = os.Remove(filepath.Join(leaf, "build.plan.json"))
+				} else {
+					err = os.RemoveAll(leaf)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				assertDependencyOutcome(t, Plan(dir, []string{"--write-lock"}), "missing_prerequisite", "PLAN.0020")
+				got, err := os.ReadFile(lockPath)
+				if prior && (err != nil || !bytes.Equal(got, lock)) {
+					t.Errorf("prior lock changed: %v", err)
+				}
+				if !prior && !os.IsNotExist(err) {
+					t.Errorf("unexpected lock: %v", err)
+				}
+				if err := os.MkdirAll(filepath.Join(leaf, "src"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, filepath.Join(leaf, "build.plan.json"), string(planBytes))
+				writeFile(t, filepath.Join(leaf, "src/lib.pert"), "pub fn value() -> u8 { return 2; }\n")
+				writeFile(t, filepath.Join(leaf, "catalog.json"), "{}")
+				assertDependencyOutcome(t, Plan(dir, []string{"--write-lock"}), "resolved")
+				got, err = os.ReadFile(lockPath)
+				if err != nil || !bytes.Equal(got, dependencyFixtureLock(t, dir, tc)) || bytes.Equal(got, lock) {
+					t.Errorf("changed tree was not relocked: %v", err)
+				}
+			})
+		}
+	}
+}

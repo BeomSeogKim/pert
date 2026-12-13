@@ -2,12 +2,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"pert/internal/plan"
 )
@@ -56,45 +62,152 @@ func TestQueryPins(t *testing.T) {
 		{"std", []string{"thread::join"}, "answered", 0}, {"ir", id, "answered", 0},
 		{"asm", id, "answered", 0},
 	}
+	// V14, V16, V27: compare the single occurrence in both encodings.
+	assertDiagnostic := func(t *testing.T, wire map[string]json.RawMessage, compact []byte, code string) {
+		t.Helper()
+		var ds []map[string]json.RawMessage
+		cliDecode(t, wire["diagnostics"], &ds)
+		if len(ds) != 1 {
+			t.Errorf("diagnostics = %s, want one %s", wire["diagnostics"], code)
+			return
+		}
+		d := ds[0]
+		for _, key := range []string{"id", "code", "sev", "target", "span", "msg"} {
+			if d[key] == nil {
+				t.Errorf("V14 missing %s: %s", key, wire["diagnostics"])
+			}
+		}
+		cliEqual(t, "code", d["code"], code)
+		cliEqual(t, "severity", d["sev"], "error")
+		if strings.HasPrefix(code, "PLAN.") {
+			cliEqual(t, "target", d["target"], "aarch64-apple-darwin")
+		}
+		var span any
+		cliDecode(t, d["span"], &span)
+		switch v := span.(type) {
+		case map[string]any:
+			if code == "PLAN.0018" {
+				t.Errorf("Q6 missing dependency entry requires a lock span: %s", d["span"])
+			}
+			reason, ok := v["unavailable"].(string)
+			validReason := slices.Contains([]string{"invalid_invocation", "plan_error", "missing_prerequisite", "not_requested", "stage_not_reached", "source_does_not_parse", "no_runner", "not_observable", "not_measured", "internal_failure"}, reason)
+			if len(v) != 1 || !ok || !validReason || d["at"] != nil {
+				t.Errorf("D2, V14 unavailable span: %s", d["span"])
+			}
+		case []any:
+			if len(v) != 3 {
+				t.Errorf("D3 span: %s", d["span"])
+				break
+			}
+			path, ok := v[0].(string)
+			start, ok1 := v[1].(float64)
+			end, ok2 := v[2].(float64)
+			if !ok || !ok1 || !ok2 || start < 0 || end < start || start != float64(int(start)) || end != float64(int(end)) {
+				t.Errorf("D3 source span %s", d["span"])
+				break
+			}
+			if code == "PLAN.0018" {
+				if path != "app/build.lock.json" {
+					t.Errorf("Q6 missing dependency entry span path = %q, want app/build.lock.json", path)
+					break
+				}
+				section := bytes.Index(rootLock, []byte(`"dependencies"`))
+				if section < 0 {
+					t.Error("fixture has no dependencies section")
+					break
+				}
+				openOffset := bytes.IndexByte(rootLock[section:], '{')
+				if openOffset < 0 {
+					t.Fatal("fixture dependencies section has no object")
+				}
+				open := section + openOffset
+				closeOffset := bytes.IndexByte(rootLock[open:], '}')
+				if closeOffset < 0 {
+					t.Fatal("fixture dependencies section is unclosed")
+				}
+				close := open + closeOffset + 1
+				if end <= start || int(start) < section || int(end) > close || int(start) >= close || int(end) <= open {
+					t.Errorf("Q6 span %s is not within the dependency field and overlapping its object [%d,%d)", d["span"], section, close)
+					break
+				}
+				prefix := rootLock[:int(start)]
+				line := bytes.Count(prefix, []byte{'\n'}) + 1
+				column := utf8.RuneCount(prefix[bytes.LastIndexByte(prefix, '\n')+1:]) + 1
+				cliEqual(t, "D13 at", d["at"], fmt.Sprintf("%s:%d:%d", path, line, column))
+			}
+		default:
+			t.Errorf("D2 span: %s", d["span"])
+		}
+		records := trapOracleTextRecords(compact, "diag")
+		if len(records) != 1 {
+			t.Errorf("compact diagnostics: %s", compact)
+			return
+		}
+		want := make(map[string]json.RawMessage)
+		for k, v := range d {
+			switch k {
+			case "sev":
+				continue // V27 omits error severity.
+			case "target":
+				var target string
+				cliDecode(t, v, &target)
+				want["targets"], _ = json.Marshal([]string{target})
+			case "id":
+				var id string
+				cliDecode(t, v, &id)
+				want["id"], _ = json.Marshal([]string{id})
+			default:
+				want[k] = v
+			}
+		}
+		if !reflect.DeepEqual(records[0], want) {
+			t.Errorf("V16, V27 diagnostic parity: text %v, JSON-derived %v", records[0], want)
+		}
+		var end map[string]json.RawMessage
+		cliDecode(t, wire["end"], &end)
+		textEnd := trapOracleTextRecords(compact, "end")
+		if len(textEnd) != 1 {
+			t.Fatalf("V29 expected one end record: %s", compact)
+		}
+		for key, count := range map[string]int{"errors": 1, "reports": 0, "omitted": 0} {
+			cliEqual(t, "JSON end."+key, end[key], count)
+			cliEqual(t, "text end."+key, textEnd[0][key], count)
+		}
+		t.Logf("observed diagnostic %s span=%s", code, d["span"])
+	}
 	assert := func(t *testing.T, args []string, outcome string, exit int, code string) {
 		t.Helper()
 		before, err := os.ReadFile("build.lock.json")
 		if err != nil {
 			t.Fatal(err)
 		}
+		checkLock := func() {
+			t.Helper()
+			after, err := os.ReadFile("build.lock.json")
+			if err != nil || !bytes.Equal(before, after) {
+				t.Errorf("query changed lock: %v", err)
+			}
+		}
 		wire := cliJSON(t, cliInvoke(t, cliJSONArgs(args), exit), args, outcome)
+		checkLock()
 		compact := cliInvoke(t, args, exit)
+		checkLock()
 		cliText(t, compact, args, outcome, wire)
 		if code != "" {
-			var ds []struct {
-				Code string `json:"code"`
-			}
-			cliDecode(t, wire["diagnostics"], &ds)
-			found := false
-			for _, d := range ds {
-				if d.Code == code {
-					found = true
-				}
-			}
-			if !found || !strings.Contains(string(compact), "\tcode=\""+code+"\"") {
-				t.Errorf("missing %s: %s\n%s", code, wire["diagnostics"], compact)
-			}
-		}
-		if code != "" && code != "TOOL.0001" {
-			var evidence struct {
-				Rows []json.RawMessage `json:"rows"`
-			}
+			assertDiagnostic(t, wire, compact, code)
+			var evidence map[string]json.RawMessage
 			cliDecode(t, wire["evidence"], &evidence)
-			if len(evidence.Rows) != 0 {
-				t.Errorf("lookup ran before pin failure: %s", wire["evidence"])
+			if !reflect.DeepEqual(evidence["rows"], json.RawMessage("[]")) {
+				t.Errorf("V19 query rows = %s, want []", evidence["rows"])
 			}
-		}
-		after, err := os.ReadFile("build.lock.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(before, after) {
-			t.Error("query rewrote lock")
+			var end map[string]json.RawMessage
+			cliDecode(t, wire["end"], &end)
+			if !bytes.Equal(end["complete"], []byte("false")) {
+				t.Errorf("V24: blocked query end.complete = %s, want explicit false", end["complete"])
+			}
+			if strings.Count(string(compact), "\ndiag\t") != 1 || !strings.Contains(string(compact), "\tcode=\""+code+"\"") || strings.Contains(string(compact), "\nrow\t") {
+				t.Errorf("compact diagnostics or rows: %s", compact)
+			}
 		}
 	}
 	t.Run("root_control", func(t *testing.T) {
@@ -192,4 +305,66 @@ func TestQueryPins(t *testing.T) {
 			})
 		})
 	}
+	t.Run("creation_missing_inputs", func(t *testing.T) {
+		for _, missing := range []string{"plan", "directory"} {
+			for _, prior := range []bool{false, true} {
+				t.Run(missing+"/prior_"+strconv.FormatBool(prior), func(t *testing.T) {
+					cliWrite(t, "build.plan.json", depRootPlan)
+					cliWrite(t, "dep/build.plan.json", depPlan)
+					cliWrite(t, "dep/src/value.pert", depSource)
+					if prior {
+						cliWrite(t, "build.lock.json", string(completeLock))
+					} else if err := os.Remove("build.lock.json"); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					path := "dep/build.plan.json"
+					if missing == "directory" {
+						path = "dep"
+					}
+					if err := os.RemoveAll(path); err != nil {
+						t.Fatal(err)
+					}
+					args := []string{"plan", "--write-lock"}
+					checkLock := func() {
+						b, err := os.ReadFile("build.lock.json")
+						if prior && (err != nil || !bytes.Equal(b, completeLock)) {
+							t.Errorf("prior lock changed: %v", err)
+						}
+						if !prior && !os.IsNotExist(err) {
+							t.Errorf("unexpected lock: %v", err)
+						}
+					}
+					wire := cliJSON(t, cliInvoke(t, cliJSONArgs(args), 2), args, "missing_prerequisite")
+					checkLock()
+					compact := cliInvoke(t, args, 2)
+					checkLock()
+					cliText(t, compact, args, "missing_prerequisite", wire)
+					assertDiagnostic(t, wire, compact, "PLAN.0020")
+					cliWrite(t, "dep/build.plan.json", depPlan)
+					cliWrite(t, "dep/src/value.pert", depSource+"\n")
+					cliInvoke(t, args, 0)
+					got, err := os.ReadFile("build.lock.json")
+					if err != nil || bytes.Equal(got, completeLock) {
+						t.Errorf("changed tree not relocked: %v", err)
+					}
+					fileHash := func(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
+					lines := []string{"file " + fileHash([]byte(depPlan)) + " dep/build.plan.json\n", "file " + fileHash([]byte(depSource+"\n")) + " dep/src/value.pert\n"}
+					sort.Strings(lines)
+					wantDigest := fileHash([]byte(strings.Join(lines, "")))
+					var written struct {
+						Dependencies map[string]map[string]string `json:"dependencies"`
+					}
+					if err := json.Unmarshal(got, &written); err != nil {
+						t.Fatal(err)
+					}
+					row, ok := written.Dependencies["dep"]
+					if !ok || len(written.Dependencies) != 1 || !reflect.DeepEqual(row, map[string]string{"path": "dep", "digest": wantDigest}) {
+						t.Errorf("J20 dependency row = %+v, want dep %s", written.Dependencies, wantDigest)
+					}
+					t.Logf("J20 restored dependency digest %s", wantDigest)
+				})
+			}
+		}
+	})
+
 }
