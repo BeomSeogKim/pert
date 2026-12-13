@@ -376,6 +376,12 @@ are the evidence for each item.
 
 ### What stage 0 does not do yet
 
+- **Native module emission.** On the macOS arm64 native debug path,
+  `pert test` and `pert run` emit the applicable import closure of modules.
+  An uncalled function in an emitted module can cause link failure by
+  referencing an unresolved external symbol. No dead-stripping is guaranteed.
+  The [walkthrough](docs/stage0.md#native-module-emission-limitation)
+  describes the observed cases and controls.
 - **Language.** Stage 0 reports `TOOL.0015` for some whole-half uses of
   `split_write` over elements containing views, such as passing a half to
   a `read` parameter through a function value.

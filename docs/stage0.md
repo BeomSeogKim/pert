@@ -218,6 +218,30 @@ data={"unique_sites":5,"unknown_foreign_bodies":0}
 How a site ID stays stable across edits is in
 [site-identity.md](site-identity.md).
 
+## Native module emission limitation
+
+On the macOS arm64 native debug path, `pert test` and `pert run` emit the
+applicable import closure of modules. An uncalled function in an emitted
+module can cause link failure by referencing an unresolved external symbol.
+No dead-stripping is guaranteed.
+
+In the reproduced test, `app::entry` has `@test import b::lib`; the selected
+`app::entry::alone` only asserts true, while an unselected sibling calls
+`lib::value`. In the reproduced executable, `app::main::main` ordinarily
+imports `b::lib` and calls `lib::value`. In both cases the dependency module
+also contains an uncalled `marker` that calls an unresolved `r37_absent`
+external. On the tested later inputs, both units emit `marker`: checking and
+object emission succeed, but linking fails with `TARGET.0007` and
+`build_failed`, exit 1. The selected test does not enter and the executable
+does not launch. Clean controls without the external and `marker` pass: the
+selected test enters and the executable exits 0. The executable retains its
+ordinary import and call in the control.
+
+This ordinary dependency observation is distinct from the separately repaired
+dependency test-only-import package-view issue. Whether emission should use
+module closure or function reachability remains an open specification question.
+The observations above are limited to the reproduced native debug cases.
+
 ## Trap-witness limitation
 
 R29-1 (T240) records a stage-0 reason-classification failure for the following
