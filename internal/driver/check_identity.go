@@ -167,19 +167,19 @@ func ruleFixtureIdentity(fsys fs.FS, dir, prefix string, inherited map[string]st
 	if err != nil {
 		return "", err
 	}
-	name := prefix + "build.plan.json"
+	// J21, P18: read from the isolated directory and record owner-relative paths.
+	fixturePrefix := prefix + dir + "/"
+	name := fixturePrefix + "build.plan.json"
 	b, err := fs.ReadFile(fixture, "build.plan.json")
 	if err != nil {
 		return "", fmt.Errorf("fixture %q: %w", dir, err)
 	}
-	// J21: diagnose the plan at its owner-relative path even though the
-	// isolated fixture digest uses the path relative to the fixture.
-	p, ds := plan.Parse(&source.File{Path: prefix + dir + "/build.plan.json", Bytes: b})
+	p, ds := plan.Parse(&source.File{Path: name, Bytes: b})
 	if len(ds) != 0 {
 		return "", &ruleFixturePlanError{diagnostics: ds}
 	}
 	files := map[string]string{name: plan.FileDigest(b)}
-	if err := addTreeDigests(fixture, files, prefix, p.SourceRoot, ".pert"); err != nil {
+	if err := addTreeDigests(fixture, files, fixturePrefix, p.SourceRoot, ".pert"); err != nil {
 		return "", fmt.Errorf("fixture %q: %w", dir, err)
 	}
 	for path, digest := range inherited {

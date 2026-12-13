@@ -38,7 +38,7 @@ func TestCLIConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(data, "toolchain"))
-	const policy = "sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"
+	const policy = "sha256:19efea35dd337f0e1905bf4ab6bd38feb589a196e8f1cce0a449fd209962995e"
 
 	simple := func(t *testing.T) { cliPackage(t, cliMac, cliSource, "") }
 	const typedSource = "fn sample(x: u32) -> u32 { return x + 2; }\n"

@@ -47,7 +47,7 @@ func TestMilestoneLocks(t *testing.T) {
 
 // milestonePolicy is the P18 identity of the milestone policy, shared by
 // the clean and the mutant package.
-const milestonePolicy = "sha256:23547bbada729c109dda4c7be9d2c57d65a0aab1c575f01f8691e8cb04220aae"
+const milestonePolicy = "sha256:19efea35dd337f0e1905bf4ab6bd38feb589a196e8f1cce0a449fd209962995e"
 
 // P16, V14–V16, V19–V20, V25: compare check's compact text through the
 // same renderer used by the command, including the fixtures' diagnostics.

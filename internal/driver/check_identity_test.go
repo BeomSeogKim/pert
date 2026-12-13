@@ -69,8 +69,8 @@ func TestInputAndPolicyIdentities(t *testing.T) {
 	policyLines := []string{fileLine("app/a.rules", string(files["a.rules"].Data)), fileLine("app/z.rules", string(files["z.rules"].Data))}
 	fixtureLine := func(kind, dir string) string {
 		lines := slices.Concat(policyLines, []string{
-			fileLine("app/build.plan.json", fixturePlan), fileLine("app/build.lock.json", lockBytes),
-			fileLine("app/api.bind", "binding"), fileLine("app/code/a.pert", string(files[dir+"/code/a.pert"].Data)),
+			fileLine("app/"+dir+"/build.plan.json", fixturePlan), fileLine("app/build.lock.json", lockBytes),
+			fileLine("app/api.bind", "binding"), fileLine("app/"+dir+"/code/a.pert", string(files[dir+"/code/a.pert"].Data)),
 		})
 		return "fixture app::hot " + kind + " " + digest(sorted(lines)) + "\n"
 	}

@@ -1,4 +1,4 @@
 result 1.1 check invalid_invocation
-plan	id={"unavailable":"invalid_invocation"}	inputs={"unavailable":"invalid_invocation"}	config={"unavailable":"invalid_invocation"}	toolchain={"unavailable":"invalid_invocation"}	rules={"unavailable":"invalid_invocation"}	format="unavailable"	selectors=["--expect-policy","sha256:23547BBADA729C109DDA4C7BE9D2C57D65A0AAB1C575F01F8691E8CB04220AAE"]
+plan	id={"unavailable":"invalid_invocation"}	inputs={"unavailable":"invalid_invocation"}	config={"unavailable":"invalid_invocation"}	toolchain={"unavailable":"invalid_invocation"}	rules={"unavailable":"invalid_invocation"}	format="unavailable"	selectors=["--expect-policy","sha256:19EFEA35DD337F0E1905BF4AB6BD38FEB589A196E8F1CCE0A449FD209962995E"]
 diag	code="TOOL.0001"	targets=[""]	span={"unavailable":"invalid_invocation"}	msg=*	id=["occ:sha256:8bf6c2f99630850df831c73618658b6bcd6697b68969f2e23a129244a853b0cd"]
 end	complete=false	errors=1	reports=0	omitted=0
