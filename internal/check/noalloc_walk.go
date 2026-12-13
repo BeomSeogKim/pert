@@ -13,6 +13,8 @@ type noallocWalk struct {
 	info        *Info
 	byFunc      map[*Func]*noallocNode
 	excluded    map[any]bool // G10, C3: arms excluded from the target's checking
+	flow        *completionWalk
+	dead        bool // C3, G30: check C6 even where execution cannot reach
 	callbacks   *noallocCallbacks
 	conversions *[]*noallocConversion
 	bound       map[*Local]noallocBinding
@@ -43,6 +45,7 @@ type noallocConversion struct {
 	span       source.Span
 	from       *noallocNode
 	funcs      []*noallocNode
+	formed     []*noallocNode // candidates reached at run time (C3, C48)
 	group      *noallocCallbackType
 	namedCalls []noallocCall // C32 uses of a binding initialized by this conversion
 	// opaque marks a source with a value leaf that is not a function name:
@@ -75,12 +78,12 @@ func (w *noallocWalk) namedLeaves(e syntax.Expr) bool {
 
 func (w *noallocWalk) body() {
 	if ext, ok := w.node.fn.Decl.(*syntax.ExternDecl); ok {
-		// C8: the foreign declaration is the source of its guarantee.
-		status := noallocUnknown
+		// C8, C52: the foreign declaration is the source of its guarantee.
 		if text, ok := basis(ext.Attrs, "assume_noalloc"); ok && text != "" {
-			status = noallocTrustDependent
+			w.assumedSite(ext.Sp, text)
+		} else {
+			w.site(ext.Sp, noallocUnknown)
 		}
-		w.site(ext.Sp, status)
 		return
 	}
 	fn := w.node.fn.Fn
@@ -88,7 +91,13 @@ func (w *noallocWalk) body() {
 }
 
 func (w *noallocWalk) site(span source.Span, status noallocStatus) {
-	w.node.sites = append(w.node.sites, noallocSite{span: span, status: status})
+	if !w.dead {
+		w.node.sites = append(w.node.sites, noallocSite{span: span, status: status})
+	}
+}
+
+func (w *noallocWalk) assumedSite(span source.Span, basis string) {
+	w.node.sites = append(w.node.sites, noallocSite{span: span, status: noallocTrustDependent, basis: basis})
 }
 
 func (w *noallocWalk) path(p *syntax.Path) Object {
@@ -97,6 +106,9 @@ func (w *noallocWalk) path(p *syntax.Path) Object {
 
 // C4, C7, B8 and chapter 09: use resolved call targets and intrinsic summaries.
 func (w *noallocWalk) call(obj Object, span source.Span) {
+	if w.dead {
+		return
+	}
 	switch obj := obj.(type) {
 	case *Func:
 		if callee := w.byFunc[obj]; callee != nil {
@@ -107,7 +119,14 @@ func (w *noallocWalk) call(obj Object, span source.Span) {
 		return // value construction, with field and payload expressions checked separately
 	case *Builtin:
 		if obj.Kind == BuiltinFunc {
-			if status := intrinsicNoalloc(obj.Name()); status != noallocVerified {
+			status := intrinsicNoalloc(obj.Name())
+			switch status {
+			case noallocTrustDependent:
+				// A11, C52: the primitive call relies on its enclosing obligation.
+				text, _ := basis(w.node.fn.Fn.Attrs, "trusted")
+				w.assumedSite(span, text)
+			case noallocVerified:
+			default:
 				w.site(span, status)
 			}
 			return
@@ -154,6 +173,12 @@ func intrinsicNoalloc(name string) noallocStatus {
 
 func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 	expr = ungroupOwnership(expr)
+	if w.dead {
+		if _, path := expr.(*syntax.PathExpr); !path {
+			w.expr(expr) // C6 still checks a computed callee's component expressions.
+		}
+		return
+	}
 	if p, ok := expr.(*syntax.PathExpr); ok {
 		// D6: this selected callee use already has a failed import root.
 		if w.info.failedImports[p.Path] != nil {
@@ -189,10 +214,37 @@ func (w *noallocWalk) callee(expr syntax.Expr, span source.Span) {
 
 func (w *noallocWalk) block(block *syntax.Block) {
 	if block != nil {
+		entry := w.dead
 		for _, stmt := range block.Stmts {
 			w.stmt(stmt)
+			// Bodies creates ConstantBools even when no condition folds.
+			// A resolve-only walk has no typed completion evidence (C3).
+			if w.info.ConstantBools != nil {
+				w.dead = w.dead || w.flow.stmt(stmt)
+			}
 		}
+		w.dead = entry
 	}
+}
+
+func (w *noallocWalk) known(e syntax.Expr) (value, known bool) {
+	if w.info.Types[e] != bodyBool {
+		return false, false
+	}
+	return w.flow.known(e)
+}
+
+func (w *noallocWalk) matchUnselected(subject syntax.Expr, i int, pats func(int) []syntax.Pattern) bool {
+	return w.info.Types[subject] != nil && ArmUnselected(w.info, subject, i, pats)
+}
+
+// C3, G30: visit a proven unselected part for C6 checks without adding
+// execution evidence. G10-excluded arms never reach this helper.
+func (w *noallocWalk) branch(dead bool, visit func()) {
+	entry := w.dead
+	w.dead = entry || dead
+	visit()
+	w.dead = entry
 }
 
 func (w *noallocWalk) stmt(stmt syntax.Stmt) {
@@ -214,24 +266,29 @@ func (w *noallocWalk) stmt(stmt syntax.Stmt) {
 		w.expr(s.Value)
 	case *syntax.IfStmt:
 		w.expr(s.Cond)
+		value, known := w.known(s.Cond)
+		ends := w.flow.expr(s.Cond)
 		if !w.excluded[s.Then] {
-			w.block(s.Then)
+			w.branch(ends || known && !value, func() { w.block(s.Then) })
 		}
-		if s.Else == nil || !w.excluded[s.Else] {
-			w.stmt(s.Else)
+		if s.Else != nil && !w.excluded[s.Else] {
+			w.branch(ends || known && value, func() { w.stmt(s.Else) })
 		}
 	case *syntax.WhileStmt:
 		w.expr(s.Cond)
-		w.block(s.Body)
+		value, known := w.known(s.Cond)
+		w.branch(w.flow.expr(s.Cond) || known && !value, func() { w.block(s.Body) })
 	case *syntax.ForStmt:
 		w.expr(s.Iter)
 		w.expr(s.End)
 		w.block(s.Body)
 	case *syntax.MatchStmt:
 		w.expr(s.Subject)
-		for _, arm := range s.Arms {
+		ends := w.flow.expr(s.Subject)
+		pats := func(i int) []syntax.Pattern { return s.Arms[i].Pats }
+		for i, arm := range s.Arms {
 			if !w.excluded[arm] {
-				w.block(arm.Body)
+				w.branch(ends || w.matchUnselected(s.Subject, i, pats), func() { w.block(arm.Body) })
 			}
 		}
 	case *syntax.SplitStmt:
@@ -289,7 +346,10 @@ func (w *noallocWalk) value(expr syntax.Expr, conv *noallocConversion) *noallocC
 			}
 			if conv != nil {
 				conv.funcs = append(conv.funcs, callee)
-			} else if f, ok := w.info.Types[e].(*types.Func); ok && f.Noalloc && !f.C {
+				if !w.dead {
+					conv.formed = append(conv.formed, callee)
+				}
+			} else if f, ok := w.info.Types[e].(*types.Func); !w.dead && ok && f.Noalloc && !f.C {
 				w.callbacks.matching(f).form(callee) // C48, C50
 			}
 		case *Local:
@@ -298,6 +358,9 @@ func (w *noallocWalk) value(expr syntax.Expr, conv *noallocConversion) *noallocC
 			if conv != nil {
 				if callee := w.byFunc[w.binding(e).fn]; callee != nil {
 					conv.funcs = append(conv.funcs, callee)
+					if !w.dead {
+						conv.formed = append(conv.formed, callee)
+					}
 				}
 			}
 		}
@@ -305,7 +368,12 @@ func (w *noallocWalk) value(expr syntax.Expr, conv *noallocConversion) *noallocC
 		// B8: checked arithmetic and shifts; their traps are allocation-free
 		// (see intrinsicNoalloc).
 		w.expr(e.X)
-		w.expr(e.Y)
+		dead := w.flow.expr(e.X)
+		if e.Op == "&&" || e.Op == "||" {
+			value, known := w.known(e.X)
+			dead = dead || known && value != (e.Op == "&&") // I2
+		}
+		w.branch(dead, func() { w.expr(e.Y) })
 	case *syntax.UnaryExpr:
 		// B8: checked negation; its trap is allocation-free (see intrinsicNoalloc).
 		w.expr(e.X)
@@ -344,17 +412,21 @@ func (w *noallocWalk) value(expr syntax.Expr, conv *noallocConversion) *noallocC
 		w.expr(e.Place)
 	case *syntax.IfExpr:
 		w.expr(e.Cond)
+		value, known := w.known(e.Cond)
+		ends := w.flow.expr(e.Cond)
 		if !w.excluded[e.Then] {
-			w.value(e.Then, conv)
+			w.branch(ends || known && !value, func() { w.value(e.Then, conv) })
 		}
-		if e.Else == nil || !w.excluded[e.Else] {
-			w.value(e.Else, conv)
+		if e.Else != nil && !w.excluded[e.Else] {
+			w.branch(ends || known && value, func() { w.value(e.Else, conv) })
 		}
 	case *syntax.MatchExpr:
 		w.expr(e.Subject)
-		for _, arm := range e.Arms {
+		ends := w.flow.expr(e.Subject)
+		pats := func(i int) []syntax.Pattern { return e.Arms[i].Pats }
+		for i, arm := range e.Arms {
 			if !w.excluded[arm] {
-				w.value(arm.Value, conv)
+				w.branch(ends || w.matchUnselected(e.Subject, i, pats), func() { w.value(arm.Value, conv) })
 			}
 		}
 	case *syntax.ArmReturn:

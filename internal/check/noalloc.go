@@ -2,6 +2,7 @@ package check
 
 import (
 	"cmp"
+	"slices"
 
 	"pert/internal/diag"
 	"pert/internal/source"
@@ -11,10 +12,18 @@ import (
 
 // NoallocResult is the outcome for one function.
 type NoallocResult struct {
-	Func     *Func
-	Declared bool
-	Status   string // P13, C27
-	Witness  []WitnessStep
+	Func        *Func
+	Declared    bool
+	Status      string // P13, C27
+	Witness     []WitnessStep
+	Assumptions []NoallocAssumption
+}
+
+// NoallocAssumption is one C52 origin, with its D23 owner and decoded V35 basis.
+type NoallocAssumption struct {
+	Owner string
+	Span  source.Span
+	Basis string
 }
 
 // WitnessStep is one C10 tuple.
@@ -49,6 +58,8 @@ type noallocNode struct {
 	callers  []noallocCall
 	status   noallocStatus
 
+	assumptions []NoallocAssumption
+
 	distance int // number of steps to the chosen terminal, or zero without a witness
 	first    WitnessStep
 	next     *noallocNode
@@ -57,6 +68,7 @@ type noallocNode struct {
 type noallocSite struct {
 	span   source.Span
 	status noallocStatus
+	basis  string // nonempty at a C52 origin
 }
 
 type noallocCall struct {
@@ -131,20 +143,29 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 	}
 	var callbacks noallocCallbacks
 	var conversions []*noallocConversion
+	desc := prog.TargetDescriptor(target)
+	ptrBits := desc.PointerBits
+	if target == "" {
+		ptrBits = 64 // The target-neutral evaluator uses the stage-0 width.
+	}
+	flow := completionWalk{prog: prog, target: target, c: &bodyChecker{
+		typeChecker: newTypeChecker(prog), ptrBits: ptrBits, target: desc,
+	}}
 	for _, node := range nodes {
 		if prog.declFailed(target, node.fn.Decl) {
 			node.sites = []noallocSite{{span: node.span, status: noallocFailedPremise}}
 			continue
 		}
-		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes,
+		flow.c.mod = node.fn.Module
+		walk := noallocWalk{node: node, info: prog.Info, byFunc: byFunc, excluded: prog.excludedArms[target].nodes, flow: &flow,
 			callbacks: &callbacks, conversions: &conversions}
 		walk.body()
 	}
 	propagateNoalloc(nodes)
 	// C6, C7: a conversion to a @noalloc type needs verified or
 	// trust-dependent evidence, as the converting module sees the
-	// function. Admitted candidates join their C48 groups and enable
-	// calls through their C32 bindings before propagation resumes.
+	// function. Reached admitted candidates join their C48 groups and
+	// enable calls through their C32 bindings before propagation resumes.
 	var diagnostics []diag.Occurrence
 	admitted := false
 	for _, conv := range conversions {
@@ -165,7 +186,7 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 			}
 		}
 		if ok {
-			for _, fn := range conv.funcs {
+			for _, fn := range conv.formed {
 				fn.callers = append(fn.callers, conv.namedCalls...)
 				conv.group.form(fn)
 				admitted = true
@@ -176,10 +197,14 @@ func noallocFor(prog *Program, target string) ([]NoallocResult, []diag.Occurrenc
 		propagateNoalloc(nodes)
 	}
 	chooseNoallocWitnesses(nodes)
+	collectNoallocAssumptions(nodes)
 
 	var results []NoallocResult
 	for _, node := range nodes {
-		result := NoallocResult{Func: node.fn, Declared: node.declared, Status: noallocNames[node.status]}
+		result := NoallocResult{
+			Func: node.fn, Declared: node.declared, Status: noallocNames[node.status],
+			Assumptions: node.assumptions,
+		}
 		for step := node; step != nil && step.distance != 0; step = step.next {
 			result.Witness = append(result.Witness, step.first)
 		}
@@ -238,6 +263,49 @@ func propagateNoalloc(nodes []*noallocNode) {
 			}
 		}
 	}
+}
+
+// C52: follow each origin back through the final C4 call graph. C46 still
+// limits which summaries cross a module boundary. The caller's own status
+// and witness play no part in which origins it receives.
+func collectNoallocAssumptions(nodes []*noallocNode) {
+	for _, owner := range nodes {
+		for _, site := range owner.sites {
+			if site.basis == "" {
+				continue
+			}
+			origin := NoallocAssumption{Owner: owner.id, Span: site.span, Basis: site.basis}
+			seen := map[*noallocNode]bool{owner: true}
+			queue := []*noallocNode{owner}
+			for i := 0; i < len(queue); i++ {
+				callee := queue[i]
+				callee.assumptions = append(callee.assumptions, origin)
+				for _, call := range callee.callers {
+					if !seen[call.from] && callee.availableTo(call) {
+						seen[call.from] = true
+						queue = append(queue, call.from)
+					}
+				}
+			}
+		}
+	}
+	for _, node := range nodes {
+		slices.SortFunc(node.assumptions, compareNoallocAssumptions)
+		node.assumptions = slices.CompactFunc(node.assumptions, func(a, b NoallocAssumption) bool {
+			return compareNoallocAssumptions(a, b) == 0
+		})
+	}
+}
+
+// V35 orders origins by their logical source position, owner and basis.
+func compareNoallocAssumptions(a, b NoallocAssumption) int {
+	return cmp.Or(
+		cmp.Compare(a.Span.File.Path, b.Span.File.Path),
+		cmp.Compare(a.Span.Start, b.Span.Start),
+		cmp.Compare(a.Span.End, b.Span.End),
+		cmp.Compare(a.Owner, b.Owner),
+		cmp.Compare(a.Basis, b.Basis),
+	)
 }
 
 // C10 and C27: seed the terminal sites for each node's final status, then
