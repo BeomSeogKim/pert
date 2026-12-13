@@ -225,8 +225,8 @@ func CheckLock(p *Plan, l *Lock, deps map[string]string, bindings []string) []di
 	for _, name := range bindings {
 		bindingNames[name] = true
 	}
-	l.exact(c, "dependencies", "dependency", depNames, nil)
-	l.exact(c, "bindings", "binding", bindingNames, nil)
+	l.exact(c, "dependencies", "dependency", depNames, nil, nil)
+	l.exact(c, "bindings", "binding", bindingNames, nil, nil)
 
 	for _, name := range sortedKeys(l.depPath) {
 		if w, ok := deps[name]; ok && l.Dependencies[name].Path != w {
@@ -243,6 +243,25 @@ func CheckLock(p *Plan, l *Lock, deps map[string]string, bindings []string) []di
 // against established suppliers (J16, J18, J46). It never opens a lock path. All findings are PLAN.0018
 // invalid_invocation diagnostics in increasing offset order.
 func CheckLockInventory(l *Lock, g GraphEvidence) []diag.Occurrence {
+	return checkLockInventory(l, g, nil)
+}
+
+// MissingLockEntry identifies an absent dependency or binding entry (J16, J46).
+type MissingLockEntry struct {
+	Section string
+	Key     string
+}
+
+// CheckLockInventoryWithEvidence returns the inventory findings and the
+// missing dependency or binding entries indexed by their returned finding.
+// Other findings have no entry in the map.
+func CheckLockInventoryWithEvidence(l *Lock, g GraphEvidence) ([]diag.Occurrence, map[int]MissingLockEntry) {
+	missing := make(map[int]MissingLockEntry)
+	ds := checkLockInventory(l, g, missing)
+	return ds, missing
+}
+
+func checkLockInventory(l *Lock, g GraphEvidence, missing map[int]MissingLockEntry) []diag.Occurrence {
 	if l == nil || !l.checkedForms || g.root == nil {
 		return nil
 	}
@@ -266,13 +285,17 @@ func CheckLockInventory(l *Lock, g GraphEvidence) []diag.Occurrence {
 	// J16, J47: a root or reserved name never supplies a dependency row.
 	l.exact(c, "dependencies", "dependency", deps, func(name string) bool {
 		return g.open && name != g.root.Package && !reservedPackage(name)
-	})
+	}, missing)
 	// A known prefix supplies precisely the binding suffixes it declares.
 	l.exact(c, "bindings", "binding", bindings, func(name string) bool {
 		pkg, _, _ := strings.Cut(name, "/")
 		return g.open && pkg != g.root.Package && !deps[pkg] && !reservedPackage(pkg)
-	})
-	sortLockDiags(c.ds)
+	}, missing)
+	if len(missing) == 0 {
+		sortLockDiags(c.ds)
+	} else {
+		sort.Stable(lockInventoryOrder{c.ds, missing})
+	}
 	return c.ds
 }
 
@@ -330,8 +353,8 @@ func (l *Lock) rootInventory(c *checker, p *Plan) {
 	for _, t := range p.Targets {
 		targets[t.ID] = true
 	}
-	l.exact(c, "toolchains", "toolchain", map[string]bool{p.Toolchain: true}, nil)
-	l.exact(c, "targets", "target", targets, nil)
+	l.exact(c, "toolchains", "toolchain", map[string]bool{p.Toolchain: true}, nil, nil)
+	l.exact(c, "targets", "target", targets, nil, nil)
 	// J18, J46: the schema checks for the field; the selected object must
 	// have a compiler key independently of any installed inventory.
 	if at, present := l.components[p.Toolchain]; present {
@@ -345,7 +368,7 @@ func (l *Lock) rootInventory(c *checker, p *Plan) {
 // lacks, at the section's value or, when the section is absent, at the
 // whole lock, and each entry the lock holds that the plan does not want,
 // at its key (J16). A possible supplier suppresses an unproved surplus.
-func (l *Lock) exact(c *checker, section, noun string, want map[string]bool, possible func(string) bool) {
+func (l *Lock) exact(c *checker, section, noun string, want map[string]bool, possible func(string) bool, missing map[int]MissingLockEntry) {
 	have := l.keys[section]
 	at, ok := l.sections[section]
 	if !ok {
@@ -353,7 +376,11 @@ func (l *Lock) exact(c *checker, section, noun string, want map[string]bool, pos
 	}
 	for _, name := range sortedKeys(want) {
 		if _, ok := have[name]; !ok {
+			index := len(c.ds)
 			c.report("PLAN.0018", at.start, at.end, "the lock has no "+noun+" entry "+quote(name)+" (J16)")
+			if missing != nil {
+				missing[index] = MissingLockEntry{Section: section, Key: name}
+			}
 		}
 	}
 	for _, name := range sortedKeys(have) {
@@ -378,4 +405,33 @@ func sortLockDiags(ds []diag.Occurrence) {
 	sort.SliceStable(ds, func(i, j int) bool {
 		return ds[i].Span.(diag.Span).Start < ds[j].Span.(diag.Span).Start
 	})
+}
+
+// lockInventoryOrder keeps the sparse missing-entry map aligned with the
+// occurrences as the stable sort moves them.
+type lockInventoryOrder struct {
+	ds      []diag.Occurrence
+	missing map[int]MissingLockEntry
+}
+
+func (s lockInventoryOrder) Len() int { return len(s.ds) }
+
+func (s lockInventoryOrder) Less(i, j int) bool {
+	return s.ds[i].Span.(diag.Span).Start < s.ds[j].Span.(diag.Span).Start
+}
+
+func (s lockInventoryOrder) Swap(i, j int) {
+	s.ds[i], s.ds[j] = s.ds[j], s.ds[i]
+	a, hasA := s.missing[i]
+	b, hasB := s.missing[j]
+	if hasA {
+		s.missing[j] = a
+	} else {
+		delete(s.missing, j)
+	}
+	if hasB {
+		s.missing[i] = b
+	} else {
+		delete(s.missing, i)
+	}
 }
