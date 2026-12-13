@@ -202,17 +202,19 @@ func (q *queryRun) siteIDs() func(facts.Trust) any {
 	}
 }
 
-// declAttrs maps the D23 ID of every function and foreign declaration of
-// the package to its attributes.
+// declAttrs maps the D23 ID of every function and foreign declaration in
+// the checked packages to its attributes.
 func (q *queryRun) declAttrs() map[string][]*syntax.Attr {
 	attrs := make(map[string][]*syntax.Attr)
-	for _, m := range q.program().Packages[0].Modules {
-		for _, decl := range m.File.Decls {
-			switch d := decl.(type) {
-			case *syntax.FnDecl:
-				attrs[m.Path+"::"+d.Name.Name] = d.Attrs
-			case *syntax.ExternDecl:
-				attrs[m.Path+"::"+d.Name.Name] = d.Attrs
+	for _, pkg := range q.program().Packages {
+		for _, m := range pkg.Modules {
+			for _, decl := range m.File.Decls {
+				switch d := decl.(type) {
+				case *syntax.FnDecl:
+					attrs[m.Path+"::"+d.Name.Name] = d.Attrs
+				case *syntax.ExternDecl:
+					attrs[m.Path+"::"+d.Name.Name] = d.Attrs
+				}
 			}
 		}
 	}
