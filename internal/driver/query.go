@@ -695,9 +695,8 @@ func (q *queryRun) calleeAt() (string, []queryRow) {
 	})}
 }
 
-// noallocWitness returns the P13 status of a function with the ordered
-// witness of D2 and C10 that check.Noalloc chose for it on the queried
-// target (G9, G10).
+// noallocWitness renders the P13 status, selected C47 witness and ordered
+// C52 assumptions for the queried target (V34, V35).
 func (q *queryRun) noallocWitness(d facts.Decl, findings []diag.Occurrence) (string, []queryRow, bool, []diag.Occurrence) {
 	results, _ := check.NoallocTarget(q.program(), q.target)
 	for _, res := range results {
@@ -712,8 +711,14 @@ func (q *queryRun) noallocWitness(d facts.Decl, findings []diag.Occurrence) (str
 			}
 			witness = append(witness, w)
 		}
+		assumptions := make([]map[string]any, 0, len(res.Assumptions))
+		for _, origin := range res.Assumptions {
+			assumptions = append(assumptions, map[string]any{
+				"owner": origin.Owner, "span": diag.FromSource(origin.Span), "basis": origin.Basis,
+			})
+		}
 		return "answered", []queryRow{q.row(d.ID, diag.FromSource(d.Span), map[string]any{
-			"declared": res.Declared, "status": res.Status, "witness": witness,
+			"declared": res.Declared, "status": res.Status, "witness": witness, "assumptions": assumptions,
 		})}, true, findings
 	}
 	return "absent", []queryRow{}, true, findings

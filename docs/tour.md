@@ -729,7 +729,7 @@ pert query noalloc-witness decoder::frame::decode | grep ^row | cut -f6
 ```
 
 ```text
-data={"declared":true,"status":"verified","witness":[]}
+data={"assumptions":[],"declared":true,"status":"verified","witness":[]}
 ```
 
 Where is the trusted code? In the callback copy:
