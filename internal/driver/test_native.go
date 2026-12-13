@@ -166,14 +166,18 @@ func (t *testRun) build(cases []testCase) string {
 	if err != nil {
 		return fail(&t.stages.Emit, "TARGET.0007", err.Error())
 	}
-	opt := "-O0"
+	compileOpt, linkOpt := "-O0", ""
 	if t.config == "release" {
-		opt = "-O2"
+		compileOpt, linkOpt = "-O2", "-O2"
 	}
 	descriptor := t.program.TargetDescriptor(t.target.ID)
-	clang := func(args ...string) error {
-		cmd := exec.Command(xcrun, append([]string{"clang", "-target", "arm64-apple-macosx" + t.target.MinOS,
-			opt, "-mcpu=" + descriptor.CPUBaseline, "-isysroot", sdk, "-ffile-prefix-map=" + abs + "=."}, args...)...)
+	clang := func(opt string, args ...string) error {
+		clangArgs := []string{"clang", "-target", "arm64-apple-macosx" + t.target.MinOS}
+		if opt != "" {
+			clangArgs = append(clangArgs, opt)
+		}
+		clangArgs = append(clangArgs, "-mcpu="+descriptor.CPUBaseline, "-isysroot", sdk, "-ffile-prefix-map="+abs+"=.")
+		cmd := exec.Command(xcrun, append(clangArgs, args...)...)
 		cmd.Dir = t.work
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("clang: %w\n%s", err, strings.TrimSpace(string(output)))
@@ -191,10 +195,10 @@ func (t *testRun) build(cases []testCase) string {
 		err = os.WriteFile(filepath.Join(t.work, "entry.c"), []byte(entry), 0o644)
 	}
 	if err == nil {
-		err = clang("-c", "tests.ll", "-o", "tests.o")
+		err = clang(compileOpt, "-c", "tests.ll", "-o", "tests.o")
 	}
 	if err == nil {
-		err = clang("-c", "entry.c", "-o", "entry.o")
+		err = clang(compileOpt, "-c", "entry.c", "-o", "entry.o")
 	}
 	done()
 	if err != nil {
@@ -208,7 +212,8 @@ func (t *testRun) build(cases []testCase) string {
 
 	defer t.measure("link")()
 	name := t.plan.Package + ".test"
-	if err := clang("tests.o", "entry.o", "-o", name); err != nil {
+	// V13: use the default debug link mode for a repeatable signed digest.
+	if err := clang(linkOpt, "tests.o", "entry.o", "-o", name); err != nil {
 		return fail(&t.stages.Link, "TARGET.0007", err.Error())
 	}
 	exe, err := os.ReadFile(filepath.Join(t.work, name))
