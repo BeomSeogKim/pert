@@ -1,11 +1,13 @@
 package driver
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -266,7 +268,7 @@ func TestKvlogPinnedContracts(t *testing.T) {
 					t.Errorf("retained dependency digest = %q, want %q", pin, cleanPin)
 				}
 			}
-			kvlogPinnedCheck(t, root, tc.name)
+			kvlogPinnedCheck(t, root, slots, tc.name)
 		})
 	}
 }
@@ -303,7 +305,7 @@ func kvlogPinnedLockDigest(t *testing.T, root, slots string) string {
 	return dep.Digest
 }
 
-func kvlogPinnedCheck(t *testing.T, root, name string) {
+func kvlogPinnedCheck(t *testing.T, root, slots, name string) {
 	t.Helper()
 	allocating, trusted := name == "allocating_helper", name == "trusted_helper"
 	functions := []kvlogPinnedFn{
@@ -384,26 +386,7 @@ func kvlogPinnedCheck(t *testing.T, root, name string) {
 	if r.Outcome != outcome || result.ExitStatus(r.Outcome) != exit {
 		t.Errorf("check = %s (%d), want %s (%d); evidence=%+v", r.Outcome, result.ExitStatus(r.Outcome), outcome, exit, r.Evidence)
 	}
-	// Q-A: the cost primary span and qualified query row identify the
-	// declaration. Compare the full related path without reading Msg.
-	errorKey := func(d diag.Occurrence) string {
-		return fmt.Sprintf("%s %s %v %s %s %q %v", d.Code, d.Target, d.Span, d.Rule, d.Subject, d.Witness, d.Related)
-	}
-	var gotErrors, wantErrors []string
-	for _, d := range r.Diagnostics {
-		if d.Sev == diag.Error {
-			gotErrors = append(gotErrors, errorKey(d))
-		}
-	}
-	for _, d := range want {
-		wantErrors = append(wantErrors, errorKey(d))
-	}
-	slices.Sort(gotErrors)
-	slices.Sort(wantErrors)
-	if !slices.Equal(gotErrors, wantErrors) || r.End.Errors != len(want) || r.End.Omitted != 0 {
-		t.Errorf("error multiset: got %q, errors=%d omitted=%d; want %q, errors=%d omitted=0",
-			gotErrors, r.End.Errors, r.End.Omitted, wantErrors, len(want))
-	}
+	kvlogPinnedErrors(t, r, want)
 
 	policy, _ := r.Policy.(result.Policy)
 	for _, rule := range []struct {
@@ -426,6 +409,19 @@ func kvlogPinnedCheck(t *testing.T, root, name string) {
 			t.Errorf("rule %s: got %+v, want %+v", rule.id, got, want)
 		}
 	}
+	if trusted {
+		q := Query(root, []string{"trusted-sites", kvlogQuery})
+		ev, ok := q.Evidence.(queryEvidence)
+		if q.Outcome != "answered" || !q.End.Complete || !ok || len(ev.Rows) != 1 ||
+			ev.Rows[0].ID != kvlogQuery || ev.Rows[0].Data["unique_sites"] != 0 ||
+			ev.Rows[0].Data["unknown_foreign_bodies"] != 0 {
+			t.Errorf("trusted-sites %s: got %s %+v, want a complete zero-site summary", kvlogQuery, q.Outcome, q.Evidence)
+		}
+	}
+	planID, _ := r.PlanID.(string)
+	if planID == "" {
+		t.Errorf("check plan ID: got %v, want a resolved plan ID", r.PlanID)
+	}
 	for i, f := range functions {
 		declared, status := i != 0 || name != "unannotated_query", "verified"
 		witness := []map[string]any{}
@@ -442,41 +438,225 @@ func kvlogPinnedCheck(t *testing.T, root, name string) {
 				witness = append(witness, step.row())
 			}
 		}
-		kvlogPinnedQuery(t, root, f.id, decls[i], declared, status, witness, assumptions)
-	}
-	if trusted {
-		q := Query(root, []string{"trusted-sites", kvlogQuery})
-		ev, ok := q.Evidence.(queryEvidence)
-		if q.Outcome != "answered" || !q.End.Complete || !ok || len(ev.Rows) != 1 ||
-			ev.Rows[0].ID != kvlogQuery || ev.Rows[0].Data["unique_sites"] != 0 ||
-			ev.Rows[0].Data["unknown_foreign_bodies"] != 0 {
-			t.Errorf("trusted-sites %s: got %s %+v, want a complete zero-site summary", kvlogQuery, q.Outcome, q.Evidence)
+		row := queryRow{Kind: "noalloc-witness", ID: f.id, Span: decls[i], Scope: planID + " " + darwinARM64 + " debug",
+			Data: map[string]any{"declared": declared, "status": status, "witness": witness, "assumptions": assumptions}}
+		t.Run(f.id, func(t *testing.T) {
+			q := Query(root, []string{"noalloc-witness", f.id})
+			kvlogPinnedAnswer(t, q, planID, row, want)
+		})
+		if trusted && f.id == slotsHelper {
+			t.Run("positions", func(t *testing.T) {
+				kvlogPinnedPositions(t, root, slots, planID, row, want)
+			})
 		}
 	}
 }
 
-func kvlogPinnedQuery(t *testing.T, root, id string, span diag.Span, declared bool, status string, witness, assumptions []map[string]any) {
+// Q-A: compare the structured errors and the full related path without Msg.
+func kvlogPinnedErrors(t *testing.T, r *result.Result, want []diag.Occurrence) {
 	t.Helper()
-	q := Query(root, []string{"noalloc-witness", id})
+	errorKey := func(d diag.Occurrence) string {
+		return fmt.Sprintf("%s %s %v %s %s %q %v", d.Code, d.Target, d.Span, d.Rule, d.Subject, d.Witness, d.Related)
+	}
+	var gotErrors, wantErrors []string
+	for _, d := range r.Diagnostics {
+		if d.Sev == diag.Error {
+			gotErrors = append(gotErrors, errorKey(d))
+		}
+	}
+	for _, d := range want {
+		wantErrors = append(wantErrors, errorKey(d))
+	}
+	slices.Sort(gotErrors)
+	slices.Sort(wantErrors)
+	if !slices.Equal(gotErrors, wantErrors) || r.End.Errors != len(want) || r.End.Omitted != 0 {
+		t.Errorf("error multiset: got %q, errors=%d omitted=%d; want %q, errors=%d omitted=0",
+			gotErrors, r.End.Errors, r.End.Omitted, wantErrors, len(want))
+	}
+}
+
+// V33–V35: an exact row comparison requires all four data members, including
+// non-null arrays, and retains the order of every step and assumption.
+func kvlogPinnedAnswer(t *testing.T, q *result.Result, planID string, row queryRow, wantErrors []diag.Occurrence) {
+	t.Helper()
+	if got, _ := q.PlanID.(string); got == "" || got != planID {
+		t.Errorf("query plan ID = %v, want %q", q.PlanID, planID)
+	}
+	kvlogPinnedErrors(t, q, wantErrors)
+	kvlogPinnedResult(t, q, "answered", 0, []queryRow{row}, wantErrors)
+}
+
+// D18, D28, V4, V36: use the actual dependency snapshot and distinguish
+// a missing declaration, a stale selector and a failed dependency pin.
+func kvlogPinnedPositions(t *testing.T, root, slots, planID string, row queryRow, wantErrors []diag.Occurrence) {
+	t.Helper()
+	const dependencyPath = "slots/" + kvlogRows
+	const rootPath = "kvlog/" + kvlogRows
+	src := kvlogRead(t, slots, kvlogRows)
+	rootSrc := kvlogRead(t, root, kvlogRows)
+	name := kvlogSpan(t, dependencyPath, src, "fn slot_for_key(")
+	offset := name.Start + len("fn ")
+	rootName := kvlogSpan(t, rootPath, rootSrc, "fn latest(")
+	rootOffset := rootName.Start + len("fn ")
+	digest := plan.FileDigest([]byte(src))
+	rootDigest := plan.FileDigest([]byte(rootSrc))
+	changed := src + "\n"
+	changedDigest := plan.FileDigest([]byte(changed))
+	if rootDigest == digest || changedDigest == digest {
+		t.Fatal("root and changed source digests must differ from the pinned dependency digest")
+	}
+	position := func(path, digest string, offset int) *result.Result {
+		return Query(root, []string{"noalloc-witness", "--target", darwinARM64, "--config", "debug",
+			"--path", path, "--digest", digest, "--offset", strconv.Itoa(offset)})
+	}
+	t.Run("dependency", func(t *testing.T) {
+		kvlogPinnedAnswer(t, position(dependencyPath, digest, offset), planID, row, wantErrors)
+	})
+	t.Run("absent", func(t *testing.T) {
+		if !strings.HasPrefix(src, "// Zero means absent.") {
+			t.Fatal("position fixture must start with the sentinel comment")
+		}
+		q := position(dependencyPath, digest, 0)
+		kvlogPinnedErrors(t, q, wantErrors)
+		kvlogPinnedResult(t, q, "absent", 1, []queryRow{}, wantErrors)
+	})
+	for _, tc := range []struct {
+		name, path, digest string
+		offset             int
+	}{
+		{"stale_digest", dependencyPath, changedDigest, offset},
+		{"root_digest_on_dependency", dependencyPath, rootDigest, offset},
+		{"dependency_digest_on_root", rootPath, digest, rootOffset},
+		{"unqualified_path", kvlogRows, digest, offset},
+		{"bare_leaf", filepath.Base(kvlogRows), digest, offset},
+		{"offset_at_end", dependencyPath, digest, len(src)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.path != dependencyPath && tc.path != rootPath {
+				if _, err := os.Stat(filepath.Join(filepath.Dir(root), tc.path)); !os.IsNotExist(err) {
+					t.Fatalf("position fixture path %q must be absent, got %v", tc.path, err)
+				}
+			}
+			q := position(tc.path, tc.digest, tc.offset)
+			errors := slices.Clone(wantErrors)
+			errors = append(errors, diag.Occurrence{Code: "TOOL.0002", Target: darwinARM64, Span: diag.Unavailable{Reason: "invalid_invocation"}})
+			kvlogPinnedErrors(t, q, errors)
+			kvlogPinnedResult(t, q, "invalid_invocation", 2, []queryRow{}, errors)
+		})
+	}
+	t.Run("pin_before_position", func(t *testing.T) {
+		// Keep the lock and the selector at their old snapshots.
+		writeFile(t, filepath.Join(slots, kvlogRows), changed)
+		q := position(dependencyPath, digest, offset)
+		errors := []diag.Occurrence{{Code: "PLAN.0021"}}
+		if len(q.Diagnostics) != 1 || q.Diagnostics[0].Code != "PLAN.0021" || q.Diagnostics[0].Target != darwinARM64 || q.Diagnostics[0].Sev != diag.Error {
+			t.Errorf("pin priority: want only PLAN.0021 on %s, got %+v", darwinARM64, q.Diagnostics)
+		}
+		kvlogPinnedResult(t, q, "missing_prerequisite", 2, []queryRow{}, errors)
+	})
+}
+
+// V24–V27: inspect actual JSON and compact text against the fixture oracle.
+func kvlogPinnedResult(t *testing.T, q *result.Result, outcome string, exit int, rows []queryRow, errors []diag.Occurrence) {
+	t.Helper()
+	complete := outcome == "answered"
 	ev, ok := q.Evidence.(queryEvidence)
-	if q.Outcome != "answered" || result.ExitStatus(q.Outcome) != 0 || !ok || !q.End.Complete || len(ev.Rows) != 1 {
-		t.Errorf("noalloc-witness %s = %s (%d), want complete answered (0) with span=%+v declared=%t status=%s witness=%+v; diagnostics=%+v evidence=%+v",
-			id, q.Outcome, result.ExitStatus(q.Outcome), span, declared, status, witness, q.Diagnostics, q.Evidence)
-		return
+	if q.Outcome != outcome || result.ExitStatus(q.Outcome) != exit || q.End.Complete != complete ||
+		q.End.Errors != len(errors) || q.End.Omitted != 0 || !ok || ev.Failure != nil || !reflect.DeepEqual(ev.Rows, rows) {
+		t.Errorf("driver: got %s (%d), end=%+v, evidence=%+v; want %s (%d), complete=%t, errors=%d, rows=%+v",
+			q.Outcome, result.ExitStatus(q.Outcome), q.End, q.Evidence, outcome, exit, complete, len(errors), rows)
 	}
-	row := ev.Rows[0]
-	planID, _ := q.PlanID.(string)
-	if planID == "" || row.Kind != "noalloc-witness" || row.Scope != planID+" "+darwinARM64+" debug" ||
-		row.ID != id || row.Span != span || row.Data["declared"] != declared || row.Data["status"] != status ||
-		!reflect.DeepEqual(row.Data["witness"], witness) {
-		t.Errorf("noalloc-witness %s: got %+v, want span=%+v declared=%t status=%s witness=%+v",
-			id, row, span, declared, status, witness)
+	wantCodes := make([]string, 0, len(errors))
+	for _, d := range errors {
+		wantCodes = append(wantCodes, d.Code)
 	}
-	// Probe V35 separately from the pinned semantic verdict. A missing
-	// field is a query-schema gap; the expected origins stay explicit.
-	if got, present := row.Data["assumptions"]; !present {
-		t.Logf("V34/V35 schema gap for %s: missing assumptions; want %+v", id, assumptions)
-	} else if !reflect.DeepEqual(got, assumptions) {
-		t.Errorf("V35 assumptions for %s: got %+v, want %+v", id, got, assumptions)
+	slices.Sort(wantCodes)
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wantRows []map[string]any
+	kvlogPinnedDecode(t, string(encoded), &wantRows)
+	checkWire := func(format, gotOutcome string, gotRows []map[string]any, end map[string]any, codes []string) {
+		t.Helper()
+		slices.Sort(codes)
+		if gotOutcome != outcome || end["complete"] != complete || end["errors"] != float64(len(errors)) || end["omitted"] != float64(0) || !slices.Equal(codes, wantCodes) {
+			t.Errorf("%s: got %s, end=%v, errors=%v; want %s, complete=%t, errors=%v, omitted=0", format, gotOutcome, end, codes, outcome, complete, wantCodes)
+		}
+		if !reflect.DeepEqual(gotRows, wantRows) {
+			t.Errorf("%s V33–V35 rows: got %+v, want %+v", format, gotRows, wantRows)
+		}
+	}
+	var buf strings.Builder
+	if err := q.WriteJSON(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Outcome     string
+		End         map[string]any
+		Evidence    struct{ Rows []map[string]any }
+		Diagnostics []struct{ Code, Sev string }
+	}
+	kvlogPinnedDecode(t, buf.String(), &wire)
+	var codes []string
+	for _, d := range wire.Diagnostics {
+		if d.Sev == "error" {
+			codes = append(codes, d.Code)
+		}
+	}
+	checkWire("JSON", wire.Outcome, wire.Evidence.Rows, wire.End, codes)
+
+	buf.Reset()
+	if err := WriteLookupText(&buf, q); err != nil {
+		t.Fatal(err)
+	}
+	header, body, _ := strings.Cut(buf.String(), "\n")
+	textOutcome, ok := strings.CutPrefix(header, "result 1.1 query ")
+	if !ok {
+		t.Errorf("compact text query header: %q", header)
+	}
+	textRows := []map[string]any{}
+	var end map[string]any
+	codes = nil
+	for line := range strings.SplitSeq(body, "\n") {
+		tag, fields, _ := strings.Cut(line, "\t")
+		switch tag {
+		case "row":
+			textRows = append(textRows, kvlogPinnedTextFields(t, fields))
+		case "end":
+			if end != nil {
+				t.Error("duplicate compact text end record")
+			}
+			end = kvlogPinnedTextFields(t, fields)
+		case "diag":
+			d := kvlogPinnedTextFields(t, fields)
+			if d["sev"] == nil || d["sev"] == "error" {
+				code, _ := d["code"].(string)
+				codes = append(codes, code)
+			}
+		}
+	}
+	checkWire("compact text", textOutcome, textRows, end, codes)
+}
+
+func kvlogPinnedTextFields(t *testing.T, fields string) map[string]any {
+	t.Helper()
+	values := map[string]any{}
+	for field := range strings.SplitSeq(fields, "\t") {
+		key, value, ok := strings.Cut(field, "=")
+		if _, duplicate := values[key]; !ok || duplicate {
+			t.Fatalf("invalid compact text field %q in %q", field, fields)
+		}
+		var decoded any
+		kvlogPinnedDecode(t, value, &decoded)
+		values[key] = decoded
+	}
+	return values
+}
+
+func kvlogPinnedDecode(t *testing.T, raw string, dst any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		t.Fatalf("decode %q: %v", raw, err)
 	}
 }
