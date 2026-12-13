@@ -168,7 +168,7 @@ follows from the outcome.
 | | `unsupported`: the source uses a construct that stage 0 does not support (`TOOL.0015`) | 2 |
 | | `invalid_invocation`: an unknown argument, an invalid plan, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock, no toolchain, or a digest that differs from the lock | 2 |
-| | `internal_failure`: the package has dependencies | 3 |
+| | `internal_failure`: dependency inputs cannot be proved for this operation, or another internal failure occurs | 3 |
 | `pert build [--config debug\|release]` | `built`: writes `build/<target>/<config>/lib<name>.a` | 0 |
 | | `violated`, `unsupported`, as for `check` | 1, 2 |
 | | `build_failed`: a product kind stage 0 cannot build, or emission or linking failed | 1 |
@@ -185,7 +185,7 @@ follows from the outcome.
 | `pert plan [--write-lock]` | `resolved`: prints the plan with its defaults and the digest of every input; with `--write-lock`, first writes `build.lock.json` | 0 |
 | | `invalid_invocation`: an unknown argument, an invalid plan, or a plan and lock that disagree | 2 |
 | | `missing_prerequisite`: no lock (without `--write-lock`), a declared file that is absent, or (with `--write-lock`) no toolchain | 2 |
-| | `internal_failure`: the package has dependencies | 3 |
+| | `internal_failure`: dependency inputs cannot be proved for this operation, lock publication fails, or another internal failure occurs | 3 |
 | `pert query KIND SELECTOR` | `answered`: the rows of the answer | 0 |
 | | `absent`: nothing matches the selector | 1 |
 | | `unavailable`: the evidence for a singleton lookup is unavailable | 2 |
@@ -390,9 +390,82 @@ are the evidence for each item.
   unavailable allocation coverage when the linked Pert modules declare
   foreign functions. `guide` is pending, and the `tools` field in the
   `pert plan` view is unavailable.
-- **Dependencies.** A package with dependencies fails with
-  `internal_failure` and the message "Package dependencies are not
-  supported yet." (`TOOL.0011`).
+- **Dependencies.** Stage 0 can resolve local dependency packages and verify
+  their pinned inputs. When the required dependency graph or writer inputs
+  cannot be proved, it can report `TOOL.0011` and `internal_failure` (exit 3).
+  Other unsupported language and target cases remain subject to their own
+  outcomes.
+- **Dependency evidence.** The following bounded cases were observed with
+  the joined dependency implementation (T301). Read operations use saved
+  locks; lock creation uses separate absent or malformed prior locks. `plan`
+  means ordinary plan and `write` means `plan --write-lock`. Unless a row
+  says otherwise, `query` is `query test-ids --json`. Both relay orders were
+  exercised. `PLAN.0009` identifies an identity conflict; `PLAN.0018` identifies a missing or surplus lock key.
+
+  | Input and operation | Required evidence; observed difference | Outcome, exit |
+  | --- | --- | --- |
+  | Closed: two validated `leaf` directories, one direct and one through a relay; saved `leaf` dependency and binding rows; plan, check, query | Conflict and two surplus `PLAN.0018`s; conflict survives, surplus rows omitted | `invalid_invocation`, 2 |
+  | Direct: a relay disputes the root identity and reaches a competing `leaf`; only required rows saved; all operations | Two `PLAN.0009`s; only root conflict appears. Reads also add false missing `solo` and `solo/api.bind` rows | `invalid_invocation`, 2 |
+  | Independent: the direct case with a separate direct `solo` edge; all operations | Both conflicts are required; the leaf conflict is omitted, while independent solo inventory and pins survive | `invalid_invocation`, 2 |
+  | Open frontier: a disputed route, unread `U`, competing direct `leaf`, and saved `leaf/first.bind`; plan, check, query | Surplus `PLAN.0018` for that binding is required even though other keys remain unresolved; it is omitted | `invalid_invocation`, 2 |
+  | Second route, `a_relay` before direct `leaf` L2: saved lock omits the L2 dependency row; plan, check, query | Both `p` and leaf conflicts survive, but required missing-leaf `PLAN.0018` is omitted; check and query also omit L2 `common.bind` and `second.bind` pin mismatches | `invalid_invocation`, 2 |
+  | Second route, `z_relay` after direct `leaf` L2: same omitted-row probe; plan, check, query | Missing-leaf `PLAN.0018` survives; required leaf `PLAN.0009` is omitted while the `p` conflict survives | `invalid_invocation`, 2 |
+  | Unread alternate: direct validated `leaf`, absent alternate plan, stale leaf, root binding and installed compiler pins; check, `query definition leaf::lib::value --json` | Acquisition and four independent `PLAN.0021`s are required; acquisition and two leaf mismatches appear, root binding and compiler mismatches are omitted separately | `missing_prerequisite`, 2 |
+
+  For these second-route cases, L2 is the independently reached direct
+  leaf; the other leaf route crosses disputed `p`. The saved-lock reads use
+  `pert plan --json`, `pert check --json` and `pert query test-ids --json`.
+  Separate `pert plan --write-lock --json` runs start with an absent or
+  malformed lock: `a_relay` reports both required conflicts, while `z_relay`
+  omits the leaf conflict. Both retain `invalid_invocation`, exit 2, and
+  preserve the prior lock state. A related R32 disputed-ancestor case with
+  a direct leaf and a missing `leaf/api.bind` similarly loses the direct
+  leaf's missing inventory and binding acquisition in one order; in the
+  reversed order those survive but the leaf conflict is omitted. Both orders
+  retain `invalid_invocation`, exit 2.
+
+  With the saved lock in R32's missing-alternate-plan case, `pert check --json`
+  and `pert query test-ids --json` omit independently stale compiler
+  and `x86_64-unknown-linux-gnu` descriptor `PLAN.0021`s. Missing required
+  leaf rows select `invalid_invocation`, exit 2. In the synthetic second-route
+  cases above, a compiler-only lock and an installed compiler-plus-runtime
+  manifest also yield an omitted `PLAN.0019` in check and `query test-ids`;
+  compiler, descriptor and root-binding pin mismatches are also omitted.
+  Those cases retain `invalid_invocation`, exit 2.
+
+  In T266s `/direct/present/solo/api.bind`, check and `query test-ids --json`
+  with a saved surplus binding omit its required `PLAN.0018` and add a
+  spurious comparison of ineligible `solo/api.bind`. In both relay orders,
+  all four cases retain `invalid_invocation`, exit 2, and the saved lock.
+  Each has seven omitted and two spurious evidence roles, but six missing
+  and one unexpected structured occurrences: the spurious `PLAN.0021` has
+  the same structured shape as the four independent missing pin mismatches.
+  The canceled occurrence cannot identify an individual missing pin role.
+
+  In R32 creation, an absent alternate plan leaves the direct leaf a legal
+  supplier, but its declared `api.bind` is absent. The required independent
+  binding-acquisition `PLAN.0020` is omitted while graph `PLAN.0020` remains.
+  With a wrong-kind alternate plan, the same independent binding acquisition
+  is omitted while graph `PLAN.0008` remains. Both relay orders and both
+  prior lock states retain `missing_prerequisite`, exit 2, and preserve the
+  exact absent or malformed prior lock. Disputed-ancestor creation probes
+  also omit the binding acquisition
+  but retain `invalid_invocation`, exit 2. These are acquisition losses,
+  separate from verification of prior pins. J4 requires a conflict to identify
+  both claims without prescribing their placement. Some structured diagnostic
+  fields do not distinguish every evidence role.
+
+  These losses hide or add diagnostic evidence despite the unchanged winner
+  and exit. They are distinct from the fixed unread-alternate admission case:
+  an absent alternate plan is not itself a validated competing supplier.
+  With matching saved direct-leaf pins, verification reports `PLAN.0020`
+  and ordinary plan `PLAN.0022`; separate creation with absent or malformed
+  prior lock reports `PLAN.0020`. All select `missing_prerequisite`, exit 2. A separately established missing or
+  inconsistent lock row can instead select `invalid_invocation`, also exit 2.
+  The [walkthrough](docs/stage0.md#dependency-evidence-limitations) gives
+  the regression command and further scoped cases. In the paired source tree,
+  `go test ./cmd/pert -run '^TestCLIDependencyEvidenceLimitations$' -count=1`
+  exercises these known differences against the correct expectations.
 - **Pending rules.** `pert query trap-witness` selects an ordinary
   function definition by exact ID (D25, D26). Stage 0 returns
   `unavailable` with `not_observable` for a checked definition because
