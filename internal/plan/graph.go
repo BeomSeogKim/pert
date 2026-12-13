@@ -2,12 +2,16 @@ package plan
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"pert/internal/diag"
 	"pert/internal/inputfs"
@@ -567,12 +571,59 @@ func openDependencyPath(root, written string) (fs.FileInfo, error) {
 		if parent == root {
 			return nil, fs.ErrNotExist
 		}
-		if _, err := os.Stat(root + string(filepath.Separator) + ".."); err != nil {
+		if err := checkParentStep(root, parent); err != nil {
 			return nil, err
 		}
 		root, written = parent, written[3:]
 	}
 	return directoryInfo(inputfs.Dir(root), written)
+}
+
+// J45: Darwin can open the directory but reject the concatenated pathname.
+// Its volume/file ID spelling lets the kernel resolve a literal ".." with
+// the same search checks, and both ends must match the canonical pathname.
+func checkParentStep(dir, parent string) error {
+	_, err := os.Stat(dir + string(filepath.Separator) + "..")
+	if runtime.GOOS != "darwin" || !errors.Is(err, syscall.ENAMETOOLONG) {
+		return err
+	}
+	child, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !child.IsDir() {
+		return fs.ErrNotExist
+	}
+	// Darwin FileInfo.Sys is *syscall.Stat_t. That type is unavailable on
+	// some other platforms, so read its two fields only on this fallback.
+	stat := reflect.Indirect(reflect.ValueOf(child.Sys()))
+	if stat.Kind() != reflect.Struct {
+		return fs.ErrNotExist
+	}
+	dev, ino := stat.FieldByName("Dev"), stat.FieldByName("Ino")
+	if !dev.CanInt() || !ino.CanUint() {
+		return fs.ErrNotExist
+	}
+	byID := fmt.Sprintf("/.vol/%d/%d", uint32(dev.Int()), ino.Uint())
+	alias, err := os.Lstat(byID)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(alias, child) {
+		return fs.ErrNotExist
+	}
+	reached, err := os.Lstat(byID + "/..")
+	if err != nil {
+		return err
+	}
+	expected, err := os.Lstat(parent)
+	if err != nil {
+		return err
+	}
+	if !expected.IsDir() || !os.SameFile(reached, expected) {
+		return fs.ErrNotExist
+	}
+	return nil
 }
 
 func (g *graphResolver) unread(edge GraphEdge, err error, what string) {
