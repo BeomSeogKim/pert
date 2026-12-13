@@ -404,25 +404,22 @@ func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
 		return false
 	}
 	dir := filepath.Join(loc.base, filepath.FromSlash(loc.name))
-	if prior := g.byName[name]; prior != nil {
-		switch {
-		case !os.SameFile(prior.info, info):
-			prior.disputed = true
-			g.Conflicts = append(g.Conflicts, GraphConflict{edge, name, prior.info, info})
-			g.report("PLAN.0009", "invalid_invocation", "Package "+quote(name)+" names more than one directory (J4).")
-			return false
-		case prior.active:
+	prior := g.byName[name]
+	if prior != nil && os.SameFile(prior.info, info) {
+		if prior.active {
 			g.report("PLAN.0010", "invalid_invocation", "A dependency cycle returns to package "+quote(name)+" (J4).")
 			return false
 		}
 		g.recordRoutes(prior, loc, dir)
 		return true
 	}
-	for other, prior := range g.byName {
-		if os.SameFile(prior.info, info) {
-			g.Conflicts = append(g.Conflicts, GraphConflict{edge, other, prior.info, info})
-			g.nameMismatch(name, other)
-			return false
+	if prior == nil {
+		for other, known := range g.byName {
+			if os.SameFile(known.info, info) {
+				g.Conflicts = append(g.Conflicts, GraphConflict{edge, other, known.info, info})
+				g.nameMismatch(name, other)
+				return false
+			}
 		}
 	}
 
@@ -447,6 +444,13 @@ func (g *graphResolver) resolveDependency(edge GraphEdge, loc graphPath) bool {
 	}
 	if p.Package != name {
 		g.nameMismatch(name, p.Package)
+		return false
+	}
+	// J4: only a validated matching plan can dispute a prior directory.
+	if prior != nil {
+		prior.disputed = true
+		g.Conflicts = append(g.Conflicts, GraphConflict{edge, name, prior.info, info})
+		g.report("PLAN.0009", "invalid_invocation", "Package "+quote(name)+" names more than one directory (J4).")
 		return false
 	}
 
