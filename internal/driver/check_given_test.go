@@ -37,7 +37,7 @@ func TestGivenOutcomes(t *testing.T) {
 		{"nolock", "missing_prerequisite", "PLAN.0020", 2},
 		{"badlock", "invalid_invocation", "PLAN.0018", 2}, // lock lacks the plan's target
 		{"badname", "violated", "NAME.0011", 1},           // src/bad-name.pert
-		{"deps", "internal_failure", "TOOL.0011", 3},      // plan with a dependency
+		{"deps", "missing_prerequisite", "PLAN.0020", 2},  // the declared sibling ../core is absent
 		{"undefined", "violated", "NAME.0001", 1},         // unresolved source name
 		{"policy", "violated", "RULE.0001", 1},
 		{"noncanonical", "satisfied", "", 0},

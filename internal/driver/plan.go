@@ -93,24 +93,21 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 			Replay: replayInvocation("plan", args),
 		}
 	}
-	if len(c.plan.Dependencies) != 0 {
-		// The same pre-target failure class as check and build.
-		return "internal_failure", nil, failure("dependencies", "dependencies-unsupported"),
-			inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
-	}
 	var candidate []byte
+	var lock *plan.Lock
+	var outcome string
+	var ds []diag.Occurrence
 	if writeLock {
-		var ds []diag.Occurrence
-		candidate, ds = c.prepareLock()
-		if len(ds) != 0 {
-			outcome, findings := c.sourcePlanOrMissing(ds)
-			return outcome, nil, nil, findings
-		}
+		candidate, lock, outcome, ds = c.createLock()
+	} else {
+		lock, outcome, ds = c.acquireLock(plan.GraphOrdinary)
 	}
-	lock, outcome, ds := c.readLock(candidate)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
-		if outcome == "missing_prerequisite" {
+		switch outcome {
+		case "internal_failure":
+			return outcome, nil, failure("dependencies", "dependencies-unsupported"), ds
+		case "missing_prerequisite":
 			outcome, ds = c.sourcePlanOrMissing(ds)
 		}
 		return outcome, nil, nil, ds
@@ -126,7 +123,7 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 		}
 	}
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
-	files, inputErrs := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest)
+	files, inputErrs := inputFiles(c.fs, c.plan, c.planDigest, c.lockDigest, c.packages...)
 	ruleSetID, err := policyDigest(c.fs, c.plan, c.lockDigest)
 	// J21, J36, V4: a malformed fixture plan invalidates resolution.
 	var fixturePlanErr *ruleFixturePlanError
@@ -154,7 +151,7 @@ func (c *checkRun) resolve(writeLock bool, args []string) (string, *planView, *r
 	c.inputHash = plan.TreeDigest(files)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	c.complete = true
-	view := newPlanView(c.plan, files)
+	view := newPlanView(c.plan, files, c.packages)
 	return "resolved", &view, nil, nil
 }
 
@@ -176,7 +173,7 @@ func (c *checkRun) readSourcePlanDiagnostics() []diag.Occurrence {
 		// ordinary check facts do not describe the test plan's declarations.
 		return c.sourcePlanDiagnostics(nil, nil)
 	}
-	prog, findings := c.parse()
+	prog, findings := c.parseRoot()
 	return c.sourcePlanDiagnostics(prog, findings)
 }
 
@@ -237,15 +234,55 @@ func productPlanDiagnostics(product plan.Product, missingEntry, missingMain bool
 }
 
 // J36–J38: compute all pins from the plan and the installed toolchain.
+// J15, J36: use only the proved writer view and validate the fresh
+// candidate. Neither graph acquisition nor candidate validation reads the
+// previous lock.
+func (c *checkRun) createLock() ([]byte, *plan.Lock, string, []diag.Occurrence) {
+	graph := plan.ResolveGraphEvidence(c.plan, c.dir, plan.GraphPins)
+	if graph.Outcome != "" {
+		return nil, nil, graph.Outcome, graph.Diagnostics
+	}
+	packages, gaps := graph.WriterPackages()
+	if len(gaps) != 0 || packages == nil {
+		return nil, nil, "internal_failure", unprovedDependencies()
+	}
+	c.packages = packages
+	candidate, findings := c.prepareLock()
+	if len(findings) != 0 {
+		return nil, nil, "missing_prerequisite", findings
+	}
+	lock, digest, outcome, findings := c.readLock(candidate, "")
+	if len(findings) != 0 {
+		return nil, nil, outcome, findings
+	}
+	if findings := plan.CheckLockInventory(lock, graph); len(findings) != 0 {
+		return nil, nil, "invalid_invocation", findings
+	}
+	c.lockDigest = digest
+	return candidate, lock, "", nil
+}
+
 func (c *checkRun) prepareLock() ([]byte, []diag.Occurrence) {
 	defer c.measure("write_lock")()
 	tc, root, ds := openToolchain(c.plan.Toolchain, c.dir)
 	if len(ds) != 0 {
 		return nil, ds
 	}
-	p := *c.plan
-	p.Bindings = logicalBindings(c.plan)
-	b, failures := toolchain.WriteRootLock(&p, tc, c.dir)
+	var b []byte
+	var failures []error
+	dir := c.dir
+	if len(c.packages) > 1 {
+		dir = c.packages[0].Dir
+		var err error
+		b, err = toolchain.WriteLockWithDependencies(c.plan, tc, dir, resolvedDependencies(c.packages))
+		if err != nil {
+			failures = []error{err}
+		}
+	} else {
+		p := *c.plan
+		p.Bindings = logicalBindings(c.plan)
+		b, failures = toolchain.WriteRootLock(&p, tc, dir)
+	}
 	if len(failures) == 0 {
 		return b, nil
 	}
@@ -261,7 +298,7 @@ func (c *checkRun) prepareLock() ([]byte, []diag.Occurrence) {
 			Msg: "cannot write the lock: " + err.Error() + " (J36)",
 		})
 	}
-	return nil, localPinDiagnostics(findings, c.dir, root, "")
+	return nil, localPinDiagnostics(findings, dir, root, "")
 }
 
 // J36: publish the validated candidate only after its inputs resolve.
@@ -306,7 +343,7 @@ type planView struct {
 	CompileFixtures []viewCompileFixture       `json:"compile_fixtures"`
 	Tests           viewTests                  `json:"tests"`
 	Benchmarks      []viewBenchmark            `json:"benchmarks"`
-	// Stage 0 resolves the root package only.
+	// V23: the root followed by dependencies in graph order.
 	Packages []string          `json:"packages"`
 	Files    map[string]string `json:"files"` // V6 input files by logical path
 	// The V9 tool lines need identities of the SDK, linker and driver that
@@ -369,7 +406,7 @@ type viewBenchmark struct {
 	Margin        *float64 `json:"margin,omitempty"` // C28: absent when not given
 }
 
-func newPlanView(p *plan.Plan, files map[string]string) planView {
+func newPlanView(p *plan.Plan, files map[string]string, packages []plan.ResolvedPackage) planView {
 	v := planView{
 		Schema: p.Schema, Package: p.Package, SourceRoot: p.SourceRoot,
 		Products: []viewProduct{}, Targets: []viewTarget{},
@@ -382,6 +419,11 @@ func newPlanView(p *plan.Plan, files map[string]string) planView {
 		},
 		Benchmarks: []viewBenchmark{},
 		Packages:   []string{p.Package}, Files: files, Tools: unavailable("not_observable"),
+	}
+	if len(packages) > 1 {
+		for _, pkg := range packages[1:] {
+			v.Packages = append(v.Packages, pkg.Plan.Package)
+		}
 	}
 	for _, x := range p.Products {
 		v.Products = append(v.Products, viewProduct{Kind: x.Kind, Name: x.Name, Entry: x.Entry})

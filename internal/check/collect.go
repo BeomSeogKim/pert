@@ -67,16 +67,28 @@ func collectModule(mod *Module, prelude *Scope, byPath map[string]*Module, defs 
 				parts[i] = seg.Name
 			}
 			path := strings.Join(parts, "::")
-			binding = &Import{Decl: d, Target: byPath[path]}
+			// S41: graph membership does not grant access. A nil map is
+			// reserved for checker fixtures that have no plan.
+			pkg := mod.Package
+			unbound := pkg.DirectImports != nil && parts[0] != pkg.Name && !pkg.DirectImports[parts[0]]
+			binding = &Import{Decl: d, unboundPackage: unbound}
+			if !unbound {
+				binding.Target = byPath[path]
+			}
 			ident = d.Alias
 			if ident == nil {
 				ident = d.Path.Segs[len(parts)-1]
 			}
 			object = &ModuleObj{Bound: ident.Name, Module: binding.Target}
-			if binding.Target == nil {
+			switch {
+			case unbound:
+				// S42, D6: keep the failed alias and diagnose the whole path.
+				diagnostics = append(diagnostics, diag.At("NAME.0001", diag.Error, d.Path.Sp,
+					fmt.Sprintf("package %q is not a direct dependency", parts[0])))
+			case binding.Target == nil:
 				diagnostics = append(diagnostics, diag.At("NAME.0001", diag.Error, d.Path.Sp,
 					fmt.Sprintf("imported module %q does not exist", path)))
-			} else {
+			default:
 				edges = append(edges, binding)
 			}
 		case *syntax.FnDecl:

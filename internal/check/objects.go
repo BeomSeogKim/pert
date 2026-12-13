@@ -36,8 +36,9 @@ type Program struct {
 // Package is one package: its unique local name (S20) and its modules in
 // bytewise order of logical path.
 type Package struct {
-	Name    string
-	Modules []*Module
+	Name          string
+	Modules       []*Module
+	DirectImports map[string]bool // S41: nil only for checker fixtures without a plan.
 }
 
 // Module is one module (S19).
@@ -53,8 +54,10 @@ type Module struct {
 // Import is one import declaration and what it binds.
 type Import struct {
 	Decl   *syntax.ImportDecl
-	Target *Module // nil when the path names no module
+	Target *Module // nil when the import could not resolve
 	Used   bool    // S27: a resolved use exists
+
+	unboundPackage bool // S41: the importing package's plan does not name the package.
 }
 
 // Object is what a name resolves to.

@@ -78,7 +78,7 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 func parsedProgram(prog *check.Program) *check.Program {
 	p := &check.Program{Targets: prog.Targets}
 	for _, pkg := range prog.Packages {
-		copy := &check.Package{Name: pkg.Name}
+		copy := &check.Package{Name: pkg.Name, DirectImports: pkg.DirectImports}
 		for _, mod := range pkg.Modules {
 			copy.Modules = append(copy.Modules, &check.Module{Path: mod.Path, Package: copy, Src: mod.Src, File: mod.File})
 		}

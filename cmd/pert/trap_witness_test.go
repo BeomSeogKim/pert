@@ -184,8 +184,8 @@ fn selected() { if target::os == target::Os::Linux { missing::foo(); } }
 		cliWrite(t, "build.plan.json", "{")
 		assertQuery(t, []string{"trap-witness", "app::sample::visible"}, 2, "invalid_invocation", "", "")
 	})
-	t.Run("internal_failure", func(t *testing.T) {
+	t.Run("missing_dependency", func(t *testing.T) {
 		t.Chdir(filepath.Join(root, "deps"))
-		assertQuery(t, []string{"trap-witness", "app::sample::visible"}, 3, "internal_failure", "", "TOOL.0011")
+		assertQuery(t, []string{"trap-witness", "app::sample::visible"}, 2, "missing_prerequisite", "", "PLAN.0020")
 	})
 }

@@ -69,7 +69,7 @@ func CheckWith(dir string, opts Options, args ...string) *result.Result {
 	}
 	evidence := result.CheckEvidence{Items: items}
 	if outcome == "internal_failure" {
-		// D22, V19: dependencies are one stable pre-target failure class.
+		// D22, V19: an unproved dependency route retains the pre-target refusal.
 		evidence.Failure = &result.Failure{
 			Stage: "dependencies", Fingerprint: "dependencies-unsupported",
 			Target: unavailable("not_observable"), Flags: unavailable("not_observable"),
@@ -143,6 +143,7 @@ type checkRun struct {
 	fs            fs.FS
 	plan          *plan.Plan
 	planFile      *source.File
+	packages      []plan.ResolvedPackage
 	program       *check.Program
 	programs      map[string]*check.Program
 	fixtures      []ruleFixture
@@ -240,10 +241,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 		return "invalid_invocation", ds
 	}
 	c.readFixtureMappings()
-	if len(c.plan.Dependencies) != 0 {
-		return "internal_failure", inputError("TOOL.0011", "internal_failure", "Package dependencies are not supported yet.")
-	}
-	lock, outcome, ds := c.readLock(nil)
+	lock, outcome, ds := c.acquireLock(plan.GraphPins)
 	if len(ds) != 0 {
 		c.ruleSetID = policyIdentity(c.fs, c.plan, "")
 		if outcome == "missing_prerequisite" {
@@ -257,7 +255,7 @@ func (c *checkRun) run() (string, []diag.Occurrence) {
 	c.toolchainID = toolchainIdentity(lock.Toolchains[c.plan.Toolchain].Components)
 	c.ruleSetID = policyIdentity(c.fs, c.plan, c.lockDigest)
 	var inputErrs []error
-	c.inputHash, inputErrs = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest)
+	c.inputHash, inputErrs = inputIdentity(c.fs, c.plan, c.planDigest, c.lockDigest, c.packages...)
 	c.planID = planIdentity(c.plan, lock, c.inputHash, c.toolchainID, c.ruleSetID)
 	if len(verified) == 0 && len(pins) != 0 {
 		return c.sourcePlanOrMissing(pins) // V13: no later target stage was reached.
@@ -359,14 +357,56 @@ func (c *checkRun) checkSources(verified []string, policies []*policy.File) (*ch
 	return prog, ds, false
 }
 
+// G25, G26: load root modules first, then the proved non-root packages
+// in graph order. Never supply a root-only program after a failed load.
 func (c *checkRun) parse() (*check.Program, []diag.Occurrence) {
+	prog, ds := c.parseRoot()
+	if len(c.packages) <= 1 {
+		return prog, ds
+	}
+	failed := prog == nil
+	for _, resolved := range c.packages[1:] {
+		fsys, err := dependencyFS(c.packages[0].Dir, resolved.RelativePath)
+		if err != nil {
+			ds = append(ds, declaredInputErrors(err)...)
+			failed = true
+			continue
+		}
+		pkg, findings := c.parsePackage(fsys, resolved.Plan)
+		ds = append(ds, findings...)
+		if pkg == nil {
+			failed = true
+		} else if prog != nil {
+			prog.Packages = append(prog.Packages, pkg)
+		}
+	}
+	if failed {
+		return nil, ds
+	}
+	return prog, ds
+}
+
+func (c *checkRun) parseRoot() (*check.Program, []diag.Occurrence) {
+	pkg, ds := c.parsePackage(c.fs, c.plan)
+	if pkg == nil {
+		return nil, ds
+	}
+	return &check.Program{Packages: []*check.Package{pkg}}, ds
+}
+
+func (c *checkRun) parsePackage(fsys fs.FS, p *plan.Plan) (*check.Package, []diag.Occurrence) {
 	done := c.measure("load")
-	modules, ds := load.Modules(c.fs, c.plan.Package, c.plan.SourceRoot)
+	modules, ds := load.Modules(fsys, p.Package, p.SourceRoot)
 	done()
 	if hasError(ds) {
 		return nil, ds
 	}
-	pkg := &check.Package{Name: c.plan.Package}
+	// S41: even a package with no dependencies has a plan and grants no
+	// external imports.
+	pkg := &check.Package{Name: p.Package, DirectImports: make(map[string]bool, len(p.Dependencies))}
+	for name := range p.Dependencies {
+		pkg.DirectImports[name] = true
+	}
 	for _, m := range modules {
 		done := c.measure("lex")
 		tokens, lexical := lex.Lex(m.File)
@@ -378,7 +418,7 @@ func (c *checkRun) parse() (*check.Program, []diag.Occurrence) {
 		ds = append(ds, syntactic...)
 		pkg.Modules = append(pkg.Modules, &check.Module{Path: m.Path, Src: m.File, File: tree, Package: pkg})
 	}
-	return &check.Program{Packages: []*check.Package{pkg}}, ds
+	return pkg, ds
 }
 
 // S5: formatting evidence is independent of semantic and policy errors.
@@ -433,25 +473,21 @@ func (c *checkRun) readPlan() []diag.Occurrence {
 }
 
 // J15, J36: validate the on-disk lock or the candidate about to be published.
-func (c *checkRun) readLock(data []byte) (*plan.Lock, string, []diag.Occurrence) {
+func (c *checkRun) readLock(data []byte, missing string) (lock *plan.Lock, digest, outcome string, findings []diag.Occurrence) {
 	defer c.measure("lock")()
 	const name = "build.lock.json"
 	if data == nil {
 		var err error
 		data, err = fs.ReadFile(c.fs, name)
 		if err != nil {
-			return nil, "missing_prerequisite", inputError(inputCode(err, "PLAN.0020"), "missing_prerequisite", "Cannot read build.lock.json.")
+			return nil, "", "missing_prerequisite", inputError(inputCode(err, missing), "missing_prerequisite", "Cannot read build.lock.json.")
 		}
 	}
-	l, ds := plan.ParseLock(&source.File{Path: c.plan.Package + "/" + name, Bytes: data})
-	if len(ds) == 0 {
-		ds = plan.CheckLock(c.plan, l, nil, logicalBindings(c.plan))
+	l, ds := plan.ParseLockForOperation(&source.File{Path: c.plan.Package + "/" + name, Bytes: data})
+	if len(ds) != 0 {
+		return nil, "", "invalid_invocation", ds
 	}
-	if len(ds) == 0 {
-		c.lockDigest = plan.FileDigest(data)
-		return l, "", nil
-	}
-	return nil, "invalid_invocation", ds
+	return l, plan.FileDigest(data), "", nil
 }
 
 func inputError(code, reason, msg string) []diag.Occurrence {

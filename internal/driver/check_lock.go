@@ -34,17 +34,30 @@ func (c *checkRun) verifyLock(lock *plan.Lock) ([]string, []diag.Occurrence) {
 	c.stdlibPin = lock.Toolchains[c.plan.Toolchain].Components["stdlib"]
 
 	p := *c.plan
-	p.Bindings = logicalBindings(c.plan)
+	dir := c.dir
+	var deps map[string]toolchain.ResolvedDependency
+	if len(c.packages) > 1 {
+		dir = c.packages[0].Dir
+		deps = resolvedDependencies(c.packages)
+	} else {
+		p.Bindings = logicalBindings(c.plan)
+	}
 	var verified []string
 	c.targetInputs = make(map[string]toolchain.TargetInputs)
 	// J17, G13: Verify returns targetless diagnostics. Verify each target
 	// alongside its shared pins so a bad descriptor gates only that target.
 	for _, target := range c.plan.Targets {
 		p.Targets = []plan.Target{target}
-		inputs, findings := toolchain.VerifyTarget(&p, lock, tc, c.dir)
+		var inputs toolchain.TargetInputs
+		var findings []diag.Occurrence
+		if deps != nil {
+			inputs, findings = toolchain.VerifyTargetWithDependencies(&p, lock, tc, dir, deps)
+		} else {
+			inputs, findings = toolchain.VerifyTarget(&p, lock, tc, dir)
+		}
 		if len(findings) != 0 {
 			c.missingPins[target.ID] = true
-			ds = append(ds, localPinDiagnostics(findings, c.dir, root, target.ID)...)
+			ds = append(ds, localPinDiagnostics(findings, dir, root, target.ID)...)
 		} else {
 			c.targetInputs[target.ID] = inputs
 			verified = append(verified, target.ID)

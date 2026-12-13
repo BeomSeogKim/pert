@@ -132,7 +132,7 @@ func TestQueryInvalidInvocations(t *testing.T) {
 func TestQueryPlanOutcomes(t *testing.T) {
 	fixtureToolchain(t)
 	for _, tc := range []struct{ dir, query, explain string }{
-		{"deps", "internal_failure", "internal_failure"},
+		{"deps", "missing_prerequisite", "missing_prerequisite"},
 		{"badplan", "invalid_invocation", "invalid_invocation"},
 		{"nolock", "missing_prerequisite", "missing_prerequisite"},
 		{"syntax", "answered", "absent"},
@@ -146,10 +146,11 @@ func TestQueryPlanOutcomes(t *testing.T) {
 		if e.Outcome != tc.explain {
 			t.Errorf("%s: explain outcome %s", tc.dir, e.Outcome)
 		}
-		if tc.query == "internal_failure" {
-			qf, ef := q.Evidence.(queryEvidence).Failure, e.Evidence.(explainEvidence).Failure
-			if qf == nil || ef == nil || qf.Replay != "pert query facts app" || ef.Replay != "pert explain occ:sha256:"+strings.Repeat("0", 64) {
-				t.Errorf("%s: failure evidence %+v, %+v", tc.dir, qf, ef)
+		if tc.dir == "deps" {
+			for _, r := range []*result.Result{q, e} {
+				if len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != "PLAN.0020" {
+					t.Errorf("%s: %s diagnostics %+v", tc.dir, r.Command, r.Diagnostics)
+				}
 			}
 		}
 		if tc.query == "answered" {

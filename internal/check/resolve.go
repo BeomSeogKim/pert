@@ -70,9 +70,9 @@ func (r *resolver) resolveModule(mod *Module) []diag.Occurrence {
 		r.function, _ = decl.(*syntax.FnDecl)
 		r.decl(decl, mod.Scope)
 	}
-	// S27, F11: check usage after the whole module has been visited.
+	// S27, S42, F11: check usage after visiting the module, except for unbound packages.
 	for _, imp := range mod.Imports {
-		if !imp.Used {
+		if !imp.Used && !imp.unboundPackage {
 			r.report("NAME.0008", diag.Error, imp.Decl.Sp, "import is unused")
 		}
 	}

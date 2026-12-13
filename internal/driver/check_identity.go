@@ -14,10 +14,10 @@ import (
 	"pert/internal/source"
 )
 
-// V6, J20: this check slice resolves only the root package. Hash the source
-// tree before module-name filtering, and use owner paths for fixture trees.
-func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (string, []error) {
-	files, errs := inputFiles(fsys, p, planDigest, lockDigest)
+// V6, J20: hash source trees before module-name filtering and use owner
+// paths for fixture trees.
+func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string, packages ...plan.ResolvedPackage) (string, []error) {
+	files, errs := inputFiles(fsys, p, planDigest, lockDigest, packages...)
 	if len(errs) != 0 {
 		return "", errs
 	}
@@ -25,7 +25,7 @@ func inputIdentity(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (str
 }
 
 // inputFiles maps the logical path of every V6 input file to its digest.
-func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[string]string, []error) {
+func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string, packages ...plan.ResolvedPackage) (map[string]string, []error) {
 	prefix := p.Package + "/"
 	files := map[string]string{
 		prefix + "build.plan.json": planDigest,
@@ -63,10 +63,34 @@ func inputFiles(fsys fs.FS, p *plan.Plan, planDigest, lockDigest string) (map[st
 			errs = append(errs, err)
 		}
 	}
+	if len(packages) > 1 {
+		for _, pkg := range packages[1:] {
+			errs = append(errs, dependencyInputFiles(files, packages[0].Dir, pkg)...)
+		}
+	}
 	if len(errs) != 0 {
 		return nil, errs
 	}
 	return files, nil
+}
+
+// J5, V6: only the non-root plan, sources and bindings are inputs.
+func dependencyInputFiles(files map[string]string, root string, pkg plan.ResolvedPackage) []error {
+	fsys, err := dependencyFS(root, pkg.RelativePath)
+	if err != nil {
+		return []error{err}
+	}
+	prefix := pkg.Plan.Package + "/"
+	var errs []error
+	for _, name := range append([]string{"build.plan.json"}, pkg.Plan.Bindings...) {
+		if err := addFileDigest(fsys, files, prefix, name); err != nil {
+			errs = append(errs, fmt.Errorf("%s%s: %w", prefix, name, err))
+		}
+	}
+	if err := addTreeDigests(fsys, files, prefix, pkg.Plan.SourceRoot, ".pert"); err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", pkg.Plan.Package, err))
+	}
+	return errs
 }
 
 // P18, J35: the three groups are sorted separately. A rule fixture has its

@@ -90,8 +90,8 @@ fn b() {
 			t.Fatal(err)
 		}
 	}
-	dependencies := func(t *testing.T) {
-		// The current driver emits its pre-target failure for dependencies.
+	missingDependency := func(t *testing.T) {
+		// The fixture declares and pins ../core, whose exact sibling is absent.
 		t.Chdir(filepath.Join(data, "deps"))
 	}
 	const executable = `,"products":[{"kind":"executable","name":"sample","entry":"app::sample"}]`
@@ -178,7 +178,7 @@ esac
 			t.Setenv("PERT_TOOLCHAIN_ROOT", filepath.Join(data, "milestone", "toolchain"))
 			t.Chdir(filepath.Join(data, "milestone", "clean"))
 		}},
-		{"check/current_internal_failure", []string{"check", "--config", "release"}, "internal_failure", 3, dependencies},
+		{"check/missing_dependency", []string{"check", "--config", "release"}, "missing_prerequisite", 2, missingDependency},
 
 		{"build/missing_main", []string{"build"}, "invalid_invocation", 2, invalidProduct},
 		{"build/invalid_entry_before_source_error", []string{"build"}, "invalid_invocation", 2, func(t *testing.T) {
@@ -217,7 +217,7 @@ esac
 			native(t)
 			cliPackage(t, cliMac, cliSource, library)
 		}},
-		{"build/current_internal_failure", []string{"build", "--config", "release"}, "internal_failure", 3, dependencies},
+		{"build/missing_dependency", []string{"build", "--config", "release"}, "missing_prerequisite", 2, missingDependency},
 
 		{"run/invalid", []string{"run", "--bad"}, "invalid_invocation", 2, nil},
 		{"run/ambiguous", []string{"run"}, "invalid_invocation", 2, func(t *testing.T) {
@@ -239,7 +239,7 @@ esac
 		{"run/bad_entry_signature", []string{"run"}, "violated", 1, func(t *testing.T) {
 			runPackage(t, "fn main() -> u64 { return 0; }\n")
 		}},
-		{"run/current_internal_failure", []string{"run"}, "internal_failure", 3, dependencies},
+		{"run/missing_dependency", []string{"run"}, "invalid_invocation", 2, missingDependency},
 		{"run/internal_failure", []string{"run"}, "internal_failure", 3, func(t *testing.T) {
 			native(t)
 			runPackage(t, runZero)
@@ -311,7 +311,7 @@ fn main() -> u8 { stop(); return 0; }
 		{"bench/bad_signature", []string{"bench"}, "violated", 1, func(t *testing.T) {
 			benchPackage(t, "@bench\nfn checksum(input: read Bytes) -> u8 { return 97; }\n", "97", "")
 		}},
-		{"bench/current_internal_failure", []string{"bench"}, "internal_failure", 3, dependencies},
+		{"bench/missing_dependency", []string{"bench"}, "invalid_invocation", 2, missingDependency},
 		{"bench/internal_failure", []string{"bench"}, "internal_failure", 3, func(t *testing.T) {
 			native(t)
 			benchPackage(t, benchBody, "97", "")
@@ -399,7 +399,7 @@ fn main() -> u8 { stop(); return 0; }
 			native(t)
 			cliPackage(t, cliMac, cliTest, "")
 		}},
-		{"test/current_internal_failure", []string{"test", "--config", "release"}, "internal_failure", 3, dependencies},
+		{"test/missing_dependency", []string{"test", "--config", "release"}, "missing_prerequisite", 2, missingDependency},
 
 		{"fmt/invalid", []string{"fmt", "--bad"}, "invalid_invocation", 2, nil},
 		{"fmt/missing_source_root", []string{"fmt"}, "missing_prerequisite", 2, func(t *testing.T) {
@@ -500,7 +500,7 @@ fn main() -> u8 { stop(); return 0; }
 			cliPackage(t, cliMac, "struct Pair { first: u8 }\n", "")
 		}},
 		{"query/empty_test_ids", []string{"query", "test-ids"}, "answered", 0, simple},
-		{"query/current_internal_failure", []string{"query", "definition", "app::sample::sample"}, "internal_failure", 3, dependencies},
+		{"query/missing_dependency", []string{"query", "definition", "app::sample::sample"}, "missing_prerequisite", 2, missingDependency},
 
 		{"plan/invalid", []string{"plan", "--bad"}, "invalid_invocation", 2, nil},
 		{"plan/missing", []string{"plan"}, "missing_prerequisite", 2, locked},
@@ -700,6 +700,26 @@ func cliEvidence(t *testing.T, name string, envelope map[string]json.RawMessage)
 	var evidence, end map[string]json.RawMessage
 	cliDecode(t, envelope["evidence"], &evidence)
 	cliDecode(t, envelope["end"], &end)
+	if strings.HasSuffix(name, "/missing_dependency") {
+		var diagnostics []struct{ Code string }
+		cliDecode(t, envelope["diagnostics"], &diagnostics)
+		var codes []string
+		for _, d := range diagnostics {
+			codes = append(codes, d.Code)
+		}
+		want := []string{"PLAN.0020"}
+		switch name {
+		case "run/missing_dependency":
+			want = append(want, "TOOL.0001") // The plan declares no executable.
+		case "bench/missing_dependency":
+			want = append(want, "BENCH.0004") // The plan declares no benchmarks.
+		}
+		slices.Sort(codes)
+		slices.Sort(want)
+		if !slices.Equal(codes, want) || evidence["failure"] != nil {
+			t.Fatalf("J45, V4: missing dependency diagnostics %s, want %v; failure %s", envelope["diagnostics"], want, evidence["failure"])
+		}
+	}
 	switch name {
 	case "run/exited_zero", "run/exited_nonzero", "run/trapped", "run/abnormal", "run/timeout", "run/launch_failed":
 		cliRunEvidence(t, name, evidence["run"], envelope["diagnostics"])
