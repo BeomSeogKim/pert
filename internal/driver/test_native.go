@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -224,7 +225,7 @@ func (t *testRun) build(cases []testCase) string {
 	return filepath.Join(abs, name)
 }
 
-// lowerTests emits one LLVM unit for the modules that define the tests and
+// X1, X29: lowerTests emits one LLVM unit for the modules that define the tests and
 // their import closure, giving each selected test the external symbol
 // __pert_test_N that the generated entry calls.
 func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
@@ -261,10 +262,8 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 		}
 	}
 	lower.TestClosure(t.program.Info, selected)
-	for _, m := range t.program.Packages[0].Modules { // bytewise path order
-		if !seen[m] {
-			continue
-		}
+	slices.SortFunc(modules, func(a, b *check.Module) int { return strings.Compare(a.Path, b.Path) })
+	for _, m := range modules {
 		lowered, err := lower.TestModule(t.program, m, t.target.ID, selected)
 		if err != nil {
 			return "", "", err
