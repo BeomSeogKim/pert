@@ -30,7 +30,7 @@ func (b *builder) cleanups(edge any) {
 				continue // no path evaluated it
 			}
 			flag := b.emit(ir.Op{Kind: ir.Load, Slot: slot}, boolean, site.Span)
-			b.ifArms(flag, nil, func() *ir.Value {
+			b.ifArms(flag, nil, nil, func() *ir.Value {
 				b.temporaries[site.Value] = b.emit(ir.Op{Kind: ir.Load, Slot: held}, held.Type, site.Span)
 				b.release(b.lentValue(site), site.Span)
 				b.setFlag(slot, false, site.Value)
@@ -42,7 +42,7 @@ func (b *builder) cleanups(edge any) {
 			// paths where an owned arm made it.
 			value = b.lentValue(site)
 			flag := b.emit(ir.Op{Kind: ir.Load, Slot: b.mixedFlags[ungroup(site.Value)]}, boolean, site.Span)
-			b.ifArms(flag, nil, func() *ir.Value {
+			b.ifArms(flag, nil, nil, func() *ir.Value {
 				b.release(value, site.Span)
 				return nil
 			}, func() *ir.Value { return nil })

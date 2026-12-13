@@ -197,12 +197,17 @@ func selectedArms(info *Info, excluded map[any]bool, e syntax.Expr) (arms []synt
 }
 
 func resultConstructor(info *Info, e syntax.Expr) string {
+	return info.KnownResultConstructor(e)
+}
+
+// KnownResultConstructor reports the statically selected tag for E2 and E31.
+func (info *Info) KnownResultConstructor(e syntax.Expr) string {
 	if branch, ok := ungroupOwnership(e).(*syntax.IfExpr); ok {
 		if value, known := knownBool(info, branch.Cond); known {
 			if value {
-				return resultConstructor(info, branch.Then)
+				return info.KnownResultConstructor(branch.Then)
 			}
-			return resultConstructor(info, branch.Else)
+			return info.KnownResultConstructor(branch.Else)
 		}
 	}
 	if v := matchKnownVariant(info, e); v != nil && genericVariant(v) && v.Enum.Name == "Result" {

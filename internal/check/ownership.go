@@ -404,6 +404,11 @@ func cleanupElseSpan(s *syntax.IfStmt) source.Span {
 // knownBool is the value of a Boolean that selects under I2 and G30: a
 // literal, or a value that constant evaluation established in Bodies.
 func knownBool(info *Info, e syntax.Expr) (value, known bool) {
+	return info.KnownBool(e)
+}
+
+// KnownBool reports the checked selection under I2 and G30.
+func (info *Info) KnownBool(e syntax.Expr) (value, known bool) {
 	if value, known := ownershipBool(e); known {
 		return value, true
 	}

@@ -96,25 +96,14 @@ func (c *checkRun) buildProduct(prog *check.Program, target plan.Target, product
 // emitObject writes the product's object and returns its digest and the A25
 // record of what it exports and imports.
 func emitObject(prog *check.Program, product plan.Product, target plan.Target, config, xcrun, sdk, work string) (code, digest string, record *result.Product, err error) {
-	// A18: lower the import closure separately, then emit a single LLVM
-	// unit so Pert calls can resolve while their definitions stay internal.
-	native := &ir.Module{Path: product.Entry, Target: target.ID}
-	exports := make(map[string]bool)
-	for _, module := range productModules(moduleByPath(prog, product.Entry)) {
-		lowered, err := lower.Module(prog, module, target.ID)
-		if err != nil {
-			return "TARGET.0007", "", nil, err
-		}
-		for _, fn := range lowered.Funcs {
-			if fn.Exported == "" {
-				continue
-			}
-			if exports[fn.Exported] {
-				return "ABI.0005", "", nil, fmt.Errorf("duplicate external definition %q", fn.Exported)
-			}
-			exports[fn.Exported] = true
-		}
-		native.Funcs = append(native.Funcs, lowered.Funcs...)
+	entry := moduleByPath(prog, product.Entry)
+	native, err := lowerProduct(prog, entry, target.ID, "")
+	if err != nil {
+		return "TARGET.0007", "", nil, err
+	}
+	exports, err := externalDefinitions(native.Funcs)
+	if err != nil {
+		return "ABI.0005", "", nil, err
 	}
 	ll, err := llvm.Emit(native, target.ID, target.MinOS)
 	if err != nil {
@@ -150,6 +139,134 @@ func emitObject(prog *check.Program, product plan.Product, target plan.Target, c
 		return "TARGET.0007", "", nil, err
 	}
 	return "", plan.FileDigest(data), record, nil
+}
+
+// J6, J43: lower the module closure and use the library's entry exports
+// or the executable's qualified main as the roots for dependency linkage.
+func lowerProduct(prog *check.Program, entry *check.Module, target, main string) (*ir.Module, error) {
+	native := &ir.Module{Path: entry.Path, Target: target}
+	var entries, dependencyExports []*ir.Func
+	for _, module := range productModules(entry) {
+		lowered, err := lower.Module(prog, module, target)
+		if err != nil {
+			return nil, err
+		}
+		for _, fn := range lowered.Funcs {
+			switch {
+			case module == entry && (fn.Name == main || main == "" && fn.Exported != ""):
+				entries = append(entries, fn)
+			case module.Package != entry.Package && fn.Exported != "":
+				dependencyExports = append(dependencyExports, fn)
+			}
+		}
+		native.Funcs = append(native.Funcs, lowered.Funcs...)
+	}
+	if len(dependencyExports) != 0 {
+		reached := productReferences(native.Funcs, entries)
+		names := make(map[string]bool)
+		for _, fn := range native.Funcs {
+			names[fn.Name] = true
+			names[fn.Exported] = true
+			names[fn.ExternSymbol] = true
+		}
+		privateIndex := 0
+		for _, fn := range dependencyExports {
+			if reached[fn.Name] {
+				continue
+			}
+			// J43, A18: preserve the C calling convention and keep the
+			// retained private definition distinct from user symbols.
+			for {
+				privateIndex++
+				name := fmt.Sprintf(".pert.private.%d", privateIndex)
+				if !names[name] {
+					fn.Exported, fn.PrivateSymbol = "", name
+					break
+				}
+			}
+		}
+	}
+	return native, nil
+}
+
+type duplicateExternalDefinition struct{ symbol string }
+
+func (e duplicateExternalDefinition) Error() string {
+	return fmt.Sprintf("duplicate external definition %q", e.symbol)
+}
+
+// A18, J43: collisions and A25 evidence use the definitions the product exports.
+func externalDefinitions(funcs []*ir.Func) (map[string]bool, error) {
+	exports := make(map[string]bool)
+	for _, fn := range funcs {
+		if fn.Exported == "" {
+			continue
+		}
+		if exports[fn.Exported] {
+			return nil, duplicateExternalDefinition{fn.Exported}
+		}
+		exports[fn.Exported] = true
+	}
+	return exports, nil
+}
+
+// J43, I7, C33: follow checked successors and resolved references from the
+// product entries. H2 dispatch reaches the worker after argument evaluation.
+func productReferences(funcs, entries []*ir.Func) map[string]bool {
+	byName := make(map[string]*ir.Func, len(funcs))
+	for _, fn := range funcs {
+		byName[fn.Name] = fn
+	}
+	reached := make(map[string]bool)
+	var visit func(*ir.Func)
+	visit = func(fn *ir.Func) {
+		if fn == nil || reached[fn.Name] {
+			return
+		}
+		reached[fn.Name] = true
+		if len(fn.Blocks) == 0 {
+			return
+		}
+		pending := []*ir.Block{fn.Blocks[0]}
+		seen := make(map[*ir.Block]bool)
+		for len(pending) != 0 {
+			block := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if seen[block] {
+				continue
+			}
+			seen[block] = true
+			for _, op := range block.Ops {
+				switch op.Kind {
+				case ir.Call, ir.FuncAddr, ir.ThreadStart:
+					visit(byName[op.Callee])
+				}
+			}
+			switch term := block.Term.(type) {
+			case *ir.Jump:
+				pending = append(pending, term.To)
+			case *ir.Branch:
+				if term.Selected != nil {
+					pending = append(pending, term.Selected)
+				} else {
+					pending = append(pending, term.Then, term.Else)
+				}
+			case *ir.Switch:
+				if term.Selected != nil {
+					pending = append(pending, term.Selected)
+				} else {
+					pending = append(pending, term.Cases...)
+					if term.Default != nil {
+						pending = append(pending, term.Default)
+					}
+				}
+			}
+		}
+	}
+	for _, entry := range entries {
+		visit(entry)
+	}
+	return reached
 }
 
 // A25: the external symbols are the @export names (A18). Every function

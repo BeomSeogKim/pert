@@ -65,7 +65,7 @@ func (b *builder) stmt(s syntax.Stmt) {
 		case b.program.TargetElseExcluded(b.target.ID, s):
 			b.stmts(s.Then)
 		default:
-			b.ifArms(cond, nil, func() *ir.Value {
+			b.ifArms(cond, s.Cond, nil, func() *ir.Value {
 				b.stmts(s.Then)
 				return nil
 			}, func() *ir.Value {
@@ -121,7 +121,14 @@ func (b *builder) tryExpr(e *syntax.TryExpr) *ir.Value {
 	const ok, failed = 0, 1 // T22: Ok, Err
 	tag := b.emit(ir.Op{Kind: ir.VariantTag, Args: []*ir.Value{x}}, size, e.Sp)
 	success, failure := b.block(), b.block()
-	b.end(&ir.Switch{Value: tag, Values: []uint64{ok, failed}, Cases: []*ir.Block{success, failure}})
+	dispatch := &ir.Switch{Value: tag, Values: []uint64{ok, failed}, Cases: []*ir.Block{success, failure}}
+	switch b.info.KnownResultConstructor(e.X) {
+	case "Ok":
+		dispatch.Selected = success
+	case "Err":
+		dispatch.Selected = failure
+	}
+	b.end(dispatch)
 	b.current = failure
 	err := b.emit(ir.Op{Kind: ir.VariantPayload, Variant: failed, Args: []*ir.Value{x}}, operand.Err, e.Sp)
 	result := b.emit(ir.Op{Kind: ir.MakeVariant, Variant: failed, Args: []*ir.Value{err}}, b.fn.Result, e.Sp)
@@ -245,7 +252,7 @@ func (b *builder) ifExpr(e *syntax.IfExpr, t types.Type) *ir.Value {
 	if b.excluded(e.Else) {
 		return b.arm(e, e.Then)
 	}
-	return b.ifArms(cond, t, func() *ir.Value { return b.arm(e, e.Then) },
+	return b.ifArms(cond, e.Cond, t, func() *ir.Value { return b.arm(e, e.Then) },
 		func() *ir.Value { return b.arm(e, e.Else) })
 }
 
@@ -260,14 +267,25 @@ func (b *builder) arm(e, value syntax.Expr) *ir.Value {
 
 // I2, I7, S12: only continuing arms connect to the join; a statement join
 // needs no parameter, and a value join carries the checked common type.
-func (b *builder) ifArms(cond *ir.Value, t types.Type, then, otherwise func() *ir.Value) *ir.Value {
+func (b *builder) ifArms(cond *ir.Value, expr syntax.Expr, t types.Type, then, otherwise func() *ir.Value) *ir.Value {
 	yes, no := b.block(), b.block()
-	b.end(&ir.Branch{Cond: cond, Then: yes, Else: no})
+	b.endBranch(&ir.Branch{Cond: cond, Then: yes, Else: no}, expr)
 	b.current = yes
 	join := b.join(nil, t, then())
 	b.current = no
 	join = b.join(join, t, otherwise())
 	return b.enterJoin(join)
+}
+
+// I7, C33: carry checked source selection alongside the emitted edges.
+func (b *builder) endBranch(branch *ir.Branch, cond syntax.Expr) {
+	if value, known := b.info.KnownBool(cond); known {
+		branch.Selected = branch.Else
+		if value {
+			branch.Selected = branch.Then
+		}
+	}
+	b.end(branch)
 }
 
 func (b *builder) join(join *ir.Block, t types.Type, value *ir.Value) *ir.Block {
@@ -651,7 +669,7 @@ func (b *builder) whileStmt(s *syntax.WhileStmt) {
 		return
 	}
 	body, done := b.block(), b.block()
-	b.end(&ir.Branch{Cond: cond, Then: body, Else: done})
+	b.endBranch(&ir.Branch{Cond: cond, Then: body, Else: done}, s.Cond)
 
 	parent := b.loop
 	b.loop = &loop{step: head, done: done}

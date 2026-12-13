@@ -32,6 +32,8 @@ type Func struct {
 	Slots        []*Slot
 	Blocks       []*Block // Blocks[0] is the entry; its Params are Func.Params
 	Span         source.Span
+
+	PrivateSymbol string // compiler-assigned private linkage name (J43)
 }
 
 // Slot is the storage of a mutable local or of a place that needs an
@@ -158,15 +160,17 @@ type Branch struct {
 	Cond               *Value
 	Then, Else         *Block
 	ThenArgs, ElseArgs []*Value
+	Selected           *Block // checked successor under I2, I19 and G30, if known
 }
 
 // Switch goes to Cases[i] when the integer Value equals Values[i], else to
 // Default (nil only when the cases are exhaustive).
 type Switch struct {
-	Value   *Value
-	Values  []uint64
-	Cases   []*Block
-	Default *Block
+	Value    *Value
+	Values   []uint64
+	Cases    []*Block
+	Default  *Block
+	Selected *Block // checked successor for a known E2 propagation tag
 }
 
 // Return returns Value (nil for unit).

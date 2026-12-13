@@ -310,7 +310,7 @@ func (b *builder) binary(e *syntax.BinaryExpr, t types.Type) *ir.Value {
 			branch.Then, branch.Else = join, rhs
 			branch.ThenArgs, branch.ElseArgs = branch.ElseArgs, nil
 		}
-		b.end(branch)
+		b.endBranch(branch, e.X)
 		b.current = rhs
 		y := b.expr(e.Y)
 		if b.live() {

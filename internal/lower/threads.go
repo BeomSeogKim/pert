@@ -22,7 +22,7 @@ func (b *builder) split(s *syntax.SplitStmt) {
 	}
 	length := b.emit(ir.Op{Kind: ir.SplitLen, Args: []*ir.Value{seq}}, size, s.Sp)
 	valid := b.emit(ir.Op{Kind: ir.Le, Args: []*ir.Value{at, length}}, boolean, s.Sp)
-	b.ifArms(valid, nil, func() *ir.Value {
+	b.ifArms(valid, nil, nil, func() *ir.Value {
 		slice, ok := seq.Type.(*types.Slice)
 		if !ok {
 			slice = seq.Type.(*types.View).Seq.(*types.Slice)
@@ -79,7 +79,7 @@ func (b *builder) spawn(s *syntax.SpawnStmt) {
 	ptr := &types.RawPtr{Elem: unit}
 	context := b.emit(ir.Op{Kind: ir.ThreadReserve, Callee: callee}, ptr, s.Sp)
 	ready := b.emit(ir.Op{Kind: ir.ThreadReady, Args: []*ir.Value{context}}, boolean, s.Sp)
-	b.ifArms(ready, nil, func() *ir.Value {
+	b.ifArms(ready, nil, nil, func() *ir.Value {
 		depth := len(b.tasks)
 		b.tasks = append(b.tasks, threadContext{spawn: s, value: context, worker: callee})
 		// H2, E4: dispatch transfers by-value arguments, including their

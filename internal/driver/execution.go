@@ -140,6 +140,9 @@ func (c *checkRun) linkExecutable(target plan.Target, config, instrumentation, e
 	}
 	emitDone()
 	if err != nil {
+		if _, duplicate := err.(duplicateExternalDefinition); duplicate {
+			return fail(&stages.Emit, "build_failed", "ABI.0005", err)
+		}
 		return fail(&stages.Emit, "build_failed", "TARGET.0007", err)
 	}
 	obj, err := os.ReadFile(filepath.Join(work, "program.o"))

@@ -15,6 +15,8 @@ import (
 	"pert/internal/types"
 )
 
+const llvmUsed = "llvm.used"
+
 // Emit prints m as LLVM IR text for target (a G1 target ID) with the
 // deployment floor minOS (e.g. "13.0").
 func Emit(m *ir.Module, target, minOS string) (string, error) {
@@ -38,8 +40,16 @@ func emitModule(m *ir.Module, target, minOS string, countAllocations bool) (stri
 	var out strings.Builder
 	fmt.Fprintf(&out, "target triple = \"arm64-apple-macosx%s.0\"\n", minOS)
 	funcs := make(map[string]*ir.Func, len(m.Funcs))
+	var privateDefinitions []string
 	for _, fn := range m.Funcs {
 		funcs[fn.Name] = fn
+		if fn.PrivateSymbol != "" {
+			privateDefinitions = append(privateDefinitions, "ptr "+symbol(fn))
+		}
+	}
+	retention := llvmUsed
+	if len(privateDefinitions) != 0 {
+		retention = privateRetentionName(m.Funcs)
 	}
 	intrinsics := map[string]string{}
 	traps := map[string]string{}
@@ -48,7 +58,8 @@ func emitModule(m *ir.Module, target, minOS string, countAllocations bool) (stri
 	// G23: visit the source order and order synthesized declarations by name.
 	for _, fn := range m.Funcs {
 		e := emitter{fn: fn, funcs: funcs, intrinsics: intrinsics, traps: traps, texts: texts,
-			declared: declared, countAllocations: countAllocations, incoming: map[*ir.Block][]edge{}}
+			retainInSection: retention != llvmUsed,
+			declared:        declared, countAllocations: countAllocations, incoming: map[*ir.Block][]edge{}}
 		var text strings.Builder
 		e.function(&text)
 		if e.err != nil {
@@ -58,6 +69,12 @@ func emitModule(m *ir.Module, target, minOS string, countAllocations bool) (stri
 			out.WriteByte('\n')
 			out.WriteString(text.String())
 		}
+	}
+	// J43, A18: changing external visibility preserves the definition
+	// and its native references in the emitted module closure.
+	if len(privateDefinitions) != 0 {
+		fmt.Fprintf(&out, "\n@%s = appending global [%d x ptr] [%s], section \"llvm.metadata\"\n",
+			retention, len(privateDefinitions), strings.Join(privateDefinitions, ", "))
 	}
 	if len(intrinsics) > 0 {
 		out.WriteByte('\n')
@@ -73,6 +90,30 @@ func emitModule(m *ir.Module, target, minOS string, countAllocations bool) (stri
 	return out.String(), nil
 }
 
+// J43, A18: preserve the user's declaration and its C name. A named
+// appending global keeps the definitions live through optimization, and
+// LLVM omits the llvm.metadata global from the native object.
+func privateRetentionName(funcs []*ir.Func) string {
+	if !slices.ContainsFunc(funcs, func(fn *ir.Func) bool {
+		return fn.Extern && fn.ExternSymbol == llvmUsed
+	}) {
+		return llvmUsed
+	}
+	occupied := make(map[string]bool)
+	for _, fn := range funcs {
+		occupied[fn.Name] = true
+		occupied[fn.ExternSymbol] = true
+		occupied[fn.Exported] = true
+		occupied[fn.PrivateSymbol] = true
+	}
+	for i := 0; ; i++ {
+		name := ".pert.retained." + strconv.Itoa(i)
+		if !occupied[name] {
+			return name
+		}
+	}
+}
+
 func decimal(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
 
 type edge struct {
@@ -82,6 +123,7 @@ type edge struct {
 
 type emitter struct {
 	countAllocations bool
+	retainInSection  bool
 	fn               *ir.Func
 	funcs            map[string]*ir.Func
 	intrinsics       map[string]string
@@ -332,6 +374,8 @@ func symbol(fn *ir.Func) string {
 		name = fn.ExternSymbol
 	case fn.Exported != "":
 		name = fn.Exported
+	case fn.PrivateSymbol != "":
+		return "@" + fn.PrivateSymbol
 	default:
 		return quoteSymbol(name)
 	}
@@ -406,11 +450,17 @@ func (e *emitter) function(out *strings.Builder) {
 		e.fail("function has no entry block")
 		return
 	}
-	linkage := ""
-	if fn.Exported == "" {
+	linkage, section := "", ""
+	if fn.PrivateSymbol != "" {
+		linkage = "private "
+		if e.retainInSection {
+			// J43: retain these definitions at link time as llvm.used does.
+			section = ` section "__TEXT,__pert_retain,regular,pure_instructions+no_dead_strip"`
+		}
+	} else if fn.Exported == "" {
 		linkage = "internal "
 	}
-	fmt.Fprintf(out, "define %s%s {\n", linkage, signature)
+	fmt.Fprintf(out, "define %s%s%s {\n", linkage, signature, section)
 
 	// Emit bodies first to learn the actual predecessor labels after checks.
 	bodies := make([]strings.Builder, len(fn.Blocks))

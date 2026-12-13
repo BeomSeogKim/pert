@@ -16,7 +16,6 @@ import (
 
 	"pert/internal/check"
 	"pert/internal/diag"
-	"pert/internal/ir"
 	"pert/internal/llvm"
 	"pert/internal/lower"
 	"pert/internal/plan"
@@ -222,13 +221,12 @@ func mainGrants(prog *check.Program, main *syntax.FnDecl, target string) (string
 
 func (c *checkRun) lowerExecutable(m *check.Module, main *syntax.FnDecl, missing, symbol string, target plan.Target) (string, string, error) {
 	prog := c.programFor(target.ID)
-	unit := &ir.Module{Path: m.Path, Target: target.ID}
-	for _, module := range productModules(m) {
-		lowered, err := lower.Module(prog, module, target.ID)
-		if err != nil {
-			return "", "", err
-		}
-		unit.Funcs = append(unit.Funcs, lowered.Funcs...)
+	unit, err := lowerProduct(prog, m, target.ID, m.Path+"::"+main.Name.Name)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := externalDefinitions(unit.Funcs); err != nil {
+		return "", "", err
 	}
 	// A8: when a required grant is unavailable no child is started.
 	entry := "int main(void) { return 0; }\n"
