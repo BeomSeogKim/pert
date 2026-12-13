@@ -9,16 +9,15 @@ import (
 	"pert/internal/types"
 )
 
-// Authority reports the chapter 06 errors of the root package after Collect,
-// Resolve and DeclTypes.
+// Authority reports chapter 06 errors in every included package after Collect,
+// Resolve and DeclTypes (G9, G26).
 func Authority(prog *Program) []diag.Occurrence {
-	if len(prog.Packages) == 0 {
-		return nil
-	}
 	c := authorityChecker{info: prog.Info}
-	for _, mod := range prog.Packages[0].Modules {
-		for _, decl := range mod.File.Decls {
-			c.decl(decl)
+	for _, pkg := range prog.Packages {
+		for _, mod := range pkg.Modules {
+			for _, decl := range mod.File.Decls {
+				c.decl(decl)
+			}
 		}
 	}
 	return c.diagnostics

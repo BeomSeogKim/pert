@@ -35,8 +35,11 @@ func (c *checkRun) checkProgram(prog *check.Program, targets []string, policies 
 		p := c.programs[target]
 		ds := check.Collect(p)
 		ds = append(ds, check.Resolve(p)...)
-		for _, m := range p.Packages[0].Modules {
-			ds = append(ds, check.Attributes(m.File)...)
+		// G9, G26, S31, K22: validate attributes in every included module.
+		for _, pkg := range p.Packages {
+			for _, m := range pkg.Modules {
+				ds = append(ds, check.Attributes(m.File)...)
+			}
 		}
 		ds = append(ds, check.DeclTypesTarget(p, target)...)
 		ds = append(ds, check.Authority(p)...)
