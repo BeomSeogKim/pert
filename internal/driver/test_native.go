@@ -238,7 +238,7 @@ func (t *testRun) lowerTests(cases []testCase) (string, string, error) {
 		selected[tc.fn] = true
 		symbols[tc.id] = fmt.Sprintf("__pert_test_%d", i)
 		grants[tc.id] = t.threadTestGrant(tc)
-		for _, m := range productModules(tc.module) {
+		for _, m := range nativeModules(tc.module, t.program.Packages[0]) {
 			if !seen[m] {
 				seen[m] = true
 				modules = append(modules, m)

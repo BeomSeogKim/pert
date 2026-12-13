@@ -15,6 +15,7 @@ import (
 	"pert/internal/lower"
 	"pert/internal/plan"
 	"pert/internal/result"
+	"pert/internal/syntax"
 	"pert/internal/targetfile"
 )
 
@@ -193,6 +194,13 @@ func objectRecord(xcrun, object string, exports map[string]bool, ll string, desc
 }
 
 func productModules(entry *check.Module) []*check.Module {
+	return nativeModules(entry, nil)
+}
+
+// X26, X29: only imports declared in the test plan's root package can
+// contribute test-only edges. A nil testPackage gives every module the
+// ordinary view.
+func nativeModules(entry *check.Module, testPackage *check.Package) []*check.Module {
 	seen := make(map[*check.Module]bool)
 	var modules []*check.Module
 	var visit func(*check.Module)
@@ -203,6 +211,11 @@ func productModules(entry *check.Module) []*check.Module {
 		seen[m] = true
 		modules = append(modules, m)
 		for _, imp := range m.Imports {
+			if m.Package != testPackage && slices.ContainsFunc(imp.Decl.Attrs, func(attr *syntax.Attr) bool {
+				return attr.Name.Name == "test"
+			}) {
+				continue
+			}
 			visit(imp.Target)
 		}
 	}
